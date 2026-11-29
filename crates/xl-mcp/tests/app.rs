@@ -242,12 +242,187 @@ fn parquet_files_with_their_notes_are_data_to_work_on_without_a_workbook() {
     assert_eq!(app.call("undo", json!({ "store": "plain" }))["undone"], "rows of Orders");
     assert_eq!(app.value("plain", "Orders totals", "Total"), json!(12));
     // What needs the workbook says so.
-    for (op, args) in [("sheets", json!({})), ("set_logic", json!({ "region": "Orders", "name": "amount", "logic": "1" })), ("export", json!({}))] {
+    for (op, args) in [("sheets", json!({})), ("export", json!({}))] {
         let mut args = args;
         args["store"] = json!("plain");
         let (status, why) = app.ask(op, args);
         assert!(status == 400 && why["error"].as_str().unwrap().contains("data alone"), "{op}: {why}");
     }
+    // A formula does not: it is written with names and translated for the data.
+    app.call("set_logic", json!({ "store": "plain", "region": "Orders", "name": "amount", "logic": "=qty*price*10" }));
+    assert_eq!(app.column("plain", "Orders", "amount"), vec![json!(20), json!(40), json!(60)]);
     // The store it came from is as it was.
     assert_eq!(app.value(&store, "Orders totals", "Total"), json!(12));
+}
+
+#[test]
+fn data_goes_on_without_its_workbook_and_new_tables_are_made() {
+    let app = App::start("alone");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let store = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = store.as_str();
+    app.call("run", json!({ "store": s }));
+    // With its workbook, the workbook says what the tables are.
+    let (status, why) = app.ask("add_column", json!({ "store": s, "region": "Orders", "name": "note", "dtype": "String" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("detach"), "{why}");
+
+    // The workbook leaves; the formulas stay, written with names.
+    let done = app.call("detach", json!({ "store": s }));
+    assert_eq!(done["recalculate"]["kept"].as_array().unwrap().iter().filter(|k| k["name"] != "Stamp").count(), 0, "{done}");
+    let tables = app.call("tables", json!({ "store": s }));
+    assert_eq!(tables["workbook"], false);
+    let orders = tables["tables"].as_array().unwrap().iter().find(|t| t["name"] == "Orders").unwrap().clone();
+    assert_eq!(orders["columns"][3]["logic"], "[@qty]*[@price]*Factor");
+    assert_eq!(app.column(s, "Orders", "amount"), vec![json!(2), json!(4), json!(6)]);
+
+    // A value and a formula changed: calculated without a workbook.
+    app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 5 }] } }));
+    assert_eq!(app.column(s, "Orders", "amount")[0], json!(10));
+    app.call("set_logic", json!({ "store": s, "region": "Orders", "name": "amount", "logic": "=qty*price*Factor*10" }));
+    assert_eq!(app.column(s, "Orders", "amount"), vec![json!(100), json!(40), json!(60)]);
+    let (status, why) = app.ask("set_logic", json!({ "store": s, "region": "Orders", "name": "amount", "logic": "=qty*prize" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("prize"), "{why}");
+    assert_eq!(app.column(s, "Orders", "amount")[0], json!(100), "what failed changed nothing");
+
+    // Columns: a new one with a formula, another name, taken away; and taken back.
+    app.call("add_column", json!({ "store": s, "region": "Orders", "name": "double", "logic": "=amount*2" }));
+    assert_eq!(app.column(s, "Orders", "double")[0], json!(200));
+    app.call("rename_column", json!({ "store": s, "region": "Orders", "name": "amount", "to": "net" }));
+    let tables = app.call("tables", json!({ "store": s }));
+    let orders = tables["tables"].as_array().unwrap().iter().find(|t| t["name"] == "Orders").unwrap().clone();
+    assert_eq!(orders["columns"].as_array().unwrap().iter().find(|c| c["name"] == "double").unwrap()["logic"], "net*2");
+    assert_eq!(app.ask("drop_column", json!({ "store": s, "region": "Orders", "name": "net" })).0, 400);
+    app.call("drop_column", json!({ "store": s, "region": "Orders", "name": "double" }));
+    app.call("undo", json!({ "store": s }));
+    assert_eq!(app.column(s, "Orders", "double")[0], json!(200));
+
+    // A new set of data, with a table made here.
+    app.call("new_table", json!({ "store": "plan", "name": "Budget", "columns": [{ "name": "month", "dtype": "String" }, { "name": "units", "dtype": "Int64" }, { "name": "price", "dtype": "Float64" }] }));
+    app.call("patch", json!({ "store": "plan", "region": "Budget", "patch": { "set": [{ "row": 0, "column": "month", "value": "Jan" }, { "row": 0, "column": "units", "value": 3 }, { "row": 0, "column": "price", "value": 2.5 }], "insert": { "rows": [{ "month": "Feb", "units": 4, "price": 2.5 }] } } }));
+    app.call("add_column", json!({ "store": "plan", "region": "Budget", "name": "revenue", "logic": "=units*price" }));
+    assert_eq!(app.column("plan", "Budget", "revenue").iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>(), vec![7.5, 10.0]);
+    assert!(app.call("workspace", json!({}))["stores"].as_array().unwrap().iter().any(|d| d["name"] == "plan" && d["workbook"] == false));
+}
+
+#[test]
+fn columns_of_any_polars_type_and_columns_that_are_polars_expressions() {
+    let app = App::start("types");
+    app.call("new_table", json!({ "store": "shop", "name": "Sales", "columns": [{ "name": "region", "dtype": "Categorical" }, { "name": "qty", "dtype": "Int16" }, { "name": "price", "dtype": "Decimal(10, 2)" }, { "name": "tags", "dtype": "List(String)" }, { "name": "at", "dtype": "Datetime(us, UTC)" }] }));
+    let s = "shop";
+    let typed = |name: &str| {
+        let tables = app.call("tables", json!({ "store": s }));
+        let c = tables["tables"][0]["columns"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no column {name}")).clone();
+        (c["dtype"].as_str().unwrap().to_string(), c["polars"].as_str().unwrap_or("").to_string())
+    };
+    assert_eq!(typed("qty"), ("Int64".into(), "Int16".into()));
+    assert_eq!(typed("price"), ("String".into(), "Decimal(10, 2)".into()));
+    assert_eq!(typed("tags"), ("String".into(), "List(String)".into()));
+
+    // Values of each type, typed as a person types them; what is none of the type is refused.
+    app.call("patch", json!({ "store": s, "region": "Sales", "patch": {
+        "set": [{ "row": 0, "column": "region", "value": "north" }, { "row": 0, "column": "qty", "value": 3 }, { "row": 0, "column": "price", "value": "19.90" }, { "row": 0, "column": "tags", "value": "[\"a\", \"b\"]" }, { "row": 0, "column": "at", "value": "2026-01-31 12:00:00" }],
+        "insert": { "rows": [{ "region": "north", "qty": 2, "price": "5.00", "tags": "[]" }, { "region": "south", "qty": 10, "price": "1.25", "tags": "[\"c\"]" }] } } }));
+    assert_eq!(app.column(s, "Sales", "price"), vec![json!("19.90"), json!("5.00"), json!("1.25")]);
+    let (status, why) = app.ask("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 0, "column": "qty", "value": 70000 }] } }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("Int16"), "{why}");
+    let (status, why) = app.ask("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 0, "column": "tags", "value": "[1, 2]" }] } }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("String"), "{why}");
+    assert_eq!(app.column(s, "Sales", "qty"), vec![json!(3), json!(2), json!(10)], "a refused value changes nothing");
+
+    // Columns that are Polars expressions, of the types Polars gives them.
+    app.call("add_column", json!({ "store": s, "region": "Sales", "name": "amount", "logic": "pl.col(\"qty\") * pl.col(\"price\")" }));
+    app.call("add_column", json!({ "store": s, "region": "Sales", "name": "share", "logic": "(pl.col('qty') / pl.col('qty').sum().over('region')).round(2)" }));
+    app.call("add_column", json!({ "store": s, "region": "Sales", "name": "n_tags", "logic": "pl.col('tags').list.len()" }));
+    app.call("add_column", json!({ "store": s, "region": "Sales", "name": "month", "logic": "pl.col('at').dt.strftime('%Y-%m')" }));
+    assert_eq!(app.column(s, "Sales", "amount"), vec![json!("59.70"), json!("10.00"), json!("12.50")]);
+    assert!(typed("amount").1.starts_with("Decimal("), "{:?}", typed("amount"));
+    assert_eq!(app.column(s, "Sales", "share"), vec![json!(0.6), json!(0.4), json!(1.0)]);
+    assert_eq!(app.column(s, "Sales", "n_tags"), vec![json!(2), json!(0), json!(1)]);
+    assert_eq!(app.column(s, "Sales", "month"), vec![json!("2026-01"), json!(null), json!(null)]);
+    // A value changed: the expressions follow. An expression that cannot be is said.
+    app.call("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 1, "column": "qty", "value": 7 }] } }));
+    assert_eq!(app.column(s, "Sales", "share"), vec![json!(0.3), json!(0.7), json!(1.0)]);
+    let (status, why) = app.ask("set_logic", json!({ "store": s, "region": "Sales", "name": "share", "logic": "pl.col('qty').rolling_meen(2)" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("rolling_mean"), "{why}");
+    assert_eq!(app.column(s, "Sales", "share"), vec![json!(0.3), json!(0.7), json!(1.0)]);
+
+    // Another type for a column; a Parquet file of the workspace opens as data of its own.
+    app.call("set_type", json!({ "store": s, "region": "Sales", "name": "qty", "dtype": "UInt8" }));
+    assert_eq!(typed("qty").1, "UInt8");
+    assert_eq!(app.ask("set_type", json!({ "store": s, "region": "Sales", "name": "region", "dtype": "Int64" })).0, 400);
+    std::fs::copy(app.dir.join("shop/Sales.parquet"), app.dir.join("copy of sales.parquet")).unwrap();
+    assert!(app.call("workspace", json!({}))["files"].as_array().unwrap().iter().any(|f| f["name"] == "copy of sales.parquet"));
+    let opened = app.call("open", json!({ "file": "copy of sales.parquet" }))["store"].as_str().unwrap().to_string();
+    assert_eq!(app.column(&opened, "Sales", "share"), vec![json!(0.3), json!(0.7), json!(1.0)]);
+}
+
+#[test]
+fn a_csv_file_opens_as_data_with_its_columns_typed() {
+    let app = App::start("csv");
+    // As a German Excel writes it: semicolons, decimal commas, a quoted value with one in it.
+    std::fs::write(app.dir.join("Umsatz 2026.csv"), "\u{feff}Monat;Region;Menge;Preis;Aktiv;Tag;Notiz\r\nJan;Nord;120;19,90;wahr;2026-01-31;\"a; b\"\r\nFeb;Süd;45;1.049,00;falsch;2026-02-28;\r\n").unwrap();
+    assert!(app.call("workspace", json!({}))["files"].as_array().unwrap().iter().any(|f| f["name"] == "Umsatz 2026.csv"));
+    let store = app.call("open", json!({ "file": "Umsatz 2026.csv" }))["store"].as_str().unwrap().to_string();
+    let tables = app.call("tables", json!({ "store": store }));
+    let columns: Vec<(String, String)> = tables["tables"][0]["columns"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap().to_string(), c["dtype"].as_str().unwrap().to_string())).collect();
+    assert_eq!(tables["tables"][0]["name"], "Umsatz_2026");
+    assert_eq!(columns.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), vec!["String", "String", "Int64", "Float64", "Boolean", "Date", "String"]);
+    assert_eq!(app.rows(&store, "Umsatz_2026")[1], json!({ "Monat": "Feb", "Region": "Süd", "Menge": 45, "Preis": 1049.0, "Aktiv": false, "Tag": "2026-02-28", "Notiz": null }));
+    assert_eq!(app.rows(&store, "Umsatz_2026")[0]["Notiz"], "a; b");
+    // It is data like any other: a formula on it.
+    app.call("add_column", json!({ "store": store, "region": "Umsatz_2026", "name": "Betrag", "logic": "=Menge*Preis" }));
+    assert_eq!(app.column(&store, "Umsatz_2026", "Betrag"), vec![json!(2388), json!(47205)]);
+    // What is no table is said.
+    std::fs::write(app.dir.join("bad.csv"), "a,b\n1,2,3\n").unwrap();
+    let (status, why) = app.ask("open", json!({ "file": "bad.csv" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("line 2 has 3 values"), "{why}");
+}
+
+#[test]
+fn pasted_cells_are_a_table_with_previews_profiles_and_a_history_to_look_at() {
+    let app = App::start("paste");
+    let s = "Eingefügt";
+    // As a German Excel copies cells: tabs between, decimal commas; the first line names.
+    let made = app.call("new_table", json!({ "store": s, "name": "Verkauf", "text": "region\tmenge\tpreis\nnord\t2\t1,5\nsüd\t3\t2,5\nnord\t5\t1,5\n" }));
+    assert_eq!((made["rows"].clone(), made["columns"].clone()), (json!(3), json!(3)));
+    assert_eq!(app.rows(s, "Verkauf")[1], json!({ "region": "süd", "menge": 3, "preis": 2.5 }));
+    // Without names in the first line the columns get some.
+    app.call("new_table", json!({ "store": s, "name": "Zahlen", "text": "1\t2\n3\t4\n" }));
+    assert_eq!(app.rows(s, "Zahlen")[0], json!({ "spalte1": 1, "spalte2": 2 }));
+
+    // What a formula would give is seen before it is taken; the table stays as it is.
+    let seen = app.call("preview", json!({ "store": s, "region": "Verkauf", "name": "betrag", "logic": "menge*preis", "rows": [2, 0] }));
+    assert_eq!(seen["values"], json!([7.5, 3.0]));
+    assert_eq!(app.rows(s, "Verkauf")[0], json!({ "region": "nord", "menge": 2, "preis": 1.5 }));
+    let (status, why) = app.ask("preview", json!({ "store": s, "region": "Verkauf", "name": "betrag", "logic": "menge*nichts", "rows": [0] }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("nichts"), "{why}");
+    assert!(!app.dir.join(s).join(".undo/try").exists());
+
+    // What a column holds: its values with how many there are of each; of many numbers, ranges.
+    let p = app.call("profile", json!({ "store": s, "region": "Verkauf", "column": "region" }));
+    assert_eq!((p["kind"].clone(), p["distinct"].clone(), p["top"].clone()), (json!("text"), json!(2), json!([{ "value": "nord", "n": 2 }, { "value": "süd", "n": 1 }])));
+    let p = app.call("profile", json!({ "store": s, "region": "Verkauf", "column": "menge", "view": { "filter": [{ "column": "region", "op": "=", "value": "nord" }] } }));
+    assert_eq!((p["rows"].clone(), p["min"].clone(), p["max"].clone(), p["mean"].clone()), (json!(2), json!(2.0), json!(5.0), json!(3.5)));
+    let many: Vec<J> = (0..40).map(|k| json!({ "region": "ost", "menge": k, "preis": 1 })).collect();
+    app.call("patch", json!({ "store": s, "region": "Verkauf", "patch": { "insert": { "rows": many } } }));
+    let p = app.call("profile", json!({ "store": s, "region": "Verkauf", "column": "menge" }));
+    assert_eq!(p["bins"].as_array().unwrap().len(), 8);
+    assert_eq!(p["bins"][0], json!({ "from": 0.0, "to": 4.875, "n": 7 }));
+
+    // The history: what a change did, and the table as it was after it.
+    app.call("add_column", json!({ "store": s, "region": "Verkauf", "name": "betrag", "logic": "menge*preis" }));
+    app.call("patch", json!({ "store": s, "region": "Verkauf", "patch": { "set": [{ "row": 0, "column": "menge", "value": 10 }] } }));
+    app.call("patch", json!({ "store": s, "region": "Verkauf", "patch": { "delete": [1] } }));
+    let last = app.call("step", json!({ "store": s, "back": 1 }));
+    assert_eq!((last["tables"][0]["name"].clone(), last["tables"][0]["before"].clone(), last["tables"][0]["after"].clone()), (json!("Verkauf"), json!(43), json!(42)));
+    let set = app.call("step", json!({ "store": s, "back": 2 }));
+    assert_eq!(set["tables"][0]["cells"], json!([{ "row": 0, "column": "menge", "was": "2" }, { "row": 0, "column": "betrag", "was": "3.0" }]));
+    assert_eq!((set["region"].clone(), set["rows"]["total"].clone(), set["rows"]["rows"][0]["betrag"].clone()), (json!("Verkauf"), json!(43), json!(15.0)));
+    let added = app.call("step", json!({ "store": s, "back": 3 }));
+    assert_eq!(added["tables"][0]["added"], json!(["betrag"]));
+    // Several of the last changes are taken back at once, and done again.
+    assert_eq!(app.call("undo", json!({ "store": s, "steps": 2 }))["undone"], "rows of Verkauf");
+    assert_eq!((app.rows(s, "Verkauf").as_array().unwrap().len(), app.rows(s, "Verkauf")[0]["menge"].clone()), (43, json!(2)));
+    app.call("redo", json!({ "store": s, "steps": 2 }));
+    assert_eq!(app.rows(s, "Verkauf").as_array().unwrap().len(), 42);
 }

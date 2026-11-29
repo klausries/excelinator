@@ -20,14 +20,20 @@ Object? typed(String text, [String? dtype]) {
   final t = text.trim();
   if (t.isEmpty) return null;
   final truth = RegExp(r'^(true|false|wahr|falsch)$', caseSensitive: false);
-  if (truth.hasMatch(t) && (dtype == null || dtype.isEmpty || dtype == 'Boolean')) return RegExp(r'^(true|wahr)$', caseSensitive: false).hasMatch(t);
+  if (truth.hasMatch(t) && (dtype == null || dtype.isEmpty || dtype == 'Null' || dtype == 'Boolean')) return RegExp(r'^(true|wahr)$', caseSensitive: false).hasMatch(t);
   final n = dtype == 'String' ? null : double.tryParse(t.replaceFirst(',', '.'));
   if (n == null || n.isNaN) return text;
   return n == n.roundToDouble() && n.abs() < 1e15 ? n.round() : n;
 }
 
 /// The text of a column's filter as the server takes it: `leer`, an operator with a
-/// value, or text the column is to contain.
+/// value, or text the column is to contain; several joined by `und` hold together
+/// (`>= 2 und < 5`).
+List<Json> filtersOf(String column, String text) => [
+  for (final part in text.split(RegExp(r'\s+(?:und|and)\s+', caseSensitive: false)))
+    if (part.trim().isNotEmpty) filterOf(column, part),
+];
+
 Json filterOf(String column, String text) {
   final t = text.trim();
   if (RegExp(r'^(leer|empty)$', caseSensitive: false).hasMatch(t)) return {'column': column, 'op': 'empty'};
@@ -91,6 +97,71 @@ class Place {
   String toString() => hash;
 }
 
-const kinds = {'table': 'Tabelle', 'cells': 'Einzelzellen', 'block': 'Block', 'stack': 'Stapel'};
+/// The types a column of data is most often given: as Polars names them, and in words.
+const commonTypes = [
+  ('String', 'Text'),
+  ('Float64', 'Zahl'),
+  ('Int64', 'Ganze Zahl'),
+  ('Boolean', 'Wahr / Falsch'),
+  ('Date', 'Datum'),
+  ('Datetime', 'Datum und Zeit'),
+  ('Time', 'Uhrzeit'),
+  ('Duration', 'Dauer'),
+  ('Decimal(18, 2)', 'Dezimalzahl, 2 Stellen'),
+  ('Categorical', 'Kategorie'),
+];
+
+/// A type as the head of a column shows it (a column that has no value yet has none).
+String typeShown(Object? type) => type == null || type == 'Null' ? 'noch ohne Typ' : '$type';
+
+const kinds = {'table': 'Tabelle', 'cells': 'Einzelzellen', 'block': 'Block', 'stack': 'Stapel', 'derived': 'Auswertung'};
+
+/// The ways to take one value of the rows of a group: as the engine names them, and in words.
+const groupValues = [
+  ('sum', 'Summe'),
+  ('mean', 'Mittel'),
+  ('median', 'Median'),
+  ('min', 'Minimum'),
+  ('max', 'Maximum'),
+  ('n_unique', 'Anzahl verschiedener'),
+  ('first', 'Erster'),
+  ('last', 'Letzter'),
+];
+
+/// A condition on the rows of a table as a person writes it (`menge > 2 und region =
+/// nord`: columns compared with values, joined by `und`), as the expression of Polars it
+/// is. What begins with `pl.` or `(` is such an expression already. Throws a
+/// [FormatException] that says what is not understood.
+String filterExpr(String text, List<String> columns) {
+  final t = text.trim();
+  if (t.isEmpty || t.startsWith('pl.') || t.startsWith('(')) return t;
+  final parts = <String>[];
+  for (final part in t.split(RegExp(r'\s+(?:und|and)\s+|\s*&\s*', caseSensitive: false))) {
+    final m = RegExp(r'^(.+?)\s*(<=|>=|!=|<>|==|=|<|>)\s*(.*)$').firstMatch(part.trim());
+    final name = m == null ? null : columns.where((c) => c.toLowerCase() == m[1]!.trim().toLowerCase()).firstOrNull;
+    if (m == null || name == null) {
+      throw FormatException('»$part« ist keine Bedingung: eine Spalte (${columns.join(', ')}), dann =, !=, <, <=, > oder >=, dann ein Wert; mehrere mit »und«. Oder ein Polars-Ausdruck: pl.col("menge") > 2');
+    }
+    final op = switch (m[2]!) {
+      '=' || '==' => '==',
+      '<>' || '!=' => '!=',
+      final o => o,
+    };
+    final value = m[3]!.trim();
+    final column = 'pl.col(${_quoted(name)})';
+    if (RegExp(r'^(leer|empty)$', caseSensitive: false).hasMatch(value) && (op == '==' || op == '!=')) {
+      parts.add('$column.${op == '==' ? 'is_null' : 'is_not_null'}()');
+    } else if (double.tryParse(value.replaceFirst(',', '.')) != null) {
+      parts.add('$column $op ${value.replaceFirst(',', '.')}');
+    } else if (RegExp(r'^(true|false|wahr|falsch)$', caseSensitive: false).hasMatch(value)) {
+      parts.add('$column $op ${RegExp(r'^(true|wahr)$', caseSensitive: false).hasMatch(value) ? 'True' : 'False'}');
+    } else {
+      parts.add('$column $op ${_quoted(value.replaceAll(RegExp('^["\']|["\']\$'), ''))}');
+    }
+  }
+  return parts.length == 1 ? parts.single : parts.map((p) => '($p)').join(' & ');
+}
+
+String _quoted(String text) => '"${text.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
 
 String kindOf(Object? kind) => kinds[kind] ?? '$kind';

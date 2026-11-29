@@ -216,6 +216,79 @@ pub fn summary(df: &Frame, rows: &[usize]) -> J {
     J::Object(out)
 }
 
+/// What a column holds in some rows of a frame, to show beside it: how many `rows`, how
+/// many of them have a value (`count`) or none (`empty`), how many values are `distinct`.
+/// Of numbers their `min`, `max` and `mean`; of other values the first and the last
+/// (`min`, `max`). `top`: the values there are most of (`value`, as a filter takes it,
+/// and `n`); of numbers with more values than that, `bins`: ranges of one width
+/// (`from`, `to`, `n`).
+pub fn profile(df: &Frame, rows: &[usize], column: &str) -> Result<J, String> {
+    const MOST: usize = 8;
+    let data = &df.column(column).ok_or_else(|| format!("no column {column:?}; the columns are {:?}", df.names()))?.data;
+    let texts: Vec<String> = rows.iter().filter_map(|&k| data.text(k)).filter(|t| !t.is_empty()).collect();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for t in &texts {
+        *counts.entry(t.as_str()).or_default() += 1;
+    }
+    let mut top: Vec<(&str, usize)> = counts.iter().map(|(t, n)| (*t, *n)).collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let numeric = matches!(data, Data::Int64(_) | Data::Float64(_));
+    let mut out = json!({ "column": column, "kind": if numeric { "number" } else { "text" }, "rows": rows.len(), "count": texts.len(), "empty": rows.len() - texts.len(), "distinct": counts.len() });
+    if numeric {
+        let numbers = data.numbers();
+        let values: Vec<f64> = rows.iter().filter_map(|&k| numbers[k]).filter(|x| x.is_finite()).collect();
+        if let (Some(min), Some(max)) = (values.iter().copied().reduce(f64::min), values.iter().copied().reduce(f64::max)) {
+            out["min"] = json!(min);
+            out["max"] = json!(max);
+            out["mean"] = json!(shown(values.iter().sum::<f64>() / values.len() as f64));
+            if counts.len() > MOST && max > min {
+                let mut bins = vec![0usize; MOST];
+                for x in &values {
+                    bins[(((x - min) / (max - min) * MOST as f64) as usize).min(MOST - 1)] += 1;
+                }
+                let edge = |k: usize| shown(min + (max - min) * k as f64 / MOST as f64);
+                out["bins"] = bins.iter().enumerate().map(|(k, n)| json!({ "from": edge(k), "to": edge(k + 1), "n": n })).collect();
+                return Ok(out);
+            }
+        }
+        // (Few numbers: each as a value, in their order.)
+        top.sort_by(|a, b| a.0.parse::<f64>().unwrap_or(0.0).total_cmp(&b.0.parse::<f64>().unwrap_or(0.0)));
+    } else {
+        out["min"] = json!(texts.iter().min());
+        out["max"] = json!(texts.iter().max());
+    }
+    out["top"] = top.iter().take(MOST).map(|(value, n)| json!({ "value": value, "n": n })).collect();
+    Ok(out)
+}
+
+/// What differs between two states of a table: the `cells` whose value is another one
+/// (`row`, `column`, and what it `was`; the first `most` of them, `count` says how many
+/// there are), where both have the same rows; else the rows `before` and `after`. And
+/// the columns `added` and `removed`.
+pub fn differs(was: &Frame, now: &Frame, most: usize) -> J {
+    let added: Vec<&str> = now.names().into_iter().filter(|n| was.column(n).is_none()).collect();
+    let removed: Vec<&str> = was.names().into_iter().filter(|n| now.column(n).is_none()).collect();
+    let mut out = json!({ "added": added, "removed": removed, "before": was.height, "after": now.height });
+    if was.height == now.height {
+        let (mut cells, mut count) = (Vec::new(), 0usize);
+        for c in &now.columns {
+            let Some(old) = was.column(&c.name).filter(|old| old.data != c.data) else { continue };
+            for k in 0..now.height {
+                let before = old.data.text(k);
+                if before != c.data.text(k) {
+                    count += 1;
+                    if cells.len() < most {
+                        cells.push(json!({ "row": k, "column": c.name, "was": before }));
+                    }
+                }
+            }
+        }
+        out["cells"] = json!(cells);
+        out["count"] = json!(count);
+    }
+    out
+}
+
 /// The rows of a frame in another order or a part of them.
 pub fn taken(df: &Frame, rows: &[usize]) -> Frame {
     Frame { height: rows.len(), columns: df.columns.iter().map(|c| Column::new(c.name.clone(), c.data.take(rows))).collect() }
@@ -274,6 +347,26 @@ pub fn patched(df: &Frame, patch: &J) -> Result<Frame, String> {
         columns.push(Column::new(c.name.clone(), Data::concat(&parts.iter().collect::<Vec<_>>())));
     }
     Frame::new(order.len(), columns)
+}
+
+/// Where the rows of a frame of `n` rows are after a patch (see [`patched`]): for each,
+/// its number then, or `None` if the patch deletes it.
+pub fn moved(n: usize, patch: &J) -> Vec<Option<usize>> {
+    let gone: HashSet<usize> = patch["delete"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|r| r as usize)).collect();
+    let new = patch["insert"]["rows"].as_array().map_or(0, Vec::len);
+    let at = patch["insert"]["at"].as_u64().map_or(n, |a| (a as usize).min(n));
+    let mut next = 0;
+    (0..n)
+        .map(|k| {
+            if k == at {
+                next += new;
+            }
+            (!gone.contains(&k)).then(|| {
+                next += 1;
+                next - 1
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

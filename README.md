@@ -39,8 +39,10 @@ any other agent the tools, and a porting guide tells it how to finish the job.
   against the workbook. What it cannot translate yet is named, never hidden.
 - **Brings it back.** Changed data goes into the workbook as it was built: tables grow
   and shrink, sums below them follow, formats stay.
-- **Shows it.** An app in the browser, inside a chat (MCP Apps) and on the desktop, in
-  the look of Excel, with levels for data, model, the sheet and the program.
+- **Shows it.** An app in the browser and inside a chat (MCP Apps), in the look of
+  Excel: tables and their formulas, the workbook they came from, the program.
+- **Needs nothing installed.** The whole engine also runs inside the page (WebAssembly);
+  an agent on your machine reaches it through one small Python file.
 
 ## Quick start
 
@@ -49,7 +51,7 @@ With [uv](https://docs.astral.sh/uv/) and the wheel from the
 processor; nothing is compiled on your machine):
 
 ```sh
-uv tool install xlcells-0.1.0.dev1-py3-none-any.whl   # the MCP server: xlcells-mcp
+uv tool install xlcells-0.1.0.dev2-py3-none-any.whl   # the MCP server: xlcells-mcp
 xlcells-mcp --app ./my-workbooks                       # the app: http://127.0.0.1:8787/
 ```
 
@@ -61,6 +63,16 @@ wb.calculate()                           # every formula, as Excel calculates it
 wb.regions["Sales"].to_polars()          # a table found in the sheet, as a DataFrame
 store = wb.to_store("sales-plan.store")  # Parquet files that carry their logic
 store.to_port("sales-plan-port")         # the workbook as a Python program
+```
+
+**Nothing to install at all?** Give your agent the skill `excel-bridge-skill.zip` (in
+Claude Code: unpack it into `~/.claude/skills/`). Its program `xl.py` needs only Python
+3.8 or later; it opens the excelinator page in your browser, where the work is done and
+you watch it, and the files stay in your folder:
+
+```sh
+python3 xl.py call open_workbook path=sales-plan.xlsx
+python3 xl.py call describe store=sales-plan.xlsx.store
 ```
 
 **Windows, locked down?** Download `excelinator-…-windows-x64.zip` (or `-arm64`), unpack
@@ -106,6 +118,7 @@ own, 32 of 32 calculated columns and cells, 0 different values, also on changed 
 |---|---|
 | Claude Desktop | add `xlcells-mcp` as a local MCP server (`"command": "xlcells-mcp"`); on Windows the unpacked folder's `python\python.exe -m xlcells.mcp` |
 | Claude Code | `claude mcp add excelinator -- xlcells-mcp`, and the skill [`skills/excel-port`](skills/excel-port) |
+| Any agent that runs commands on your machine | the skill [`skills/excel-bridge`](skills/excel-bridge): `xl.py tools`, `xl.py call …`, or `xl.py mcp` as an MCP server; nothing installed, the page in your browser does the work |
 | Copilot Studio, ChatGPT | `xlcells-mcp --http … --token …` behind HTTPS; see [docs/copilot-agent.md](docs/copilot-agent.md) |
 
 The server offers 22 tools (23 with a workspace: open, describe, read and change regions, run, export, port …),
@@ -122,7 +135,7 @@ for chats that show apps.
   your environment.
 - **Python** (`xlcells`) with the interface of openpyxl, so existing scripts keep working.
 - **Dart** for the app: one core, drawn by [Jaspr](https://jaspr.site) in the browser and
-  in chats, and by [Flutter](https://flutter.dev) on the desktop.
+  in chats. (A desktop app on the same core is not part of the releases yet.)
 
 ## Status
 

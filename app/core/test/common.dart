@@ -66,8 +66,11 @@ class TestHost implements Host {
 
   @override
   Future<String?> ask(String question, {String initial = ''}) async => answers.removeAt(0);
+  /// What they say to a question of yes or no.
+  bool yes = true;
+
   @override
-  Future<bool> confirm(String question) async => true;
+  Future<bool> confirm(String question) async => yes;
   @override
   Future<(String, List<int>)?> pickWorkbook() async => file;
   @override
@@ -78,6 +81,8 @@ class TestHost implements Host {
 Iterable<Part> every(Iterable<Part> parts) sync* {
   for (final p in parts) {
     yield p;
+    // (What a button holds in its menu is there to be pressed too.)
+    if (p is Act) yield* every(p.menu);
     if (p is Parts) yield* every(p.kids);
     if (p is Listing) yield* every(p.rows.expand((r) => r.cells));
   }
@@ -107,5 +112,21 @@ extension Find on Screen {
 extension Read on DataGrid {
   int col(String name) => cols.indexWhere((c) => c.name == name);
   Cell at(int row, String name) => cell(row, col(name));
-  List<String> column(String name) => [for (var r = 0; r < rows; r++) at(r, name).text];
+
+  /// The rows there are (the last line of a grid may be the row to be).
+  int get count => rows - (fresh ? 1 : 0);
+  List<String> column(String name) => [for (var r = 0; r < count; r++) at(r, name).text];
+
+  /// The columns there are (the last may be the column to be).
+  List<String> get names => [for (final c in cols) if (!c.fresh) c.name];
+
+  /// A line of the menu of a column's head, or of a row's (found by how it begins).
+  Act ofColumn(String name, String label) => pick(menu!(-1, col(name)), label);
+  Act ofRow(int row, String label) => pick(menu!(row, -1), label);
+}
+
+/// The line of a menu that begins with `label`, those of the menus it opens too.
+Act pick(List<Act> menu, String label) {
+  Iterable<Act> all(List<Act> m) => m.expand((a) => [a, ...all(a.menu)]);
+  return all(menu).firstWhere((a) => a.label.startsWith(label), orElse: () => throw StateError('no line "$label" among ${all(menu).map((a) => a.label).toList()}'));
 }

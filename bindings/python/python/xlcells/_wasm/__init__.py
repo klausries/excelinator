@@ -129,6 +129,17 @@ def _host(name, args, blobs):
         return {"ok": None}, [_to_ipc(shim.read_parquet(args[0]))]
     if name == "read_note":
         return {"ok": shim.read_note(args[0], args[1])}, []
+    if name == "types":
+        return {"ok": shim.types(args[0])}, []
+    if name == "kind_of":
+        return {"ok": shim.kind_of(args[0])}, []
+    if name == "retype":
+        shim.retype(*args)
+        return {"ok": None}, []
+    if name == "expressions":
+        return {"ok": shim.expressions(*args)}, []
+    if name == "derive":
+        return {"ok": shim.derive(args[0], [tuple(s) for s in args[1]], *args[2:])}, []
     if name == "check_port":
         from .._port_check import differing
 

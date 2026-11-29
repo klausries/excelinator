@@ -7,7 +7,10 @@ description = "The engine of xl-engine on Polars: its formula expressions run by
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
-polars = { version = "=0.55.2", default-features = false, features = ["lazy", "round_series", "abs", "dtype-u8", "cum_agg", "strings", "log", "temporal", "replace", "search_sorted", "regex", "parquet"] }
+polars = { version = "=0.55.2", default-features = false, features = ["lazy", "round_series", "abs", "dtype-u8", "cum_agg", "strings", "log", "temporal", "replace", "search_sorted", "regex", "dtype-full", "timezones", "rolling_window", "rank", "diff", "pct_change", "is_in", "is_between", "sign", "trigonometry", "string_pad", "string_reverse", "concat_str", "is_unique", "is_first_distinct", "is_last_distinct", "mode", "moment", "ewma", "interpolate", "month_start", "month_end", "offset_by", "range", "extract_jsonpath", "product", "coalesce", "rle", "string_to_integer", "cumulative_eval", "true_div"] }
+# Parquet from polars-io itself: the switch `parquet` of polars brings its streaming engine
+# with it, which is not needed here and does not build for WebAssembly.
+polars-io = { version = "=0.55.2", default-features = false, features = ["parquet"] }
 xl-cells = { version = "0.1.0", path = "../xl-cells" }
 xl-engine = { version = "0.1.0", path = "../xl-engine" }
 xl-formula = { version = "0.1.0", path = "../xl-formula" }

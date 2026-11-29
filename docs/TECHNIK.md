@@ -2,18 +2,18 @@
 
 Excel-Port und Excel-Ablösung. Rust für alles außer UI und Scripting, Dart für Scripting, Flutter für die UI.
 
-## Installieren (Vorabversion 0.1.0.dev1)
+## Installieren (Vorabversion 0.1.0.dev2)
 
 Das Python-Paket `xlcells` trägt seinen Rechenkern als ein WebAssembly-Modul
 (`bindings/wasm`, ausgeführt von `wasmtime`): ein Paket für jeden Prozessor und jedes
 System, auf dem Rechner wird nichts gebaut. Es braucht Python ab 3.11, Polars und
 `wasmtime` (beide als fertige Pakete für Windows, macOS und Linux).
 
-    uv tool install xlcells-0.1.0.dev1-py3-none-any.whl     # der MCP-Server als Programm xlcells-mcp
-    uv pip install xlcells-0.1.0.dev1-py3-none-any.whl      # die Bibliothek in einer Umgebung
+    uv tool install xlcells-0.1.0.dev2-py3-none-any.whl     # der MCP-Server als Programm xlcells-mcp
+    uv pip install xlcells-0.1.0.dev2-py3-none-any.whl      # die Bibliothek in einer Umgebung
 
 Für Windows gibt es je einen Ordner für x64 und ARM64
-(`excelinator-0.1.0.dev1-windows-x64.zip`): entpacken und benutzen, ohne Installation und
+(`excelinator-0.1.0.dev2-windows-x64.zip`): entpacken und benutzen, ohne Installation und
 ohne Administratorrechte. Er bringt Python (eingebettete Fassung von python.org), die
 Pakete und uv mit; `xlcells-mcp.cmd` startet den MCP-Server, `xlcells-app.cmd ORDNER` die
 App im Browser, `README.txt` darin sagt, wie Claude Desktop ihn einträgt. Wo ein Rechner

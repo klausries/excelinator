@@ -220,6 +220,10 @@ pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             report(xl_engine::store::set_cells(&*b(), &dir(a, 0)?, &cells)?)
         }
         "store_recalculate" => recalculated(xl_engine::store::recalculate(&*b(), &dir(a, 0)?)?),
+        "store_change" => {
+            let args: J = serde_json::from_str(a.str(2)?).map_err(|e| format!("the arguments are not JSON: {e}"))?;
+            recalculated(xl_engine::tables::call(&*b(), &dir(a, 0)?, a.str(1)?, &args)?)
+        }
         "recalculate_files" => {
             let backend = b();
             let mut files = Vec::new();

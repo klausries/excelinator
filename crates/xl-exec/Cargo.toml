@@ -1,0 +1,15 @@
+[package]
+name = "xl-exec"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "The engine of xl-engine without Polars: its formula expressions run by a small executor of its own, for where there is no Polars (a browser)"
+
+[dependencies]
+regex = "1"
+xl-engine = { version = "0.1.0", path = "../xl-engine" }
+
+[dev-dependencies]
+xl-cells = { version = "0.1.0", path = "../xl-cells" }
+xl-polars = { version = "0.1.0", path = "../xl-polars" }
+xl-xls = { version = "0.1.0", path = "../xl-xls" }

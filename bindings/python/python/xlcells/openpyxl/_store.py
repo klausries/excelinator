@@ -237,6 +237,110 @@ class Store:
         """
         return _report(engine("A store").store_recalculate(self.path))
 
+    # Data alone, without the workbook: the Parquet files with their notes are the document.
+
+    def _tables(self, op, **args):
+        return _report(engine("A store").store_change(self.path, op, json.dumps({k: v for k, v in args.items() if v is not None})))
+
+    def detach(self):
+        """Let the data go on without its workbook: the workbook leaves the store, and
+        every calculated column and cell keeps its formula written with names
+        (``[@qty]*[@price]*Factor``), translated anew for the data alone. From then on
+        tables and columns can be made, named anew and taken away, and ``set_formula``
+        takes formulas by names. What has no translation keeps its values (``kept`` of
+        the result says why). Returns what ``recalculate`` returns."""
+        return self._tables("detach")
+
+    def set_formula(self, table, column, formula):
+        """Give a column of a table, or a single value, a formula (data alone, see
+        ``detach``); a column the table does not have yet is added. The formula is
+        written as in Excel with names for what it reads: ``qty*price`` (columns of the
+        own row), ``SUMIF(Orders[region], region, Orders[amount])`` (whole columns of a
+        table), the names of single values; or as an expression of Polars, which begins
+        with ``pl.``: ``pl.col("revenue").rolling_mean(3).over("region")``. ``None`` makes
+        it data again (it keeps its values). All that is calculated is calculated anew; returns what
+        ``recalculate`` returns."""
+        return self._tables("set_formula", table=table, column=column, formula=None if formula is None else str(formula).lstrip("="))
+
+    def new_table(self, name, columns):
+        """A new table with one empty row (data alone): `columns` maps names to types
+        (any type of Polars as Polars names it: ``Int64``, ``Float32``, ``Decimal(10, 2)``,
+        ``Date``, ``Datetime(us)``, ``Categorical``, ``List(Int64)``, …), or lists names (text)."""
+        typed = columns.items() if isinstance(columns, dict) else [(c, "String") for c in columns]
+        self._tables("new_table", name=name, columns=[{"name": n, "dtype": t} for n, t in typed])
+
+    def add_column(self, table, column, dtype="Float64"):
+        """A new, empty column of data in a table (data alone)."""
+        self._tables("add_column", table=table, column=column, dtype=dtype)
+
+    def set_type(self, table, column, dtype):
+        """Give a column of data another type (data alone): any type of Polars, written
+        as Polars names it (``Int32``, ``Decimal(10, 2)``, ``Datetime(us, Europe/Berlin)``,
+        ``List(String)``, ``Categorical``); its values are cast, and what is no value of
+        the type raises ValueError. Returns what ``recalculate`` returns."""
+        return self._tables("set_type", table=table, column=column, dtype=dtype)
+
+    def adopt(self):
+        """Take Parquet files of the store that other programs put there as tables."""
+        self._tables("adopt")
+
+    def rename_column(self, table, column, to):
+        """Another name for a column (data alone): the formulas that name it are written
+        with the new one. Returns what ``recalculate`` returns."""
+        return self._tables("rename_column", table=table, column=column, to=to)
+
+    def drop_column(self, table, column):
+        """Take a column out of a table (data alone); not while a formula names it."""
+        self._tables("drop_column", table=table, column=column)
+
+    def move_column(self, table, column, at):
+        """Put a column where the column number `at` of its table is now (from 0)."""
+        self._tables("move_column", table=table, column=column, at=at)
+
+    def rename_table(self, table, to):
+        """Another name for a table (data alone): its file has it, and the formulas that
+        name the table are written with it. Returns what ``recalculate`` returns."""
+        return self._tables("rename_table", table=table, to=to)
+
+    def derive(self, name, source, *, join=None, on=None, filter=None, group=None, values=None, sort=None):
+        """A table made from other tables, which follows them (data alone): the rows of
+        `source`; with `join` (another table) and `on` (``{"own column": "its column"}``,
+        or a name both have), beside each row the columns of the first row there with the
+        same values; of these the rows for which `filter` holds (an expression of
+        Polars: ``'pl.col("qty") > 2'``); with `group` (columns), one row for each
+        combination of their values, with `values` of its rows: ``{"amount": "sum",
+        "n": "count", "price": ("mean", "unit_price"), "top": 'pl.col("amount").max()'}``
+        (name: how to take the column of that name; or how and of which column; or an
+        expression of Polars); in the order of `sort` (``["region", ("amount",
+        "desc")]``). Called again with the same name, the table is made that other way.
+        Its rows cannot be changed themselves; it can have calculated columns of its own
+        (``set_formula``). Returns what ``recalculate`` returns."""
+        hows = ("sum", "mean", "median", "min", "max", "count", "n_unique", "first", "last")
+        spec = {"source": source}
+        if join is not None:
+            pairs = on.items() if isinstance(on, dict) else [(c, c) for c in ([on] if isinstance(on, str) else on or [])]
+            spec["join"] = {"table": join, "on": [list(p) for p in pairs]}
+        if filter is not None:
+            spec["filter"] = str(filter)
+        if group is not None:
+            spec["group"] = [group] if isinstance(group, str) else list(group)
+            made = []
+            for value, how in (values or {}).items():
+                if isinstance(how, tuple):
+                    made.append({"name": value, "how": how[0], "column": how[1]})
+                elif how in hows:
+                    made.append({"name": value, "how": how, "column": value})
+                else:
+                    made.append({"name": value, "expr": str(how)})
+            spec["values"] = made
+        if sort is not None:
+            spec["sort"] = [{"column": c, "desc": False} if isinstance(c, str) else {"column": c[0], "desc": str(c[1]).lower().startswith("desc")} for c in ([sort] if isinstance(sort, str) else sort)]
+        return self._tables("derive", table=name, spec=spec)
+
+    def drop_table(self, table):
+        """Take a table away (data alone); not while a formula of another table names it."""
+        self._tables("drop_table", table=table)
+
     def to_port(self, path, accuracy="auto", replace=False):
         """The store as a Python project on Polars (a port of the workbook) in the folder
         `path`: its inputs, what the workbook calculates from them, the program

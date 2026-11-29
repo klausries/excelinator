@@ -102,6 +102,9 @@ pub enum ColumnSource {
     /// or (`text`) text only.
     NoNumbers { column: Key, text: bool },
     Text(Key),
+    /// Its texts as the numbers Excel reads them as (`"5"` where a number is compared);
+    /// only with [`Mapper::guarded`].
+    Parsed(Key),
 }
 
 /// The cells of a fixed range.
@@ -139,6 +142,14 @@ pub struct Mapped {
     /// The rows of the sheet it is for (0-based, first and last).
     pub rows: (u32, u32),
     pub is_bool: bool,
+    /// What the plan does not hold for, each an output `_g<k>` of it that is true in the
+    /// rows concerned (only with [`Mapper::guarded`]; else such a plan is none).
+    pub guards: Vec<String>,
+    /// The plan holds values of the data it was made from (a table looked up in, the
+    /// rows a condition chose): it is right for that data only (only with [`Mapper::guarded`]).
+    pub baked: bool,
+    /// The columns whose values a baked plan holds.
+    pub reads: Vec<Key>,
 }
 
 /// The cells of a workbook by place, and which of them the regions name or calculate.
@@ -219,11 +230,14 @@ pub struct Mapper<'a> {
     /// Numbers in columns of mixed kinds are read from their text in the data (for
     /// notes); else from the workbook (for a program, which has it).
     pub mixed: bool,
+    /// Take plans that do not hold for every value (see [`Mapped::guards`]): for data
+    /// without a workbook, where the plan is all there is and is checked as it runs.
+    pub guarded: bool,
 }
 
 impl<'a> Mapper<'a> {
     pub fn new(wb: &'a Workbook, regions: &'a [Region], context: &'a Context, ex: Option<&'a dyn Executor>) -> Mapper<'a> {
-        Mapper { wb, regions, at: &context.at, last_rows: &context.last_rows, cell_at: &context.cell_at, calculated: &context.calculated, ex, mixed: false }
+        Mapper { wb, regions, at: &context.at, last_rows: &context.last_rows, cell_at: &context.cell_at, calculated: &context.calculated, ex, mixed: false, guarded: false }
     }
 
     fn calc_dep(&self, key: &Key, deps: &mut Vec<Key>) {
@@ -272,7 +286,8 @@ impl<'a> Mapper<'a> {
         self.calc_dep(&key, deps);
         let kinds = |f: &dyn Fn(Kind) -> bool| (rows.0..=rows.1).any(|r| self.at.get(&(sheet, r, col)).is_some_and(|&i| f(self.wb.cells.kind[i])));
         match (c.dtype.as_str(), text) {
-            ("Int64" | "Float64" | "Boolean", false) => Ok(ColumnSource::Numbers(key)),
+            // Dates and times are their numbers to a formula, as in a sheet.
+            ("Int64" | "Float64" | "Boolean" | "Date" | "Datetime" | "Time" | "Duration", false) => Ok(ColumnSource::Numbers(key)),
             ("Null", false) => Ok(ColumnSource::NoNumbers { column: key, text: false }),
             ("String", false) if !kinds(&|k| matches!(k, Kind::Number | Kind::Bool)) => Ok(ColumnSource::NoNumbers { column: key, text: true }),
             ("String", false) => Err(format!("the column {} holds numbers and text", c.name)),
@@ -379,24 +394,25 @@ impl<'a> Mapper<'a> {
         if l.own.is_some() {
             return Err("it reads its own column at other rows".into());
         }
-        if let Some(why) = t.guards.first() {
+        if let Some(why) = t.guards.first().filter(|_| !self.guarded) {
             return Err(format!("rows the translation does not hold for: {why}"));
         }
         if l.reach != (0, 0) {
             return Err("it reads rows above or below its own".into());
         }
-        if !l.parsed_columns.is_empty() {
+        if !l.parsed_columns.is_empty() && !self.guarded {
             return Err("it reads text as numbers".into());
         }
         let a = &l.assumptions;
-        if !a.extents.is_empty() {
+        if !a.extents.is_empty() && !self.guarded {
             return Err("it depends on how far the sheet reaches".into());
         }
         if a.columns.iter().any(|c| c.error) {
             return Err("a column it reads holds error values".into());
         }
         // What the translation took as it was must not be data of the program.
-        for p in &a.pinned {
+        // (With `guarded` the plan is made anew when such a value changes: see `Mapped::baked`.)
+        for p in a.pinned.iter().filter(|_| !self.guarded) {
             for row in p.first..=p.last {
                 let held = self.at.get(&(p.sheet, row, p.col)).is_some_and(|&i| self.wb.cells.kind[i] != Kind::Blank || self.wb.cells.formula[i].is_some());
                 if held {
@@ -413,6 +429,13 @@ impl<'a> Mapper<'a> {
                 if used.contains(&name) {
                     inputs.push(if single { Input::Own { name, cell: self.scalar_of(sheet, rows.0, col1 - 1, &mut deps), text } } else { Input::Column { name, source: self.column_of(sheet, col1 - 1, rows, text, &mut deps)? } });
                 }
+            }
+        }
+        for &(sheet, col1) in &l.parsed_columns {
+            let name = crate::lift::parsed_column_name(sheet, col1);
+            if used.contains(&name) {
+                let ColumnSource::Text(key) = self.column_of(sheet, col1 - 1, rows, true, &mut deps)? else { return Err("a column read as text is none".into()) };
+                inputs.push(Input::Column { name, source: ColumnSource::Parsed(key) });
             }
         }
         for &(sheet, row, col, text) in &a.cell_inputs {
@@ -439,7 +462,17 @@ impl<'a> Mapper<'a> {
             return Err(format!("the plan reads {missing}, which has no source in the program"));
         }
         let is_bool = l.is_bool;
-        Ok(Mapped { plan: t.plan, inputs, deps, rows, is_bool })
+        let mut reads: Vec<Key> = Vec::new();
+        if self.guarded {
+            for p in &a.pinned {
+                let found = self.regions.iter().enumerate().find_map(|(t, r)| (r.area.sheet == p.sheet).then(|| r.columns.iter().find(|c| c.col == p.col).map(|c| (t, c.name.clone()))).flatten());
+                if let Some(key) = found.filter(|key| !reads.contains(key)) {
+                    reads.push(key);
+                }
+            }
+        }
+        let baked = self.guarded && !(a.pinned.is_empty() && a.extents.is_empty());
+        Ok(Mapped { plan: t.plan, inputs, deps, rows, is_bool, guards: t.guards, baked, reads })
     }
 
     /// The value of a cell of the workbook as a calculation takes it.
@@ -511,6 +544,7 @@ impl<'a> Mapper<'a> {
                         ColumnSource::NoNumbers { column, text: false } => (column, "empty"),
                         ColumnSource::NoNumbers { column, text: true } => (column, "no number"),
                         ColumnSource::Text(k) => (k, "text"),
+                        ColumnSource::Parsed(k) => (k, "parsed"),
                     };
                     with(json!({ "name": short[name.as_str()], "column": self.key_json(home, key) }), how)
                 }
@@ -541,6 +575,13 @@ impl<'a> Mapper<'a> {
         let mut o = json!({ "plan": plan, "inputs": inputs, "first_row": m.rows.0 + 1, "rows": m.rows.1 - m.rows.0 + 1 });
         if m.is_bool {
             o["bool"] = json!(true);
+        }
+        if !m.guards.is_empty() {
+            o["guards"] = json!(m.guards);
+        }
+        if m.baked {
+            o["baked"] = json!(true);
+            o["reads"] = m.reads.iter().map(|(k, name)| json!([self.regions[*k].name, name])).collect();
         }
         o
     }
@@ -784,6 +825,7 @@ struct Noted {
     first_row: u32,
     rows: usize,
     is_bool: bool,
+    guards: Vec<String>,
 }
 
 /// What [`recalculate`] did.
@@ -869,6 +911,11 @@ impl World<'_> {
                             Data::Float64(v) => v.clone(),
                             Data::Bool(v) => v.iter().map(|x| x.map(|b| if b { 1.0 } else { 0.0 })).collect(),
                             Data::Null(k) => vec![None; *k],
+                            // As Excel counts them: days since 1900, the time of day as a fraction.
+                            Data::Date(v) => v.iter().map(|x| x.map(|d| serial(d as f64, self.date1904))).collect(),
+                            Data::Datetime(v) => v.iter().map(|x| x.map(|ms| serial(ms.div_euclid(86_400_000) as f64, self.date1904) + ms.rem_euclid(86_400_000) as f64 / 86_400_000.0)).collect(),
+                            Data::Time(v) => v.iter().map(|x| x.map(|ns| ns as f64 / 86_400e9)).collect(),
+                            Data::Duration(v) => v.iter().map(|x| x.map(|ms| ms as f64 / 86_400_000.0)).collect(),
                             other => return Err(format!("{} held numbers and holds {} now", what(c), other.type_name())),
                         };
                         t.push(name.clone(), if matches!(source, ColumnSource::Numbers(_)) { numbers } else { vec![None; n] });
@@ -881,6 +928,10 @@ impl World<'_> {
                     }
                     ColumnSource::Text(c) => match self.column(c)? {
                         Data::String(v) => t.push(name.clone(), v.clone()),
+                        other => return Err(format!("{} held text and holds {} now", what(c), other.type_name())),
+                    },
+                    ColumnSource::Parsed(c) => match self.column(c)? {
+                        Data::String(v) => t.push(name.clone(), v.iter().map(|x| x.as_deref().and_then(|x| crate::lift::text_as_number(x, self.date1904))).collect::<Vec<Option<f64>>>()),
                         other => return Err(format!("{} held text and holds {} now", what(c), other.type_name())),
                     },
                 },
@@ -983,6 +1034,7 @@ fn noted(v: &J, plan: Arc<Plan>, home: usize, index: &HashMap<&str, usize>) -> R
                 "empty" => ColumnSource::NoNumbers { column: c, text: false },
                 "no number" => ColumnSource::NoNumbers { column: c, text: true },
                 "text" => ColumnSource::Text(c),
+                "parsed" => ColumnSource::Parsed(c),
                 other => return Err(format!("a column as {other:?} is not understood")),
             };
             inputs.push(Input::Column { name: name()?, source });
@@ -1019,7 +1071,7 @@ fn noted(v: &J, plan: Arc<Plan>, home: usize, index: &HashMap<&str, usize>) -> R
     let mut deps: Vec<Key> = Vec::new();
     for i in &inputs {
         match i {
-            Input::Column { source: ColumnSource::Numbers(c) | ColumnSource::Text(c) | ColumnSource::NoNumbers { column: c, .. }, .. } => deps.push(c.clone()),
+            Input::Column { source: ColumnSource::Numbers(c) | ColumnSource::Text(c) | ColumnSource::Parsed(c) | ColumnSource::NoNumbers { column: c, .. }, .. } => deps.push(c.clone()),
             Input::Own { cell, .. } | Input::Cell { cell, .. } => of_scalar(cell, &mut deps),
             Input::Range { source: RangeSource::Columns(k, names), .. } => deps.extend(names.iter().map(|n| (*k, n.clone()))),
             Input::Range { source: RangeSource::Cells(list), .. } => list.iter().for_each(|s| of_scalar(s, &mut deps)),
@@ -1033,6 +1085,7 @@ fn noted(v: &J, plan: Arc<Plan>, home: usize, index: &HashMap<&str, usize>) -> R
         first_row: v["first_row"].as_u64().unwrap_or(1) as u32,
         rows: v["rows"].as_u64().unwrap_or(1) as usize,
         is_bool: v["bool"].as_bool().unwrap_or(false),
+        guards: v["guards"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect(),
     })
 }
 
@@ -1065,7 +1118,7 @@ impl Stale {
         m.inputs
             .iter()
             .find_map(|i| match i {
-                Input::Column { source: ColumnSource::Numbers(c) | ColumnSource::Text(c) | ColumnSource::NoNumbers { column: c, .. }, .. } => self.any(c),
+                Input::Column { source: ColumnSource::Numbers(c) | ColumnSource::Text(c) | ColumnSource::Parsed(c) | ColumnSource::NoNumbers { column: c, .. }, .. } => self.any(c),
                 Input::Own { cell, .. } | Input::Cell { cell, .. } => self.scalar(cell),
                 Input::Range { source: RangeSource::Columns(k, names), .. } => names.iter().find_map(|n| self.any(&(*k, n.clone()))),
                 Input::Range { source: RangeSource::Cells(list), .. } => list.iter().find_map(|s| self.scalar(s)),
@@ -1219,6 +1272,14 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
             if let Some(mapped) = &item.mapped {
                 let outcome = outs.remove(&i).unwrap_or_else(|| Err("not calculated".into())).and_then(|out| {
                     let m = mapped.as_ref().map_err(Clone::clone)?;
+                    // Rows the plan does not hold for: the column is not calculated, and why is said.
+                    for (g, why) in m.guards.iter().enumerate() {
+                        let Some(marks) = out.column(&format!("_g{g}")) else { continue };
+                        let rows: Vec<usize> = (0..out.height).filter(|k| marks.bool(*k).unwrap_or(false)).collect();
+                        if let Some(first) = rows.first() {
+                            return Err(format!("{why} (row {} and {} more)", first + 1, rows.len() - 1));
+                        }
+                    }
                     let data = result_data(&out, m.is_bool, item.dtype.as_deref().filter(|_| !is_single), world.date1904)?;
                     if is_single {
                         world.fresh.insert(item.key.clone(), value_at(&data, 0, world.date1904));

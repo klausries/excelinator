@@ -4,7 +4,7 @@ part of 'app.dart';
 extension _Frame on App {
   List<Part> _head() {
     final stores = list(ws?['stores']);
-    final undo = (info?['undo'] as List?) ?? const [];
+    final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [];
     return [
       const Words('excelinator', Tone.brand),
       Pick(
@@ -17,27 +17,124 @@ extension _Frame on App {
         (store) => go(Place(store, place.level)),
         hint: 'Datensatz …',
       ),
+      _commandField(),
       Act('Mappen …', () {
         home = true;
         go(const Place());
       }),
-      Parts(Lay.tabs, [
-        // Data and model show the same tables: the one looked at stays (the program shows all).
-        for (final l in Level.values)
-          Act(l.label, info == null || (l == Level.book && !hasBook) || (l == Level.program && !hasBook) ? null : () => go(Place(place.store, l, l == Level.book || l == Level.program || place.level == Level.book ? null : place.item)), on: info != null && l == place.level),
-      ]),
+      // One sheet: the data is the app, and the head is one line. What else there is of a
+      // store (its formulas at a glance, the workbook it came from, the program it
+      // becomes) comes when asked for, and the way back to the data stands here then.
+      if (info != null && place.level != Level.data) Act('← Daten', () => go(Place(place.store, Level.data, place.level == Level.model ? place.item : null)), tip: 'Zurück zu den Daten'),
+      if (info != null && place.level != Level.data) Words(const {Level.model: 'Formeln im Überblick', Level.book: 'Die Mappe, aus der die Daten kommen', Level.program: 'Als Programm (Python)'}[place.level]!, Tone.strong),
       const Gap(),
       if (info?['pending'] == true) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Daten oder Logik wurden geändert; die Mappe ist noch auf dem alten Stand.'),
-      if (hasBook) Act('Mappe rechnen', () => _do(() => _change('run', {})), tip: 'Daten und Logik in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
+      if (info?['pending'] == true) Act('Mappe rechnen', () => _do(() => _change('run', {})), tip: 'Daten und Logik in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
       if (info != null)
         Act(
           '↶ Rückgängig',
           undo.isEmpty ? null : () => _do(() => _change('undo', {}, (r) => 'Zurückgenommen: ${App.named(r['undone'])}')),
           tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}',
         ),
-      if (info != null) Act('⇩ Zurück nach Excel', hasBook ? () => _do(_toExcel) : null, tip: 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt'),
+      if (info != null)
+        Act(
+          '↷ Wiederholen',
+          redo.isEmpty ? null : () => _do(() => _change('redo', {}, (r) => 'Wiederholt: ${App.named(r['redone'])}')),
+          tip: redo.isEmpty ? 'Nichts zu wiederholen' : 'Wiederholen: ${App.named(redo.first)}',
+        ),
+      if (info != null && place.level == Level.data) Act('Spalte', () => _beside('card'), on: beside == 'card', tip: 'Zeigt neben den Daten, was die gewählte Spalte enthält: ihre häufigsten Werte oder wie sie sich verteilen; ein Klick auf einen Wert filtert'),
+      if (info != null && place.level == Level.data) Act('Verlauf', () => _beside('history'), on: beside == 'history', tip: 'Zeigt neben den Daten die Änderungen bisher: jede lässt sich ansehen, und man kann zu jedem Stand zurück'),
+      if (info != null) Act('Formeln', () => go(Place(place.store, Level.model, place.level == Level.data ? place.item : null)), on: place.level == Level.model, tip: 'Alle berechneten Spalten und Zellen der Tabellen mit ihrer Logik, auf einen Blick'),
+      if (hasBook)
+        Act('Mappe', null, tip: 'Die Excel-Mappe, aus der die Daten kommen: ansehen, rechnen, zurückgeben', menu: [
+          Act('Mappe ansehen', () => go(Place(place.store, Level.book)), on: place.level == Level.book, tip: 'Die Blätter, wie Excel sie zeigt, mit den Tabellen darin'),
+          Act('Mappe rechnen', () => _do(() => _change('run', {})), tip: 'Daten und Logik in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
+          Act('⇩ Zurück nach Excel', () => _do(_toExcel), tip: 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt'),
+          Act('Als Programm (Python)', () => go(Place(place.store, Level.program)), on: place.level == Level.program, tip: 'Die Mappe als Python-Projekt auf Polars, und wie weit es eigenständig ist'),
+          Act.line,
+          Act('Ohne Mappe weiter …', () => _do(_free), tip: 'Die Daten mit ihren Formeln sind von da an das Dokument: Tabellen und Spalten lassen sich anlegen, umbenennen und löschen. Die Mappe wird nicht mehr gebraucht.'),
+        ]),
     ];
   }
+
+  /// A name no table of the store has yet: `Tabelle1`, `Tabelle2`, …
+  String _freshTable() {
+    final names = {for (final t in tables) '${t['name']}'.toLowerCase()};
+    for (var n = names.length + 1; ; n++) {
+      if (!names.contains('tabelle$n')) return 'Tabelle$n';
+    }
+  }
+
+  /// Asks for the name of a new table and makes it in the store `store`, with one
+  /// column and one row to begin with (the grid takes the others); whether it was made.
+  Future<bool> _newTable(String store, {String initial = 'Tabelle1'}) async {
+    final name = _tableName(await host.ask('Name der Tabelle (Buchstaben, Ziffern und _; Formeln schreiben ihn so):', initial: initial) ?? '');
+    if (name.isEmpty) return false;
+    try {
+      await _api('new_table', {
+        'store': store,
+        'name': name,
+        'columns': [
+          {'name': 'spalte1', 'dtype': 'Null'},
+        ],
+      });
+    } catch (e) {
+      say('$e', error: true);
+      return false;
+    }
+    say('Tabelle »$name« angelegt: Werte eintippen; der leere Kopf rechts legt weitere Spalten an.');
+    if (place.store == store) await _go(Place(store, Level.data, name));
+    return true;
+  }
+
+  Future<void> _renameTable(String name, String to) async {
+    // With its workbook the table is a region of it, which has a name of its own; alone,
+    // a name as formulas write it.
+    to = hasBook ? to.trim() : _tableName(to);
+    if (to.isEmpty || to == name) return;
+    final r = await _change(hasBook ? 'rename' : 'rename_table', {'region': name, hasBook ? 'name' : 'to': to}, (_) => 'Tabelle $name heißt jetzt $to.');
+    if (r != null && place.item == name) await _go(Place(place.store, place.level, to));
+  }
+
+  /// The tables of the store as tabs at its foot, as Excel has its sheets: a double
+  /// click names one anew, the right button of the mouse offers what else there is, and
+  /// + makes a new one.
+  List<Act> _tableTabs() => [
+    // (Sheets taken as one table first: among many tables they are what is looked for.)
+    for (final t in [...tables.where((t) => t['kind'] == 'stack'), ...tables.where((t) => t['kind'] != 'stack')])
+      () {
+        final name = t['name'] as String, real = t['kind'] != 'stack';
+        void rename(String to) => _do(() => _renameTable(name, to));
+        return _to(
+          name,
+          Place(place.store, place.level, name),
+          note: kindOf(t['kind']),
+          tip: '${kindOf(t['kind'])}${real ? ' · Doppelklick: umbenennen' : ''}',
+          on: name == place.item,
+          rename: real ? rename : null,
+          menu: [
+            if (real)
+              Act('Umbenennen …', () => _do(() async {
+                final to = await host.ask('Neuer Name der Tabelle $name:', initial: name);
+                if (to != null) await _renameTable(name, to);
+              })),
+            if (t['kind'] == 'table' || t['kind'] == 'derived')
+              Act('Auswertung daraus …', () => _do(() => _deriveNew('${name}_Auswertung', {'source': name})), tip: 'Eine neue Tabelle, die sich aus dieser ergibt und ihr folgt: gefiltert, mit einer anderen verbunden, gruppiert'),
+            if (real)
+              Act('Löschen', () => _do(() async {
+                if (!await host.confirm('Die Tabelle $name löschen?')) return;
+                if (place.item != name) await _go(Place(place.store, place.level, name));
+                if (!await _free()) return;
+                final r = await _change('drop_table', {'region': name}, (_) => 'Tabelle $name gelöscht.');
+                if (r != null) await _go(Place(place.store, place.level));
+              })),
+          ],
+        );
+      }(),
+    Act('+', () => _do(() async {
+      if (await _free()) await _newTable(place.store!, initial: _freshTable());
+    }), tip: 'Neue Tabelle'),
+  ];
 
   /// Writes what the server exports and hands it to the person.
   Future<void> _export(Json args, String Function(Json) done) async {
@@ -54,8 +151,8 @@ extension _Frame on App {
   List<Part> _side() {
     final views = place.level == Level.data ? ((info!['views'] as Map?) ?? const {}) : const {};
     return [
-      const Words('Tabellen', Tone.heading),
-      for (final i in tables) _to(i['name'] as String, Place(place.store, place.level, i['name'] as String), note: kindOf(i['kind']), on: i['name'] == place.item),
+      if (beside == 'card' && back == null) ..._cardSide(),
+      if (beside == 'history') ..._historySide(),
       if (views.isNotEmpty) const Words('Ausschnitte', Tone.heading),
       for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${v.value['region']}'),
     ];
@@ -75,10 +172,37 @@ extension _Frame on App {
       await _go(Place(r['store'] as String));
     }
 
+    Future<void> paste(String text) async {
+      if (text.trim().isEmpty) return;
+      final names = {for (final s in list(ws?['stores'])) '${s['name']}'.toLowerCase()};
+      var name = 'Eingefügt';
+      for (var n = 2; names.contains(name.toLowerCase()); n++) {
+        name = 'Eingefügt $n';
+      }
+      try {
+        final r = await _api('new_table', {'store': name, 'name': 'Tabelle1', 'text': text});
+        say('Eingefügt: ${r['rows']} Zeilen, ${r['columns']} Spalten. Namen und Typen der Spalten lassen sich an ihren Köpfen ändern.');
+      } catch (e) {
+        return say('Das Eingefügte ließ sich nicht als Tabelle lesen: $e', error: true);
+      }
+      home = false;
+      await _go(Place(name, Level.data, 'Tabelle1'));
+    }
+
     final upload = backend.upload;
     final plain = list(ws!['stores']).where((s) => s['workbook'] != true).toList();
     return [
       Parts(Lay.page, [
+        Landing(
+          'Hier beginnen: Zellen in Excel kopieren und hier einfügen (Strg/⌘ V)${upload == null ? '' : ', oder eine Datei hierher ziehen (Excel, CSV, Parquet)'}. Daraus wird sofort eine Tabelle.',
+          paste: (text) => _do(() => paste(text)),
+          file: upload == null
+              ? null
+              : (name, bytes) => _do(() async {
+                  await upload(name, bytes);
+                  await open(name);
+                }),
+        ),
         const Words('Mappen im Arbeitsordner', Tone.title),
         const Words('Eine Mappe wird beim Öffnen in Tabellen (Parquet-Dateien mit ihrer Logik) überführt; die Mappe bleibt als Form erhalten, in die die Daten zurückgehen.'),
         if (upload == null && list(ws!['files']).isEmpty) const Words('Hier gibt es keinen Arbeitsordner: Mappen öffnet der Agent im Gespräch und zeigt sie dann hier.', Tone.hint),
@@ -87,19 +211,34 @@ extension _Frame on App {
             ListRow([
               Words(f['name'] as String),
               if (f['store'] != null) _to('ansehen', Place(f['store'] as String)) else const Words(''),
-              Act(f['store'] != null ? 'neu überführen' : 'überführen', () => _do(() async {
+              Act(f['store'] != null ? 'neu überführen' : (RegExp(r'\.(parquet|csv|tsv)$').hasMatch('${f['name']}'.toLowerCase()) ? 'öffnen' : 'überführen'), () => _do(() async {
                 final name = f['name'] as String;
                 if (f['store'] == null || await host.confirm('$name neu überführen? Der vorhandene Datensatz wird ersetzt.')) await open(name);
               })),
             ]),
         ]),
         if (upload != null)
-          Act('Mappe hinzufügen …', () => _do(() async {
+          Act('Mappe hinzufügen …', tip: 'Eine Excel-Mappe, eine Parquet-Datei oder eine CSV-Datei', () => _do(() async {
             final file = await host.pickWorkbook();
             if (file == null) return;
             await upload(file.$1, file.$2);
             await open(file.$1);
           })),
+        if (backend.openFolder case final open?)
+          Act('Ordner öffnen …', () => _do(() async {
+            if (await open()) {
+              say('Der Ordner ist der Arbeitsordner: Was sich ändert, wird dort gespeichert.');
+              await _show();
+            }
+          }), tip: 'Einen Ordner dieses Rechners als Arbeitsordner nehmen: Mappen, Parquet- und CSV-Dateien darin öffnen, Änderungen werden dort gespeichert'),
+        Act('Neuer Datensatz …', () => _do(() async {
+          final name = await host.ask('Name des neuen Datensatzes:');
+          if (name == null || name.trim().isEmpty) return;
+          if (await _newTable(name.trim())) {
+            home = false;
+            await _go(Place(name.trim()));
+          }
+        }), tip: 'Tabellen mit Formeln, ohne Excel-Mappe'),
         if (plain.isNotEmpty)
           Parts(Lay.line, [
             const Words('Nur Daten (Parquet-Dateien mit Notizen, ohne Mappe): '),

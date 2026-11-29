@@ -61,6 +61,20 @@ fn puts(data: &Data, date1904: bool) -> Result<Vec<Put>, String> {
     })
 }
 
+/// The values of a column of a frame as the values of cells (dates as their numbers).
+pub(crate) fn cell_values(data: &Data, date1904: bool) -> Result<Vec<xl_cells::Value>, String> {
+    use xl_cells::Value;
+    Ok(puts(data, date1904)?
+        .into_iter()
+        .map(|p| match p {
+            Put::Blank => Value::Blank,
+            Put::Number(x) | Put::Moment(x, _) => Value::Number(x),
+            Put::Bool(b) => Value::Bool(b),
+            Put::Text(t) => Value::Text(t),
+        })
+        .collect())
+}
+
 struct Writer<'a> {
     wb: &'a mut Workbook,
     at: HashMap<(u32, u32, u32), usize>,

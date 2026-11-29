@@ -6,6 +6,8 @@ library;
 export 'src/app.dart';
 export 'src/backend.dart';
 export 'src/chat.dart';
+export 'src/grid.dart';
 export 'src/palette.dart';
 export 'src/parts.dart';
+export 'src/suggest.dart';
 export 'src/values.dart';

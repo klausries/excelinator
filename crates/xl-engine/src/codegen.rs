@@ -643,7 +643,7 @@ struct Planned {
 
 impl Gen<'_> {
     fn mapper(&self) -> Mapper<'_> {
-        Mapper { wb: self.wb, regions: self.regions, at: &self.at, last_rows: &self.last_rows, cell_at: &self.cell_at, calculated: &self.calculated, ex: self.ex, mixed: false }
+        Mapper { wb: self.wb, regions: self.regions, at: &self.at, last_rows: &self.last_rows, cell_at: &self.cell_at, calculated: &self.calculated, ex: self.ex, mixed: false, guarded: false }
     }
 
     /// A cell's value as a Python value.
@@ -696,6 +696,8 @@ impl Gen<'_> {
                             guard.push(format!("{}.dtype == pl.String", frame(c)));
                             frame(c)
                         }
+                        // (Not made for programs: see `Mapper::guarded`.)
+                        ColumnSource::Parsed(c) => format!("{}.cast(pl.Float64, strict=False)", frame(c)),
                     };
                     columns.push(format!("    {code}.alias({}),", py_str(name)));
                 }

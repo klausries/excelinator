@@ -12,6 +12,8 @@ from the root of the repository. It writes to dist/:
   files to start the MCP server, the app and Python.
 * excel-port-skill.zip: the guide for agents (skills/excel-port) as a skill to upload
   into Claude.
+* excel-bridge-skill.zip: the bridge to the page in a browser (skills/excel-bridge:
+  SKILL.md and xl.py, of this version) as a skill.
 * SHA256SUMS: the checksums of the above.
 
 What it takes from elsewhere is pinned and checked: wheels from PyPI by their SHA-256,
@@ -22,6 +24,7 @@ import argparse
 import hashlib
 import json
 import shutil
+import re
 import subprocess
 import sys
 import urllib.request
@@ -171,14 +174,18 @@ def build_windows(wheel, arch):
     return target
 
 
-def build_skill():
-    """skills/excel-port as a skill file for Claude (its folder inside the zip)."""
-    target = DIST / "excel-port-skill.zip"
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted((ROOT / "skills/excel-port").rglob("*")):
-            if f.is_file():
-                z.write(f, Path("excel-port") / f.relative_to(ROOT / "skills/excel-port"))
-    say("  ", target.name)
+def build_skills():
+    """The skills (skills/*) as skill files for Claude, each with its folder inside the
+    zip. The bridge (xl.py) is of this version: it fetches this release's page."""
+    for folder in sorted((ROOT / "skills").iterdir()):
+        target = DIST / "{0}-skill.zip".format(folder.name)
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(folder.rglob("*")):
+                if f.name == "xl.py":
+                    z.writestr(str(Path(folder.name) / f.relative_to(folder)), re.sub(r'(?m)^VERSION = "[^"]*"', 'VERSION = "{0}"'.format(version()), f.read_text(), count=1))
+                elif f.is_file() and "__pycache__" not in f.parts:
+                    z.write(f, Path(folder.name) / f.relative_to(folder))
+        say("  ", target.name)
 
 
 def checksums():
@@ -201,7 +208,7 @@ def main():
             raise SystemExit("no wheel of this version in dist/: build it first")
     else:
         wheel = build_wheel(a.source, a.skip_wasm)
-    build_skill()
+    build_skills()
     if a.only != "wheel":
         for arch in ARCHES:
             build_windows(wheel, arch)

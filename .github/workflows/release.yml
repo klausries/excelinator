@@ -1,7 +1,7 @@
 # A release: a tag v… (or by hand). Builds the Python wheel (one for every processor:
-# the engine is WebAssembly) and the Windows folders, checks them on Windows x64 and
-# ARM64, Linux and macOS as they are installed, and makes a GitHub release (marked as
-# a pre-release) with them. Publishing to PyPI is not done here.
+# the engine is WebAssembly), the Windows folders, the page without a server and the
+# skills, checks them on Windows x64 and ARM64, Linux and macOS as they are installed,
+# and makes a GitHub release (marked as a pre-release) with them. Publishing to PyPI is not done here.
 name: release
 on:
   push:
@@ -83,8 +83,70 @@ jobs:
           uv pip install --python check dist/*.whl
           check/bin/python tools/smoke_release.py --mcp check/bin/xlcells-mcp
 
+  # The app without a server: the page, the engine as a WebAssembly module with Polars in
+  # it, and the layer between them, as a folder any server of files can show.
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: beta
+      - run: dart pub global activate jaspr_cli
+      - run: sh tools/build_site.sh
+      - run: |
+          version=$(cat packaging/VERSION)
+          mkdir -p out && mv target/site "out/excelinator-$version-site"
+          (cd out && zip -r -9 "excelinator-$version-site.zip" "excelinator-$version-site")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: out/*.zip
+
+  # The bridge (skills/excel-bridge): an agent's calls done by the page of this release
+  # in a browser, on a folder of the machine. Linux must pass; Windows and macOS are
+  # tried and reported, and do not hold the release back yet.
+  bridge:
+    needs: [build, site]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            trial: false
+          - runner: windows-latest
+            trial: true
+          - runner: macos-latest
+            trial: true
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.trial }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
+      - uses: astral-sh/setup-uv@v6
+      - shell: bash
+        run: |
+          (cd site && unzip -q ./*.zip)
+          uv venv check --python 3.12
+          uv pip install --python check dist/*.whl pytest
+          python=check/bin/python
+          [ -f check/Scripts/python.exe ] && python=check/Scripts/python.exe
+          XL_SITE=$(ls -d site/excelinator-*-site) "$python" -m pytest bindings/python/tests/test_bridge.py -q -p no:cacheprovider
+
   publish:
-    needs: [windows, others]
+    needs: [windows, others, site, bridge]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
@@ -93,6 +155,12 @@ jobs:
         with:
           name: dist
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist
+      # The checksums of all that is released.
+      - run: cd dist && rm -f SHA256SUMS && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "${{ github.ref_name }}" dist/* --prerelease --title "excelinator ${{ github.ref_name }} (pre-alpha)" --notes-file packaging/RELEASE_NOTES.md

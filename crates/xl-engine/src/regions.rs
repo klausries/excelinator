@@ -650,7 +650,28 @@ fn structured(formula: &str, l: &Lookup, home: &Region, row: u32, wb: &Workbook)
     Some(go(&e, l, home, row, &sheet_of).to_string())
 }
 
+/// An expression with parts of it replaced: `f` gives what stands for a part, or `None`
+/// to go on into it.
+pub(crate) fn rewritten(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
+    if let Some(new) = f(e) {
+        return new;
+    }
+    let mut b = |x: &Expr| Box::new(rewritten(x, f));
+    match e {
+        Expr::Call { name, args } => Expr::Call { name: name.clone(), args: args.iter().map(|a| rewritten(a, f)).collect() },
+        Expr::Apply { callee, args } => Expr::Apply { callee: b(callee), args: args.iter().map(|a| rewritten(a, f)).collect() },
+        Expr::Unary { op, expr } => Expr::Unary { op: *op, expr: b(expr) },
+        Expr::Postfix { expr, op } => Expr::Postfix { expr: b(expr), op: *op },
+        Expr::Binary { op, op_text, lhs, rhs } => Expr::Binary { op: *op, op_text: op_text.clone(), lhs: b(lhs), rhs: b(rhs) },
+        Expr::Paren(x) => Expr::Paren(b(x)),
+        Expr::Spaced { before, expr, after } => Expr::Spaced { before: before.clone(), expr: b(expr), after: after.clone() },
+        Expr::Array(rows) => Expr::Array(rows.iter().map(|r| r.iter().map(|x| rewritten(x, f)).collect()).collect()),
+        other => other.clone(),
+    }
+}
+
 /// The inverse of the structured form: a formula written with `[@column]`, `Table[column]`
+/// (or, in a column of a table, the bare name of a column of it for `[@column]`)
 /// and the names of single cells, as the formula of the cell (`row` 0-based) of `home`
 /// in A1 notation. Names that are neither a table nor a named cell stay as they are
 /// (defined names of the workbook).
@@ -660,24 +681,7 @@ pub fn unstructured(logic: &str, all: &[Region], home: &Region, row: u32, wb: &W
     let strip = |s: &str| s.trim().strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(s.trim()).replace("''", "\u{1}").replace('\'', "").replace('\u{1}', "'");
     let column = |t: &Region, name: &str| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name)).map(|c| c.col).ok_or_else(|| format!("{:?} has no column {name:?}; its columns are {:?}", t.name, t.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()));
     let mut problem: Option<String> = None;
-    fn go(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
-        if let Some(new) = f(e) {
-            return new;
-        }
-        let mut b = |x: &Expr| Box::new(go(x, f));
-        match e {
-            Expr::Call { name, args } => Expr::Call { name: name.clone(), args: args.iter().map(|a| go(a, f)).collect() },
-            Expr::Apply { callee, args } => Expr::Apply { callee: b(callee), args: args.iter().map(|a| go(a, f)).collect() },
-            Expr::Unary { op, expr } => Expr::Unary { op: *op, expr: b(expr) },
-            Expr::Postfix { expr, op } => Expr::Postfix { expr: b(expr), op: *op },
-            Expr::Binary { op, op_text, lhs, rhs } => Expr::Binary { op: *op, op_text: op_text.clone(), lhs: b(lhs), rhs: b(rhs) },
-            Expr::Paren(x) => Expr::Paren(b(x)),
-            Expr::Spaced { before, expr, after } => Expr::Spaced { before: before.clone(), expr: b(expr), after: after.clone() },
-            Expr::Array(rows) => Expr::Array(rows.iter().map(|r| r.iter().map(|x| go(x, f)).collect()).collect()),
-            other => other.clone(),
-        }
-    }
-    let out = go(&e, &mut |x| match x {
+    let out = rewritten(&e, &mut |x| match x {
         Expr::Structured { table, spec } => {
             let inner = spec.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(spec).trim();
             let result: Result<Expr, String> = (|| {
@@ -714,6 +718,11 @@ pub fn unstructured(logic: &str, all: &[Region], home: &Region, row: u32, wb: &W
                     None
                 }
             }
+        }
+        // In a column of a table, the bare name of one of its columns is that column in the own row.
+        Expr::Name { prefix: None, text } if home.kind == RegionKind::Table && home.columns.iter().any(|c| c.name.eq_ignore_ascii_case(text)) => {
+            let col = home.columns.iter().find(|c| c.name.eq_ignore_ascii_case(text))?.col;
+            Some(Expr::Ref { prefix: None, kind: RefKind::Cell, text: format!("{}{}", xl_formula::col_name(col + 1), row + 1) })
         }
         Expr::Name { prefix: None, text } if !wb.defined_names.iter().any(|d| d.name.eq_ignore_ascii_case(text)) => {
             let known = written_cells(all, wb);

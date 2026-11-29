@@ -146,6 +146,10 @@ def store_recalculate(dir):
     return _recalculated(call("store_recalculate", _path(dir)))
 
 
+def store_change(dir, op, args):
+    return _recalculated(call("store_change", _path(dir), op, args))
+
+
 def recalculate_files(paths):
     return _recalculated(call("recalculate_files", [_path(p) for p in paths]))
 

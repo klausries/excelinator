@@ -86,8 +86,14 @@ pub struct HostBackend {
 }
 
 impl Backend for HostBackend {
+    #[cfg(not(feature = "own"))]
     fn executor(&self) -> &dyn Executor {
         &self.executor
+    }
+
+    #[cfg(feature = "own")]
+    fn executor(&self) -> &dyn Executor {
+        &xl_exec::Exec
     }
 
     fn write_parquet(&self, p: &Path, frame: &Frame, note: Option<&str>) -> Result<(), String> {
@@ -103,10 +109,44 @@ impl Backend for HostBackend {
         let m = call("read_note", json!([path(p), xl_engine::store::NOTE_KEY]), Vec::new())?;
         Ok(m.json.get("ok").and_then(J::as_str).map(str::to_string))
     }
+
+    // Types of Polars beyond the engine's kinds, and expressions of Polars: the host's.
+
+    fn types(&self, p: &Path) -> Result<Vec<(String, String)>, String> {
+        let m = call("types", json!([path(p)]), Vec::new())?;
+        Ok(m.json["ok"].as_array().into_iter().flatten().filter_map(|c| Some((c.get(0)?.as_str()?.to_string(), c.get(1)?.as_str()?.to_string()))).collect())
+    }
+
+    fn kind_of(&self, dtype: &str) -> Result<String, String> {
+        let m = call("kind_of", json!([dtype]), Vec::new())?;
+        m.json["ok"].as_str().map(str::to_string).ok_or_else(|| "the host named no kind".to_string())
+    }
+
+    fn retype(&self, p: &Path, column: &str, dtype: &str, note: &str) -> Result<(), String> {
+        call("retype", json!([path(p), column, dtype, xl_engine::store::NOTE_KEY, note]), Vec::new()).map(|_| ())
+    }
+
+    fn derive(&self, spec: &str, sources: &[(String, std::path::PathBuf)], p: &Path, note: &str) -> Result<(bool, String), String> {
+        let sources: Vec<(String, String)> = sources.iter().map(|(n, s)| (n.clone(), path(s))).collect();
+        let m = call("derive", json!([spec, sources, path(p), xl_engine::store::NOTE_KEY, note]), Vec::new())?;
+        Ok((m.json["ok"][0].as_bool().unwrap_or(false), m.json["ok"][1].as_str().ok_or("the host gave no note")?.to_string()))
+    }
+
+    fn expressions(&self, p: &Path, columns: &[(String, String)], note: &str) -> Result<(bool, String), String> {
+        let m = call("expressions", json!([path(p), columns, xl_engine::store::NOTE_KEY, note]), Vec::new())?;
+        Ok((m.json["ok"][0].as_bool().unwrap_or(false), m.json["ok"][1].as_str().ok_or("the host gave no note")?.to_string()))
+    }
 }
 
+#[cfg(not(feature = "polars"))]
 pub fn backend() -> Box<dyn Backend> {
     Box::new(HostBackend::default())
+}
+
+/// With Polars in the module the host is asked for nothing of this.
+#[cfg(feature = "polars")]
+pub fn backend() -> Box<dyn Backend> {
+    Box::new(xl_polars::Polars::default())
 }
 
 /// The check of a port, run by the host's Python (see `xl_engine::port::Check`).
@@ -115,9 +155,16 @@ pub fn check_port(dest: &Path) -> Result<Vec<(String, String, String)>, String> 
     Ok(m.json["ok"].as_array().into_iter().flatten().filter_map(|i| Some((i.get(0)?.as_str()?.to_string(), i.get(1)?.as_str()?.to_string(), i.get(2)?.as_str()?.to_string()))).collect())
 }
 
+#[cfg(not(feature = "polars"))]
 /// The version of the host's Polars.
 pub fn polars_version() -> String {
     call("polars_version", json!([]), Vec::new()).ok().and_then(|m| m.json.get("ok").and_then(J::as_str).map(str::to_string)).unwrap_or_else(|| "unknown".into())
+}
+
+/// The version of the Polars in the module.
+#[cfg(feature = "polars")]
+pub fn polars_version() -> String {
+    format!("{} (in the module)", xl_polars::POLARS_VERSION)
 }
 
 /// How the host names paths (set by it at the start, see `lib.rs`): where its drives

@@ -16,3 +16,5 @@ bindings/python-engine-bundled/python/xlcells_engine_bundled/*.so
 .venv/
 bindings/python/python/xlcells/_wasm/xlcells.wasm
 dist/
+bindings/web/target/
+app/web/web/xlcells.wasm

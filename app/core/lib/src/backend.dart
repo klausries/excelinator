@@ -20,6 +20,11 @@ abstract class Backend {
 
   /// Puts an Excel file into the workspace; null where that cannot be done.
   Future<void> Function(String name, List<int> bytes)? get upload => null;
+
+  /// Lets the person choose a folder of their machine as the workspace (its files are
+  /// read, and what changes is written into it); whether they chose one. Null where
+  /// that cannot be done.
+  Future<bool> Function()? get openFolder => null;
 }
 
 /// The server over HTTP: `POST <base>api/<token>/<call>`.

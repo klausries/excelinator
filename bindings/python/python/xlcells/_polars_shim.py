@@ -149,9 +149,183 @@ def run(key, plan, table):
     return lf.collect()
 
 
+# Every data type of Polars, for cells (as `xl_polars::types` has it in Rust): a column of
+# a type that is none of the engine's nine kinds travels as the nearest of them (decimals,
+# categories, bytes, lists, structs as text), and its own type stands in the note of the
+# file as `polars` of the column, written as `type_text` writes it.
+
+_UNITS = {"ns", "us", "ms"}
+_SIMPLE = {
+    "Boolean": pl.Boolean, "Int8": pl.Int8, "Int16": pl.Int16, "Int32": pl.Int32, "Int64": pl.Int64, "Int128": pl.Int128,
+    "UInt8": pl.UInt8, "UInt16": pl.UInt16, "UInt32": pl.UInt32, "UInt64": pl.UInt64, "Float32": pl.Float32, "Float64": pl.Float64,
+    "String": pl.String, "Binary": pl.Binary, "Date": pl.Date, "Time": pl.Time, "Null": pl.Null, "Categorical": pl.Categorical,
+}
+
+
+def type_text(d):
+    """The type of a column as text: Int8, Decimal(10, 2), Datetime(us, Europe/Berlin), List(Int64), …"""
+    if isinstance(d, pl.Decimal):
+        return "Decimal({0}, {1})".format(d.precision, d.scale)
+    if isinstance(d, pl.Datetime):
+        return "Datetime({0})".format(d.time_unit) if d.time_zone is None else "Datetime({0}, {1})".format(d.time_unit, d.time_zone)
+    if isinstance(d, pl.Duration):
+        return "Duration({0})".format(d.time_unit)
+    if isinstance(d, pl.Array):
+        return "Array({0}, {1})".format(type_text(d.inner), d.size)
+    if isinstance(d, pl.List):
+        return "List({0})".format(type_text(d.inner))
+    if isinstance(d, pl.Struct):
+        return "Struct({0})".format(", ".join("{0}: {1}".format(f.name, type_text(f.dtype)) for f in d.fields))
+    if isinstance(d, pl.Enum):
+        return "Enum({0})".format(", ".join(d.categories.to_list()))
+    for name, t in _SIMPLE.items():
+        if d == t:
+            return name
+    return str(d)
+
+
+def _parts(text):
+    out, depth, start = [], 0, 0
+    for k, c in enumerate(text):
+        depth += (c == "(") - (c == ")")
+        if c == "," and depth == 0:
+            out.append(text[start:k].strip())
+            start = k + 1
+    if text[start:].strip():
+        out.append(text[start:].strip())
+    return out
+
+
+def type_of(text):
+    """The type a text names (see `type_text`)."""
+    text = text.strip()
+    name, _, rest = text.partition("(")
+    name = name.strip()
+    if not rest:
+        if name in _SIMPLE:
+            return _SIMPLE[name]
+        if name == "Datetime":
+            return pl.Datetime("us")
+        if name == "Duration":
+            return pl.Duration("us")
+        raise ValueError("{0!r} is no type".format(text))
+    if not rest.endswith(")"):
+        raise ValueError("the type {0!r} lacks its closing bracket".format(text))
+    args = _parts(rest[:-1])
+    if name == "Decimal" and len(args) == 2:
+        return pl.Decimal(int(args[0]), int(args[1]))
+    if name in ("Datetime", "Duration") and args and args[0] in _UNITS:
+        return pl.Datetime(args[0], args[1] if len(args) > 1 else None) if name == "Datetime" else pl.Duration(args[0])
+    if name == "List" and len(args) == 1:
+        return pl.List(type_of(args[0]))
+    if name == "Array" and len(args) == 2:
+        return pl.Array(type_of(args[0]), int(args[1]))
+    if name == "Struct" and args:
+        return pl.Struct([pl.Field(f.split(":", 1)[0].strip(), type_of(f.split(":", 1)[1])) for f in args])
+    if name == "Enum" and args:
+        return pl.Enum(args)
+    raise ValueError("{0!r} is no type".format(text))
+
+
+_PLAIN = ("Null", "Boolean", "Int64", "Float64", "String", "Date", "Time", "Datetime(ms)", "Duration(ms)")
+_WHOLE = (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32)
+
+
+def _kind(d):
+    """The kind of the engine that holds a type."""
+    if d in _WHOLE:
+        return "Int64"
+    if d in (pl.Float32, pl.Float64):
+        return "Float64"
+    for kind, t in (("Null", pl.Null), ("Boolean", pl.Boolean), ("Date", pl.Date), ("Time", pl.Time)):
+        if d == t:
+            return kind
+    if isinstance(d, pl.Datetime):
+        return "Datetime"
+    if isinstance(d, pl.Duration):
+        return "Duration"
+    return "String"
+
+
+def kind_of(text):
+    return _kind(type_of(text))
+
+
+def _cells(s):
+    """A column as the engine holds it (see above)."""
+    d = s.dtype
+    if type_text(d) in _PLAIN:
+        return s
+    if d in _WHOLE:
+        return s.cast(pl.Int64)
+    if d == pl.Float32:
+        return s.cast(pl.Float64)
+    if isinstance(d, pl.Datetime):
+        return (s.dt.replace_time_zone(None) if d.time_zone else s).cast(pl.Datetime("ms"))
+    if isinstance(d, pl.Duration):
+        return s.cast(pl.Duration("ms"))
+    if d == pl.Binary:
+        return s.bin.encode("hex")
+    if isinstance(d, (pl.List, pl.Array, pl.Struct)):
+        return pl.Series(s.name, [None if v is None else json.dumps(v, separators=(",", ":"), default=str) for v in s.to_list()], dtype=pl.String)
+    return s.cast(pl.String)
+
+
+def _typed(s, text):
+    """The engine's values as a column of the type `text`; what is no value of it is said."""
+    d = type_of(text)
+    try:
+        if d == pl.Binary:
+            made = s.cast(pl.String).str.decode("hex")
+        elif isinstance(d, (pl.List, pl.Array, pl.Struct)):
+            made = s.cast(pl.String).str.json_decode(d)
+        elif isinstance(d, pl.Datetime) and d.time_zone:
+            made = s.cast(pl.Datetime(d.time_unit)).dt.replace_time_zone(d.time_zone, ambiguous="earliest", non_existent="null")
+        else:
+            made = s.cast(d, strict=True)
+    except Exception as e:  # in the words of the type, with what Polars says
+        raise ValueError("column {0!r} as {1}: {2}".format(s.name, text, str(e).splitlines()[0])) from None
+    if made.null_count() != s.null_count():
+        k = next(k for k, (a, b) in enumerate(zip(s.to_list(), made.to_list())) if a is not None and b is None)
+        raise ValueError("{0}, row {1}: {2!r} is no {3}".format(s.name, k + 1, s[k], text))
+    return made.alias(s.name)
+
+
+def _noted(note):
+    return {c["name"]: c["polars"] for c in (json.loads(note).get("columns") or []) if c.get("polars")} if note else {}
+
+
+def _write(path, df, key, note):
+    """Beside its place first, then into it in one step: what holds the file as it was
+    (a state kept for undo, which shares its files with the store) keeps it."""
+    import os
+
+    beside = "{0}.new~".format(path)
+    df.write_parquet(beside, metadata=None if note is None else {key: note})
+    os.replace(beside, path)
+
+
 def write_parquet(path, table, key=None, note=None):
-    """Write a table as a Parquet file; `note` goes into the metadata of the file under `key`."""
-    pl.DataFrame(table).write_parquet(path, metadata=None if note is None else {key: note})
+    """Write a table as a Parquet file; `note` goes into the metadata of the file under
+    `key`. A column the note gives a type of its own is written as that type; one whose
+    values are those the file holds already is written as it is, to the last digit."""
+    df = pl.DataFrame(table)
+    typed = _noted(note)
+    if typed:
+        import os
+
+        old = pl.read_parquet(path) if os.path.exists(path) else None
+        columns = []
+        for s in df:
+            text = typed.get(s.name)
+            if text is None:
+                columns.append(s)
+            elif old is not None and s.name in old.columns and type_text(old[s.name].dtype) == text and old.height == df.height and _cells(old[s.name]).equals(s, null_equal=True):
+                columns.append(old[s.name])
+            else:
+                columns.append(_typed(s, text))
+        df = pl.DataFrame(columns)
+    _write(path, df, key, note)
 
 
 def read_note(path, key):
@@ -159,7 +333,198 @@ def read_note(path, key):
 
 
 def read_parquet(path):
-    return pl.read_parquet(path)
+    df = pl.read_parquet(path)
+    return df.select([_cells(df[c]) for c in df.columns])
+
+
+def types(path):
+    """The columns of a file whose type is none of the engine's kinds: [name, type]."""
+    return [(name, type_text(d)) for name, d in pl.read_parquet_schema(path).items() if type_text(d) not in _PLAIN]
+
+
+def retype(path, column, dtype, key, note):
+    """Give a column of a file another type: its values are cast, the file written with `note`."""
+    df = pl.read_parquet(path)
+    old = df[column]
+    if isinstance(old.dtype, (pl.Categorical, pl.Enum)):
+        old = old.cast(pl.String)
+    try:
+        new = old.cast(type_of(dtype), strict=True)
+    except Exception:
+        new = _typed(_cells(old), dtype)
+    _write(path, df.with_columns(new.alias(column)), key, note)
+
+
+# Expressions of Polars as a person writes them (`pl.col("a").rolling_mean(3)`), from a
+# note: built from their syntax, not run as Python. Only `pl`, its functions and types,
+# methods of what they give, numbers, texts, True, False, None, lists and the operators
+# are taken; nothing that runs code of the note's own (map_elements, pipe, …).
+
+_NOT_READ = {"map_elements", "map_batches", "pipe", "apply", "map", "deserialize", "from_json", "meta", "register_plugin", "inspect"}
+
+
+def expression(text):
+    import ast
+    import operator as op
+
+    binary = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.FloorDiv: op.floordiv, ast.Mod: op.mod, ast.Pow: op.pow, ast.BitAnd: op.and_, ast.BitOr: op.or_, ast.BitXor: op.xor}
+    compare = {ast.Eq: op.eq, ast.NotEq: op.ne, ast.Lt: op.lt, ast.LtE: op.le, ast.Gt: op.gt, ast.GtE: op.ge}
+    unary = {ast.USub: op.neg, ast.UAdd: op.pos, ast.Invert: op.invert}
+
+    def value(n):
+        if isinstance(n, ast.Constant) and (n.value is None or isinstance(n.value, (bool, int, float, str))):
+            return n.value
+        if isinstance(n, ast.Name) and n.id in ("pl", "polars"):
+            return pl
+        if isinstance(n, ast.Name):
+            raise ValueError("{0!r} is not understood: a column is written pl.col({0!r})".format(n.id))
+        if isinstance(n, ast.List):
+            return [value(x) for x in n.elts]
+        if isinstance(n, ast.Attribute):
+            if n.attr.startswith("_") or n.attr in _NOT_READ:
+                raise ValueError(".{0} is not read here".format(n.attr))
+            return getattr(value(n.value), n.attr)
+        if isinstance(n, ast.Call):
+            if any(k.arg is None for k in n.keywords) or any(isinstance(a, ast.Starred) for a in n.args):
+                raise ValueError("arguments are given one by one")
+            return value(n.func)(*[value(a) for a in n.args], **{k.arg: value(k.value) for k in n.keywords})
+        if isinstance(n, ast.BinOp) and type(n.op) in binary:
+            return binary[type(n.op)](value(n.left), value(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in unary:
+            return unary[type(n.op)](value(n.operand))
+        if isinstance(n, ast.Compare) and len(n.ops) == 1 and type(n.ops[0]) in compare:
+            return compare[type(n.ops[0])](value(n.left), value(n.comparators[0]))
+        raise ValueError("{0} is not read in an expression".format(type(n).__name__))
+
+    try:
+        made = value(ast.parse(text.strip(), mode="eval").body)
+    except SyntaxError as e:
+        raise ValueError("the expression is not understood: {0}".format(e.msg)) from None
+    except AttributeError as e:
+        raise ValueError(str(e)) from None
+    if not isinstance(made, pl.Expr):
+        made = pl.lit(made)
+    return made
+
+
+def expressions(path, columns, key, note):
+    """Work out the columns of a file written as expressions, in their order: [column,
+    expression]. The file is written if a value or the note is another now. Returns
+    whether a value changed, and the note as it is written."""
+    old = pl.read_parquet(path)
+    noted = json.loads(note)
+    df = old
+    for name, text in columns:
+        try:
+            made = df.with_columns(expression(text).alias(name))
+        except Exception as e:
+            raise ValueError("{0} = {1}: {2}".format(name, text, str(e).splitlines()[0])) from None
+        if made.height != df.height:
+            raise ValueError("{0} = {1}: it gives {2} rows for the {3} of the table".format(name, text, made.height, df.height))
+        df = made
+        d = df[name].dtype
+        for c in noted.get("columns") or []:
+            if c["name"] == name:
+                c["dtype"] = _kind(d)
+                c.pop("polars", None)
+                if type_text(d) not in _PLAIN:
+                    c["polars"] = type_text(d)
+    changed = any(name not in old.columns or old[name].dtype != df[name].dtype or not old[name].equals(df[name], null_equal=True) for name, _ in columns)
+    now = json.dumps(noted, separators=(",", ":"), ensure_ascii=False)
+    if changed or json.loads(now) != json.loads(note):
+        _write(path, df, key, now)
+    return (changed, now)
+
+
+_HOW = {
+    "sum": lambda c: c.sum(), "mean": lambda c: c.mean(), "median": lambda c: c.median(), "min": lambda c: c.min(), "max": lambda c: c.max(),
+    "n_unique": lambda c: c.n_unique().cast(pl.Int64), "first": lambda c: c.first(), "last": lambda c: c.last(),
+}
+
+
+def derive(spec, sources, path, key, note):
+    """Make the table at `path` from other tables as `spec` says (see the engine's
+    `tables::derive`): the rows of a source, joined, filtered, grouped, sorted.
+    `sources` are [name, file] of the tables it names. Columns the note says are
+    calculated stay, to be calculated. Returns whether the table is another than it
+    was, and the note as it is written."""
+    import os
+
+    spec, noted, files = json.loads(spec), json.loads(note), dict(sources)
+
+    def said(what, text, e):
+        return ValueError("{0} {1}: {2}".format(what, text, str(e).splitlines()[0]))
+
+    try:
+        lf = pl.read_parquet(files[spec["source"]]).lazy()
+        join = spec.get("join") or {}
+        if join.get("table"):
+            other, on = join["table"], [(p[0], p[1]) for p in join.get("on") or []]
+            if not on:
+                raise ValueError("joined with {0!r}, the table needs `on`: pairs of columns [its own, that of {0}] whose values are the same".format(other))
+            right = pl.read_parquet(files[other]).lazy().unique(subset=[r for _, r in on], keep="first", maintain_order=True)
+            lf = lf.join(right, left_on=[m for m, _ in on], right_on=[r for _, r in on], how="left", suffix="_" + other, maintain_order="left")
+        if (spec.get("filter") or "").strip():
+            try:
+                lf = lf.filter(expression(spec["filter"]))
+            except Exception as e:
+                raise said("filter", spec["filter"], e) from None
+        group = list(spec.get("group") or [])
+        if group:
+            values = []
+            for v in spec.get("values") or []:
+                name = v.get("name") or v.get("column")
+                if name is None:
+                    raise ValueError("a value of a group needs a `name`")
+                how = v.get("how") or "sum"
+                if v.get("expr"):
+                    try:
+                        e = expression(v["expr"])
+                    except Exception as why:
+                        raise said(name, "= " + v["expr"], why) from None
+                elif how == "count":
+                    e = pl.len().cast(pl.Int64)
+                elif how not in _HOW:
+                    raise ValueError("{0}: {1!r} is no way to take the value of a group; there are sum, mean, median, min, max, count, n_unique, first, last".format(name, how))
+                elif v.get("column") is None:
+                    raise ValueError("the value {0!r} needs the `column` it is taken of".format(name))
+                else:
+                    e = _HOW[how](pl.col(v["column"]))
+                values.append(e.alias(name))
+            lf = lf.group_by(group, maintain_order=True).agg(values)
+        order = [(o["column"], bool(o.get("desc"))) for o in spec.get("sort") or []]
+        if order:
+            lf = lf.sort([c for c, _ in order], descending=[d for _, d in order], nulls_last=True, maintain_order=True)
+        df = lf.collect()
+    except pl.exceptions.PolarsError as e:
+        raise ValueError(str(e).splitlines()[0]) from None
+
+    made = list(df.columns)
+    old = pl.read_parquet(path) if os.path.exists(path) else None
+    same = old is not None and old.height == df.height and all(n in old.columns and old[n].dtype == df[n].dtype and old[n].equals(df[n], null_equal=True) for n in made)
+    columns = []
+    for name in made:
+        d = df[name].dtype
+        entry = {"name": name, "dtype": _kind(d), "derived": True}
+        if type_text(d) not in _PLAIN:
+            entry["polars"] = type_text(d)
+        columns.append(entry)
+    for c in noted.get("columns") or []:
+        if c.get("derived"):
+            continue
+        name = c["name"]
+        if name in made:
+            raise ValueError("the table would have two columns {0!r}: one it is made of, and a calculated one of its own".format(name))
+        kept = old[name] if old is not None and name in old.columns and old.height == df.height else pl.Series(name, [None] * df.height, dtype=pl.Null)
+        df = df.with_columns(kept.alias(name))
+        columns.append(c)
+    noted["columns"] = columns
+    now = json.dumps(noted, separators=(",", ":"), ensure_ascii=False)
+    # Written where the table or what its file says of it (how it is made) is another.
+    said = read_note(path, key) if old is not None else None
+    if not same or said is None or json.loads(said) != json.loads(now):
+        _write(path, df, key, now)
+    return (not same, now)
 
 
 def version():

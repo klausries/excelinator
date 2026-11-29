@@ -10,6 +10,8 @@
 //! * [`regions`], [`apply`], [`codegen`], [`store`]: what a workbook holds, data written
 //!   back into it, the workbook as a Polars program, and a store of its data ([`long`]:
 //!   single cells as rows, their form in a store).
+//! * [`tables`]: tables with their logic and no workbook: the Parquet files and their notes
+//!   are the document.
 
 pub mod apply;
 pub mod codegen;
@@ -25,4 +27,5 @@ pub mod regions;
 pub mod rows;
 pub mod stack;
 pub mod store;
+pub mod tables;
 pub mod view;

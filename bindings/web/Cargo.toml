@@ -1,0 +1,46 @@
+# The module of bindings/wasm with Polars in it: for a host without Polars (a browser).
+# The same source, a workspace of its own: Polars is taken from target/polars-wasm
+# (tools/polars_wasm.sh makes it: three of its crates with a few changes for
+# WebAssembly), which the other builds of the repository must not see.
+# tools/build_web.sh builds it.
+[package]
+name = "xl-web"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "xlcells as one WebAssembly module with Polars in it: workbooks, the formula engine, stores with their Parquet files and the app's interface, for a browser"
+publish = false
+
+[lib]
+path = "../wasm/src/lib.rs"
+crate-type = ["cdylib"]
+
+[features]
+default = ["polars"]
+polars = []
+own = []
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+xl-cells = { path = "../../crates/xl-cells" }
+xl-compat = { path = "../../crates/xl-compat" }
+xl-engine = { path = "../../crates/xl-engine" }
+xl-formula = { path = "../../crates/xl-formula" }
+xl-look = { path = "../../crates/xl-look", default-features = false }
+xl-arrow = { path = "../../crates/xl-arrow", features = ["ipc"] }
+xl-mcp = { path = "../../crates/xl-mcp", default-features = false }
+xl-polars = { path = "../../crates/xl-polars" }
+
+[profile.release]
+debug = false
+strip = "symbols"
+lto = "thin"
+codegen-units = 4
+opt-level = "s"
+
+[patch.crates-io]
+polars-async = { path = "../../target/polars-wasm/polars-async" }
+polars-core = { path = "../../target/polars-wasm/polars-core" }
+polars-io = { path = "../../target/polars-wasm/polars-io" }
+
+[workspace]

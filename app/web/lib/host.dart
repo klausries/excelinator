@@ -4,6 +4,8 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'package:xl_app_core/xl_app_core.dart';
 
+import 'wasm_backend.dart';
+
 /// Something the page asks the person: a text to type ([input]), or yes or no.
 class Question {
   Question(this.text, this.initial, this.input);
@@ -49,7 +51,7 @@ class PageHost implements Host {
     final done = Completer<(String, List<int>)?>();
     final input = web.HTMLInputElement()
       ..type = 'file'
-      ..accept = '.xlsx,.xlsm,.xls';
+      ..accept = '.xlsx,.xlsm,.xls,.parquet,.csv,.tsv';
     input.onchange = ((web.Event _) {
       final file = input.files?.item(0);
       if (file == null) return done.complete(null);
@@ -63,5 +65,36 @@ class PageHost implements Host {
   @override
   void deliver(Json written) {
     if (written['url'] case final String url) open(url);
+  }
+}
+
+/// The host of the page on its own (see `WasmBackend`): it asks and picks as the page
+/// does, and what was written is taken out of the engine's files and given to the
+/// browser as a download.
+class AloneHost implements Host {
+  AloneHost(this.page, this.engine);
+  final PageHost page;
+  final WasmBackend engine;
+
+  @override
+  Future<String?> ask(String question, {String initial = ''}) => page.ask(question, initial: initial);
+
+  @override
+  Future<bool> confirm(String question) => page.confirm(question);
+
+  @override
+  Future<(String, List<int>)?> pickWorkbook() => page.pickWorkbook();
+
+  @override
+  void deliver(Json written) async {
+    final name = written['file'];
+    if (name is! String) return;
+    final bytes = await engine.read(name);
+    if (bytes == null) return;
+    final link = web.HTMLAnchorElement()
+      ..href = web.URL.createObjectURL(web.Blob([bytes.toJS].toJS))
+      ..download = name.split('/').last;
+    link.click();
+    web.URL.revokeObjectURL(link.href);
   }
 }

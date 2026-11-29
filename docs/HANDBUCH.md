@@ -29,8 +29,8 @@ Drei Ebenen, dieselben Daten:
 
 Aus einem Release (ein Paket für jeden Prozessor; der Rechenkern ist WebAssembly, nichts wird gebaut):
 
-    uv pip install xlcells-0.1.0.dev1-py3-none-any.whl       # die Bibliothek
-    uv tool install xlcells-0.1.0.dev1-py3-none-any.whl      # der MCP-Server als Programm xlcells-mcp
+    uv pip install xlcells-0.1.0.dev2-py3-none-any.whl       # die Bibliothek
+    uv tool install xlcells-0.1.0.dev2-py3-none-any.whl      # der MCP-Server als Programm xlcells-mcp
 
 Unter Windows ohne Installation: den Ordner `excelinator-…-windows-x64.zip` entpacken (siehe `docs/RELEASE.md`).
 
@@ -166,6 +166,8 @@ Oberfläche zeichnet nur.
 | Browser | `xl-mcp --app <Arbeitsordner> [--port 8787]`, dann die genannte Adresse | HTTP zum Server (`POST /api/…`) |
 | Chat (MCP App) | der Agent ruft `show_app`; der Chat zeigt die App im Gespräch | über den Chat an das Werkzeug `app_call` |
 | Desktop (Windows, macOS) | `flutter run -d macos` in `app/desktop` | eingebaut (`flutter_rust_bridge`), kein Server |
+| Browser ohne Server | die Dateien aus `target/site` (`tools/build_site.sh`) von irgendeinem Dateiserver, z. B. `python3 -m http.server -d target/site` | das WebAssembly-Modul `xlcells.wasm` in der Seite selbst, mit Polars darin |
+| Browser neben der Brücke | `xl.py` (Skill `excel-bridge`, Abschnitt 7) öffnet `http://127.0.0.1:8790/` | dasselbe Modul in der Seite; die Dateien liegen in einem Ordner des Rechners |
 
 `xl-mcp --app` startet den Server nur für den eigenen Rechner (`127.0.0.1`, ohne Anmeldung). Die App ist Teil des
 Programms; zum Bauen des Servers braucht es kein Dart (die gebaute App liegt in `crates/xl-mcp/web/`).
@@ -173,31 +175,111 @@ Programms; zum Bauen des Servers braucht es kein Dart (die gebaute App liegt in 
 abgeschotteten Rahmen ohne eigenen Netzzugang. Die Desktop-App fragt beim ersten Start nach einem Arbeitsordner
 (»Ordner …« wechselt ihn); was sie exportiert, zeigt sie im Finder oder Explorer.
 
-Die App sieht aus wie Excel: oben die grüne Titelleiste mit dem Datensatz, darunter die drei Ebenen als Reiter und
-rechts davon, was mit dem Datensatz geht; unten eine Statusleiste mit der letzten Meldung. Ist das System dunkel
+Die App ist ein Blatt: Das Raster der Daten ist die App. Der Kopf ist eine Zeile (die grüne Titelleiste): links der
+Datensatz und das Befehlsfeld, rechts Rückgängig und Wiederholen, »Spalte« und »Verlauf« (was neben den Daten
+erscheint), »Formeln« (alle berechneten Spalten und Zellen auf einen Blick) und, wo es eine Mappe gibt, »Mappe«
+(ansehen, rechnen, zurück nach Excel, als Programm, ohne Mappe weiter). Was man so aufruft, hat links im Kopf den
+Rückweg »← Daten«. In einem schmalen Fenster bricht der Kopf in eine zweite Zeile um. Unten steht eine Statusleiste
+mit der letzten Meldung. Ist das System dunkel
 eingestellt, ist es die App auch (im Chat folgt sie dem Chat).
 
 Was folgt, gilt für alle drei. Abweichungen: Im Chat gibt es kein Hochladen und keine Adressen; auf dem Desktop fragt
 die App in eigenen Fenstern statt auf der Seite.
 
-**Start.** Die Excel-Dateien des Arbeitsordners; »überführen« legt den Speicher `<Datei>.store` an und rechnet ihn
+**Start.** Neben Excel-Mappen stehen dort Parquet- und CSV-Dateien des Arbeitsordners; »öffnen« macht aus einer
+solchen Datei einen Datensatz mit einer Tabelle (CSV: Trennzeichen `;`, Tabulator oder `,` wird erkannt, mit `;`
+gilt das Komma als Dezimalzeichen, die Typen der Spalten ergeben sich aus ihren Werten). »Neuer Datensatz …« legt
+einen leeren an. Im Browser ohne Server bleiben die Dateien von einer Sitzung zur nächsten im Speicher des Browsers
+für die Seite; in Chrome und Edge nimmt »Ordner öffnen …« einen Ordner des Rechners als Arbeitsordner und schreibt
+Änderungen dorthin. Die Desktop-App hat eine Menüleiste mit denselben Befehlen (Cmd+Z, Umschalt+Cmd+Z, Cmd+1 bis 4
+für Formeln, Mappe und Programm, Cmd+O, zuletzt geöffnete Ordner).
+
+**Einfügen als Anfang.** Auf der Startseite steht oben ein Feld: Zellen in Excel kopieren und einfügen (Strg/Cmd+V)
+macht daraus sofort einen Datensatz »Eingefügt« mit einer Tabelle. Die erste Zeile gibt die Spaltennamen, wenn sie
+keine Zahl und kein leeres Feld enthält (sonst heißen die Spalten `spalte1` …); ein Komma zwischen Ziffern gilt als
+Dezimalzeichen. Im Browser nimmt das Feld auch eine Datei, die man darauf zieht; auf dem Desktop gibt es dafür den
+Knopf »Aus der Zwischenablage einfügen«.
+
+**Befehlsfeld.** Strg/Cmd+K setzt den Cursor hinein. Man tippt, was geschehen soll; was passt, wird vorgeschlagen,
+Enter tut das Erste. Vorgeschlagen wird alles, was der Bildschirm bietet (Knöpfe, die Menüs der Spalten als
+`menge › Absteigend sortieren`, die Tabellen als »Gehe zu …«), dazu Sätze: `filter region = nord`,
+`filter name enthält ü`, `suche müller`, `betrag = menge*preis` (neue Spalte oder neue Formel einer vorhandenen).
+
+**Formel mit Vorschau.** Während in der Formelzeile eine Formel getippt wird, zeigt die Spalte schon, was sie ergäbe
+(blau hinterlegt, kursiv), und rechts in der Zeile stehen die ersten Werte oder was an der Formel nicht stimmt.
+Übernommen ist sie erst mit Enter oder »✓ Übernehmen«; Esc oder »✕ Verwerfen« lässt sie fallen. Die Spalten, die die
+Formel nennt, haben je eine Farbe am Spaltenkopf; ein Klick auf einen Spaltenkopf schreibt die Spalte an die Stelle
+des Cursors. Mit Mappe prüft die Vorschau nur, ob die Formel sich liest (rechnen ist dort Sache der Mappe).
+
+**Spalte.** Der Knopf zeigt neben den Daten, was die gewählte Spalte enthält: Anzahl, verschiedene, leere; bei Text
+und wenigen Zahlen die häufigsten Werte mit ihrer Anzahl, bei vielen Zahlen acht Bereiche gleicher Breite. Ein Klick
+auf einen Wert oder Bereich filtert die Zeilen (noch einmal: alle). Der Filter einer Spalte nimmt dafür auch mehrere
+Bedingungen mit »und«: `>= 2 und < 5`.
+
+**Verlauf.** Der Knopf zeigt neben den Daten die Änderungen bisher, die letzte oben; darüber, was zurückgenommen
+wurde. Ein Klick auf eine Änderung zeigt den Stand danach, nur zum Ansehen: geänderte Zellen sind hinterlegt, der
+Wert davor steht im Hinweis der Zelle; je Tabelle steht, was sich getan hat (Zellen, Zeilen, Spalten). »Zu diesem
+Stand zurück« nimmt zurück, was danach kam; »Wiederholen« holt es wieder.
+
+Die Excel-Dateien des Arbeitsordners; »überführen« legt den Speicher `<Datei>.store` an und rechnet ihn
 einmal. »Mappe hinzufügen« lädt eine Datei in den Arbeitsordner. Oben wählt man den Datensatz; im Browser hat jede
 Ansicht eine Adresse der Form `#/<Datensatz>/<Ebene>/<Tabelle oder Blatt>`, die sich als Lesezeichen oder Verweis eignet.
 
-**Daten.** Links die Tabellen, Einzelzellen-Gruppen und Stapel, rechts das Raster.
+**Daten.** Das Raster einer Tabelle; die Tabellen, Einzelzellen-Gruppen und Stapel sind Reiter am unteren Rand,
+wie die Blätter in Excel.
+
+- **Anlegen, wo man tippt.** Unter der Tabelle steht eine leere Zeile (`+`): Ein Wert dort legt eine Zeile an.
+  Rechts steht ein leerer Spaltenkopf (`+`): Ein Name dort legt eine Spalte an, `name = Formel` eine berechnete,
+  `name: Typ` eine mit festem Typ. Ein Wert in einer Zelle der leeren Spalte legt eine Spalte für ihn an, eine Formel
+  dort eine berechnete. Eine Spalte ohne Typ (»noch ohne Typ«) bekommt den ihres ersten Werts: Zahl, Wahrheitswert,
+  Datum (`2026-03-01`) oder Text. Ein eingefügter Block, der unter die Tabelle reicht, legt Zeilen an.
+- **Menüs.** Die rechte Maustaste (oder das Zeichen im Spaltenkopf) zeigt, was geht. Am Spaltenkopf: sortieren,
+  bis hier fixieren, Spalte links oder rechts einfügen, umbenennen, Typ, in Daten umwandeln, nach links oder rechts,
+  löschen. An Zeile und Zelle: Zeile darüber oder darunter einfügen, verdoppeln, löschen. Am Reiter einer Tabelle:
+  umbenennen, löschen. Ein Klick auf den Typ im Spaltenkopf bietet die üblichen Typen zur Wahl (»anderer Typ …«
+  nimmt jeden Polars-Typ).
+- **Namen.** Ein Klick auf einen Spaltenkopf wählt die Spalte, ein Doppelklick tippt ihren Namen neu; so auch bei
+  den Reitern der Tabellen. Formeln, die Spalte oder Tabelle nennen, werden mitgeschrieben. `+` neben den Reitern
+  legt eine Tabelle an.
+- **Vorschläge.** Wer eine Formel tippt (in der Zeile über dem Raster oder in der Zelle), bekommt unter dem Feld
+  Vorschläge für das Wort, das er gerade schreibt: die Spalten der Tabelle, andere Tabellen und nach `Tabelle[` deren
+  Spalten, Excel-Funktionen, bei `pl.` die Funktionen und Methoden von Polars. Pfeiltasten wählen, Tab übernimmt
+  (Enter auch, wenn mit den Pfeilen gewählt wurde), Esc schließt die Liste.
+- **Fehler an der Stelle.** Eine Formel, die nicht angenommen wird, bleibt in der Zeile über dem Raster stehen;
+  darunter steht, was an ihr nicht stimmt. Nichts ändert sich, bis sie stimmt.
+- **Die Mappe sperrt nicht.** Was den Aufbau ändert (Spalte anlegen, umbenennen, verschieben, löschen, Typ, neue
+  Tabelle), fragt bei einem Datensatz mit Mappe, ob ohne Mappe weitergearbeitet werden soll, löst sie ab und tut es
+  dann. Zeilen und Werte ändern sich mit Mappe wie ohne.
 
 - Berechnete Spalten sind blau hinterlegt und tragen `ƒ`; was nur die Mappe rechnen kann, ist gelb; eine Zeile, die
   nicht ist wie ihre Spalte (eigene Formel, fester Wert), rot.
 - Doppelklick auf einen Wert ändert ihn. Danach rechnet die App alles Abhängige aus den Notizen neu, ohne Mappe.
+- Die Tasten arbeiten wie in Excel: Pfeile, Tab und Enter bewegen die gewählte Zelle, Bild auf/ab blättert, Pos1 und
+  Ende gehen an den Rand der Zeile, mit Strg oder Cmd an den Rand der Tabelle, mit Umschalt wächst die Auswahl zum
+  Bereich. Losschreiben beginnt die Zelle neu, F2 bearbeitet, was drinsteht, Entf leert sie, Esc bricht ab.
+- Kopieren und Einfügen (im Browser): Der gewählte Bereich geht als Werte mit Tabulatoren in die Zwischenablage,
+  wie Excel sie nimmt und gibt; ein eingefügter Block füllt die Datenspalten ab der gewählten Zelle (was auf
+  berechnete Spalten oder hinter die Tabelle fiele, wird ausgelassen und gezählt). Sind mehrere Zellen gewählt,
+  stehen über dem Raster Summe, Mittel und Anzahl ihrer Zahlen.
+- Strg/Cmd+D füllt die gewählten Zellen jeder Datenspalte mit dem Wert ihrer ersten gewählten Zeile. »Ersetzen …«
+  sucht in den Daten der Tabelle (in der gewählten Spalte, sonst in allen): in Text überall, wo es steht, bei
+  Zahlen die ganze Zahl. Die rechte Kante eines Spaltenkopfs lässt sich ziehen; »Bis hier fixieren« im Menü des
+  Spaltenkopfs hält die Spalten bis zu dieser beim seitlichen Rollen fest. Breiten und Fixierung bleiben beim
+  Datensatz (`layout.json`).
+- Eine berechnete Zelle zeigt beim Bearbeiten ihre Formel. Was man dort mit `=` beginnt, ist die Formel der ganzen
+  Spalte (bei Einzelwerten: der Zelle); ein Wert wird dort abgelehnt.
+- Lange Tabellen werden fensterweise geladen und gezeichnet: Das Raster ist so lang wie die Tabelle, geholt werden
+  die Zeilen, die zu sehen sind (300 je Seite).
 - Ein Klick auf eine Spalte oder Zelle zeigt in der Zeile über dem Raster ihre Logik, was sie liest (als Verweis auf
   die andere Tabelle) und ob sie die Mappe braucht. Eine dort eingetragene Formel ist ihre neue Logik (wird geprüft
   und von der Mappe gerechnet).
 - Unter jedem Spaltenkopf steht ein Filter: Text (»enthält«), oder `=`, `!=`, `<`, `<=`, `>`, `>=` mit einem Wert, oder
-  `leer`. Klick auf den Kopf sortiert, Umschalt-Klick nach einer weiteren Spalte. »Suchen« findet in allen Spalten.
+  `leer`. Sortiert wird über das Menü des Spaltenkopfs. »Suchen« findet in allen Spalten.
   Die Fußzeile summiert die Zahlenspalten des Ausschnitts.
-- »Ausschnitt merken« speichert Filter und Sortierung unter einem Namen (links unter »Ausschnitte«).
-- »+ Zeile«, Zeilennummer anklicken und »− Zeilen« ändern die Zeilenzahl. »CSV« schreibt den Ausschnitt, »Parquet«
-  die Datei der Tabelle mit ihrer Notiz.
+- Unter »Mehr« in der Leiste der Tabelle steht, was man seltener braucht: »Ersetzen …«, »Ausschnitt merken«
+  (speichert Filter und Sortierung unter einem Namen; links unter »Ausschnitte«, sobald es welche gibt), »CSV«
+  (schreibt den Ausschnitt) und »Parquet« (die Datei der Tabelle mit ihrer Notiz).
+- »+ Zeile« und, sobald Zeilennummern angeklickt sind, »− Zeilen« ändern die Zeilenzahl.
 
 **Modell.** Der Stand der Überführung (wie viele berechnete Spalten und Zellen ohne Mappe gerechnet werden, der Rest
 nach Grund), eine Übersicht aller Regionen, und je Region ihre Spalten mit Typ, Logik (änderbar), was sie lesen und
@@ -210,9 +292,83 @@ Reiter am unteren Rand. Farbige Rahmen sind die erkannten Regionen (blau Tabelle
 ein Klick auf den Namen führt in die Daten. Eine angeklickte Zelle steht mit ihrer Adresse im Namensfeld, Wert oder
 Formel neben ƒx, und lässt sich dort überschreiben; danach wird die Mappe gerechnet und neu gelesen.
 
+**Daten ohne Mappe.** »Ohne Mappe weiter …« (oben rechts) löst den Datensatz von seiner Mappe: Von da an sind die
+Parquet-Dateien mit ihren Notizen das Dokument. Jede berechnete Spalte und Zelle behält ihre Formel, geschrieben mit
+Namen statt Adressen, und wird für die Daten allein neu übersetzt; was sich nicht übersetzen lässt, behält seine
+Werte und sagt warum. Danach, und in einem Datensatz, der nie eine Mappe hatte (»Neuer Datensatz …« auf der
+Startseite):
+
+- Formeln schreibt man wie in Excel, mit Namen: `= menge*preis` (Spalten derselben Zeile; `[@menge]` geht auch),
+  `= SUMIF(Bestellungen[region], region, Bestellungen[betrag])` (ganze Spalten einer Tabelle), Einzelwerte bei ihrem
+  Namen (`Steuersatz`). Sie werden sofort gerechnet; »Mappe rechnen« gibt es nicht mehr.
+- Tabellen und Spalten legt man im Raster und an den Reitern an, benennt sie dort um, verschiebt und löscht sie
+  (siehe »Daten«). Löschen wird abgelehnt, solange eine Formel die Spalte oder Tabelle liest; die Meldung nennt sie.
+- Eine Zeile, die nicht ist wie ihre Spalte (fester Wert, eigene Formel), bleibt das auch, wenn Zeilen darüber
+  eingefügt oder gelöscht werden: Sie geht mit ihrer Zeile.
+- Eine Formel, die in einer anderen Tabelle nachschlägt oder bedingt summiert (`SUMIF`, `VLOOKUP` …), hält deren
+  Werte in ihrem Plan fest; ändern sich diese Daten, wird der Plan neu gemacht. Das kostet bei 100 000 Zeilen rund
+  0,1 bis 0,4 s, bei 1 Million 2 bis 4 s. Formeln über die eigene Zeile rechnen auf 1 Million Zeilen in rund 0,5 s.
+- Der Weg zurück in die alte Form der Mappe entfällt mit dem Ablösen (»Rückgängig« holt die Mappe wieder).
+
+**Auswertungen.** Eine Auswertung ist eine Tabelle, die sich aus anderen ergibt und ihnen folgt: die Zeilen einer
+Quelle, mit einer anderen Tabelle verbunden, gefiltert, gruppiert. Ändert sich die Quelle, wird sie neu gemacht.
+
+- Anlegen: »Auswerten« in der Leiste der Tabelle oder im Menü eines Tabellenreiters »Auswertung daraus …«
+  (zunächst alle Zeilen), oder im Menü eines Spaltenkopfs »Gruppieren nach … …« (je Wert der Spalte eine Zeile, mit
+  den Summen der Zahlenspalten und der Anzahl). Sie ist sofort da und heißt `<Tabelle>_Auswertung` bzw.
+  `<Tabelle>_nach_<Spalte>`; ein Doppelklick auf ihren Reiter benennt sie um.
+- Über dem Raster steht, woraus sie sich ergibt, und jedes Stück lässt sich dort ändern: die Quelle; »verbunden
+  mit« einer anderen Tabelle über zwei Spalten gleichen Werts (neben jeder Zeile stehen dann die Spalten der ersten
+  passenden Zeile dort); eine Bedingung an die Zeilen (`menge > 2 und region = nord`, oder ein Polars-Ausdruck, der
+  mit `pl.` beginnt).
+- Darunter stehen die Spalten der Quelle als Knöpfe und zwei Mulden: »je« (wonach gruppiert wird) und »Werte« (was
+  von jeder Gruppe gezeigt wird). Man zieht eine Spalte in eine Mulde; ein Klick legt sie in »je«, eine Zahl in
+  »Werte«, sobald gruppiert ist. In »je« nimmt ein Klick auf eine Spalte sie wieder heraus; in »Werte« öffnet ein
+  Klick das Menü eines Werts (Summe, Mittel …, Entfernen).
+- Im Menü einer Wertspalte: »Zusammenfassen als« (Summe, Mittel, Median, Minimum, Maximum, Anzahl verschiedener,
+  Erster, Letzter), umbenennen, »Aus der Auswertung nehmen«. Im Menü einer Gruppenspalte: »Gruppierung aufheben«.
+- Die Zeilen einer Auswertung ändert man in ihrer Quelle; in ihr selbst lässt sich nichts eintippen. Sie kann eigene
+  berechnete Spalten haben (`anteil = umsatz/anzahl`), Formeln anderer Tabellen können sie lesen
+  (`SUMIF(Je_Region[region], …)`), und aus einer Auswertung lässt sich eine weitere machen.
+- Eine Tabelle oder Spalte, aus der eine Auswertung gemacht ist, lässt sich nicht löschen, solange es die Auswertung
+  gibt; wird sie umbenannt, folgt die Auswertung, und mit ihr die Formeln, die sie lesen.
+
+**Alle Polars-Datentypen.** Eine Spalte kann jeden Typ von Polars haben; im Spaltenkopf steht er, wie Polars ihn
+nennt: `Int8` bis `Int128`, `UInt8` bis `UInt64`, `Float32`, `Float64`, `Decimal(10, 2)`, `Boolean`, `String`,
+`Binary`, `Date`, `Time`, `Datetime(us, Europe/Berlin)`, `Duration(ns)`, `Categorical`, `Enum(a, b)`, `List(Int64)`,
+`Array(Float64, 3)`, `Struct(x: Float64, y: Float64)`. In der Zelle stehen Dezimalzahlen genau, Bytes hexadezimal,
+Listen, Arrays und Structs als JSON (`["a", "b"]`, `{"x": 1, "y": 2}`), Zeiten einer Spalte mit Zeitzone als
+Ortszeit. Was man eintippt, wird als Wert des Typs geprüft: Eine Zahl, die nicht hineinpasst, ein Text, der keine
+Kategorie des Enums oder kein JSON der Form ist, wird mit Zeile und Grund abgelehnt, und nichts ändert sich.
+Unveränderte Spalten bleiben beim Schreiben bis zur letzten Stelle, wie sie waren (Nanosekunden, Dezimalstellen).
+»Typ« im Menü einer Datenspalte wandelt ihre Werte in einen anderen Typ. Parquet-Dateien anderer Programme lassen sich
+auf der Startseite öffnen oder in den Ordner eines Datensatzes legen; sie werden unverändert als Tabellen übernommen.
+
+**Polars-Ausdrücke.** Eine Formel, die mit `pl.` beginnt, ist ein Polars-Ausdruck in der Schreibweise der
+Polars-Dokumentation: `pl.col("umsatz").rolling_mean(3).over("region")`,
+`pl.when(pl.col("menge") > 10).then(pl.lit("viel")).otherwise(pl.lit("wenig"))`,
+`pl.col("name").str.to_uppercase()`, `pl.col("datum").dt.month_end()`, `pl.col("tags").list.len()`. Gelesen werden
+die Funktionen von `pl` (`col`, `lit`, `when`, `len`, `sum`, `concat_str`, `coalesce`, `max_horizontal`, `struct`,
+`concat_list`, `int_range` …) und über 200 Methoden eines Ausdrucks und seiner `str`, `dt`, `list`, `arr`, `struct`,
+`cat`, mit Argumenten nach Platz oder Namen, und die Operatoren im Rang von Python (`/` teilt echt). Was nicht
+gelesen wird, nennt die Meldung samt Ähnlichem (`rolling_meen` → `rolling_mean`). Der Ausdruck liest die Spalten
+seiner eigenen Tabelle; Spalten mit Excel-Formeln und Spalten mit Polars-Ausdrücken können einander lesen. Sein
+Ergebnis kann jeden Typ haben. Was die Zeilenzahl ändert (`unique`, `filter`), wird abgelehnt. Wo das Polars der
+Umgebung rechnet (Python-Paket), wird der Ausdruck aus seinem Syntaxbaum gebaut, nicht als Python ausgeführt:
+Aufrufe, die eigenen Code starten (`map_elements`, `pipe` …), gibt es nicht.
+
+Datum und Zeit liest eine Excel-Formel als die Zahl, die Excel dafür hat (`= YEAR(tag)`, `= tag+30`); ihr Ergebnis
+ist eine Zahl, die »Typ« als `Date`, `Datetime`, `Time` oder `Duration` zeigt. Zeilen mit eigener Formel behalten
+sie beim Ablösen (mit Namen geschrieben, für die Daten allein übersetzt).
+
+Grenzen: Ein Polars-Ausdruck liest nur die eigene Tabelle. Dezimalzahlen, Kategorien und Listen sind für eine
+Excel-Formel Text. Eine Zeile mit eigener Formel, die in einer anderen Tabelle nachschlägt, wird beim Ablösen ein
+fester Wert. Parquet-Dateien mit LZ4 liest die Fassung ohne Server nicht (zstd, snappy, gzip, brotli schon).
+
 **Oben rechts.** »Mappe nicht aktuell« heißt: Daten oder Logik sind geändert, die Mappe ist noch auf dem alten
-Stand. »Mappe rechnen« trägt beides ein und rechnet wie Excel. »Rückgängig« nimmt die letzte Änderung zurück (die
-letzten 20 werden gehalten). »Zurück nach Excel« schreibt die Mappe als `<Name>.new.xlsx` in den Arbeitsordner und
+Stand. »Mappe rechnen« trägt beides ein und rechnet wie Excel. »Rückgängig« nimmt die letzte Änderung zurück,
+»Wiederholen« holt sie wieder (bis zur nächsten neuen Änderung). Die letzten 200 Stände werden gehalten; jeder teilt
+die Dateien, die sich nicht geändert haben, mit dem Datensatz, statt sie zu kopieren. »Zurück nach Excel« schreibt die Mappe als `<Name>.new.xlsx` in den Arbeitsordner und
 lädt sie herunter; vorher wird gerechnet, falls nötig.
 
 ### Aufbau und Bauen der App
@@ -228,10 +384,27 @@ die Zeilen einer Tabelle …), nicht wie es aussieht. Eine neue Funktion der App
 allen Oberflächen; eine Oberfläche ändert man nur, um anders zu zeichnen.
 
     tools/build_app.sh                                       # baut app/web und legt sie in crates/xl-mcp/web
+    tools/build_site.sh                                      # die App ohne Server nach target/site (Seite, engine.js, xlcells.wasm)
+    tools/build_web.sh                                       # nur das Modul mit Polars darin (bindings/web) nach app/web/web
     (cd app/core && dart test)                               # Ablauftests des Kerns gegen den echten Server
     (cd app/web && dart test -p chrome)                      # die Seite im Chrome ohne Bildschirm, echter Server
     (cd app/desktop && flutter test integration_test -d macos)   # Ablauftest im echten Fenster, Engine eingebaut
     (cd app/desktop && flutter build macos --release)        # die Desktop-App, nur für Apple Silicon (rund 130 MB)
+    (cd app/desktop && flutter drive --profile -d macos --driver=test_driver/integration_test.dart --target=integration_test/perf_test.dart)   # Bildzeiten des Rasters in der gebauten App
+
+**Die App ohne Server.** `bindings/web` baut die Quelle von `bindings/wasm` mit Polars im Modul (32,6 MB, gzip
+5,7 MB): Pläne und Parquet laufen dort, nichts beim Wirt. Polars baut für WebAssembly bis auf drei Stellen, die
+`tools/polars_wasm.sh` in Kopien dreier Crates ändert (`tools/polars-wasm/polars-0.55.2.patch`: eine Laufzeit mit
+einem Thread, tokio nur soweit es das dort gibt, Dateien ohne tokio); passt der Patch zu einer neuen Polars-Version
+nicht mehr, bricht das Skript ab. Für den C-Code von zstd braucht der Bau `llvm-ar`
+(`rustup component add llvm-tools`). In der Seite läuft das Modul in einem Worker (`app/web/web/engine.js`), der ihm
+gibt, was es von seinem Wirt verlangt: Dateien (im Speicher der Seite), Uhr, Zufall. `WasmBackend` stellt darüber
+dieselben Aufrufe wie der Server; was exportiert wird, geht als Download an den Browser. Die Dateien leben, solange
+die Seite offen ist. `app/web/test/wasm_test.dart` prüft es in Chrome und braucht das gebaute Modul.
+
+Gemessen in der optimiert gebauten Desktop-App (Apple Silicon), beim Rollen durch 100 000 Zeilen × 13 Spalten:
+im Mittel 5,6 ms je Bild, 90 % unter 7,7 ms, 19 von 1302 Bildern über 16,7 ms (wenn eine Seite Zeilen geholt wird).
+Im Browser (Chrome ohne Bildschirm) 16,7 ms je Bild, jedes ganz neu gezeichnet.
 
 Die Tests des Kerns und der Seite brauchen `target/quick/xl-mcp` (`cargo build --profile quick -p xl-mcp`). Die des
 Kerns bedienen die App ohne Oberfläche: Sie drücken, tippen und lesen die Bausteine, die eine Oberfläche zeichnen
@@ -304,7 +477,8 @@ Werte sind; ihre Formelzeilen sind Ausnahmen. Ausnahmen bleiben, was sie sind:
 - Ein fester Wert in einer berechneten Spalte ist Daten: Er steht im DataFrame und kann dort geändert werden.
 - Neue Zeilen bekommen die Formel der Spalte.
 
-Ausnahmen hängen an der Zeilennummer, nicht an einem Schlüssel. Das gilt auch für feste Werte: Wer eine Tabelle ohne
+In Daten ohne Mappe geht eine Ausnahme mit ihrer Zeile, wenn Zeilen eingefügt oder gelöscht werden (`patch`,
+`change_rows`). Mit Mappe und beim Neuschreiben einer ganzen Tabelle gilt: Ausnahmen hängen an der Zeilennummer, nicht an einem Schlüssel. Das gilt auch für feste Werte: Wer eine Tabelle ohne
 die berechnete Spalte neu schreibt, behält den festen Wert in seiner Zeile, mit `recalculate` wie mit `run`.
 
 ### Notiz
@@ -336,6 +510,29 @@ sie. Wer die Datei mit einem Werkzeug neu schreibt, das Metadaten verwirft, muss
 
 Mehr Zeilen und wieder zurück ergibt in der Messung fast immer die Mappe, die es vorher war, Zelle für Zelle (Zahlen in
 Abschnitt 10).
+
+### Auswertung: eine Tabelle aus anderen
+
+Eine Parquet-Datei, deren Notiz unter `derived` sagt, wie sie gemacht wird (`kind` ist `derived`):
+
+```json
+{"source": "Orders",
+ "join": {"table": "Regions", "on": [["region", "name"]]},
+ "filter": "pl.col(\"qty\") > 2",
+ "group": ["region"],
+ "values": [{"name": "amount", "column": "amount", "how": "sum"}, {"name": "n", "how": "count"},
+            {"name": "top", "expr": "pl.col(\"amount\").max()"}],
+ "sort": [{"column": "amount", "desc": true}]}
+```
+
+Die Zeilen von `source`; mit `join` daneben die Spalten der ersten Zeile der anderen Tabelle, die in den Spalten von
+`on` dieselben Werte hat (ein Name, den beide haben, bekommt `_<Tabelle>` angehängt); davon die Zeilen, für die
+`filter` gilt; mit `group` je Kombination der Werte eine Zeile mit den `values` ihrer Zeilen (`how`: `sum`, `mean`,
+`median`, `min`, `max`, `count`, `n_unique`, `first`, `last`; oder `expr`, ein Polars-Ausdruck); in der Ordnung von
+`sort`. Gerechnet wird das von Polars (Rust im Server, in der Desktop-App und im Browser; das Polars der Umgebung im
+Python-Paket), mit den Typen, die Polars dafür ergibt. `recalculate` macht eine Auswertung neu, wenn ihre Quellen
+andere sind als beim letzten Mal (`seen` in der Notiz), und rechnet danach, was sie liest. Spalten der Notiz ohne
+`derived` sind eigene berechnete Spalten und bleiben.
 
 ### Daten ohne Mappe
 
@@ -411,6 +608,14 @@ einem festen Wert).
 | `store.tables` | die Tabellen nach ihren Notizen: je Spalte `dtype`, `logic`, `reads`, `state` (`calculated` oder `kept` mit `why`), `exceptions` |
 | `store.set_logic(region, name, logik)` | neue Logik; `None` macht daraus Daten; wirkt mit `run` |
 | `store.recalculate()` | `{"done", "kept", "from_kept"}` |
+| `store.detach()` | löst die Daten von ihrer Mappe (Abschnitt 4, »Daten ohne Mappe«); gibt, was `recalculate` gibt |
+| `store.set_formula(tabelle, spalte, formel)` | Daten ohne Mappe: Formel mit Namen (`"qty*price"`, `"SUMIF(Orders[region], region, Orders[amount])"`), sofort gerechnet; eine neue Spalte wird angelegt; `None` macht sie wieder zu Daten |
+| `store.new_table(name, {spalte: typ})`, `store.add_column(tabelle, spalte, dtype)` | neue Tabelle (eine leere Zeile), neue leere Spalte; Typen `Int64`, `Float64`, `String`, `Boolean`, `Date` |
+| `store.set_type(tabelle, spalte, typ)`, `store.adopt()` | anderer Polars-Typ für eine Datenspalte; fremde Parquet-Dateien des Ordners als Tabellen übernehmen |
+| `store.rename_column(tabelle, spalte, neu)`, `store.rename_table(tabelle, neu)` | anderer Name; die Formeln folgen |
+| `store.move_column(tabelle, spalte, at)` | stellt die Spalte an die Stelle `at` (ab 0) |
+| `store.derive(name, quelle, join=, on=, filter=, group=, values=, sort=)` | eine Auswertung: `store.derive("Je_Region", "Orders", group="region", values={"amount": "sum", "n": "count", "teuer": ("max", "price")})`; mit demselben Namen erneut gerufen, wird sie anders gemacht |
+| `store.drop_column(tabelle, spalte)`, `store.drop_table(tabelle)` | wegnehmen; `ValueError`, solange eine Formel sie liest |
 | `store.run()` | `{"formula_cells", "computed", "not_computed", "regions", "logic_changed"}` |
 | `store.notes[region]` | die Notiz der Region |
 | `store.workbook()` | die Mappe des Speichers |
@@ -464,6 +669,14 @@ Herunterladen. Mappen liegen im Arbeitsordner und werden beim Namen genannt; Pfa
 | `rename_region` | `store`, `region`, `name` | gibt einer Region einen anderen Namen |
 | `run` | `store` | wie `store.run()`, nennt Zellen ohne Wert mit Grund |
 | `recalculate` | `store` | rechnet aus den Daten allein, ohne Mappe; nennt, was so nicht geht |
+| `detach` | `store` | löst die Daten von ihrer Mappe: Formeln mit Namen, für die Daten allein übersetzt; danach rechnet `set_logic` sofort |
+| `new_table` | `store`, `name`, `columns` | neue Tabelle mit einer leeren Zeile (Daten ohne Mappe; ein neuer Name legt den Datensatz an) |
+| `add_column` | `store`, `region`, `name`, [`dtype`], [`logic`], [`at`] | neue Spalte: mit `logic` berechnet, sonst leer vom Typ `dtype` (`Null`: der Typ des ersten Werts); `at` sagt, an welcher Stelle |
+| `rename_column` | `store`, `region`, `name`, `to` | anderer Name; die Formeln, die sie nennen, werden mitgeschrieben |
+| `move_column` | `store`, `region`, `name`, `at` | stellt die Spalte an die Stelle `at` (ab 0) |
+| `rename_table` | `store`, `region`, `to` | anderer Name für die Tabelle und ihre Datei; die Formeln folgen |
+| `derive_table` | `store`, `name`, `spec` | eine Auswertung: eine Tabelle aus anderen (gefiltert, verbunden, gruppiert), die ihnen folgt; `spec` wie in Abschnitt 5 |
+| `drop_column`, `drop_table` | `store`, `region`, [`name`] | nimmt Spalte oder Tabelle weg; abgelehnt, solange eine Formel sie liest |
 | `undo` | `store` | nimmt die letzte Änderung zurück |
 | `read_range` | `store`, `sheet`, `range` | Zellen nach Adresse, höchstens 500 |
 | `verify` | `store` | ob Daten und Mappe übereinstimmen |
@@ -490,6 +703,43 @@ portieren, mit der Anleitung.
 Stapel erscheinen in `describe` unter den Regionen; `read_region`, `write_region`, `append_rows` und `set_logic` nehmen den
 Namen eines Stapels wie den einer Region.
 
+### Die Brücke: ein Agent arbeitet über die Seite im Browser (`xl.py`)
+
+Für einen Agenten auf dem Rechner des Nutzers, ohne etwas zu installieren. Der Skill `skills/excel-bridge` besteht aus
+`SKILL.md` und dem Programm `xl.py` (nur Python-Standardbibliothek, ab Python 3.8). Gerechnet wird in der Seite ohne
+Server (das Modul im Worker); `xl.py` ist die Brücke dorthin:
+
+    python3 xl.py tools [NAME]            # die Werkzeuge (eines: alles, was es sagt, und seine Argumente)
+    python3 xl.py call NAME [JSON]        # ein Werkzeug; Argumente als JSON, als key=value oder - für stdin
+    python3 xl.py mcp                     # dieselben Werkzeuge als MCP-Server über stdin und stdout
+    python3 xl.py open | stop             # die Seite zeigen; den Dienst beenden
+    --folder ORDNER  --port N             # der Ordner, in dem gearbeitet wird (sonst der aktuelle); Port (sonst 8790)
+
+Der erste Befehl startet einen Dienst im Hintergrund (`xl.py serve`, nur `127.0.0.1`), der drei Dinge tut: Er liefert
+die Seite aus, reicht jede Zeile des Agenten an die Seite weiter (die Seite fragt in einer Schleife nach der nächsten)
+und gibt der Seite die Dateien des Ordners. Ist keine Seite offen, öffnet er sie im Browser des Nutzers. Die Seite
+holt er einmal aus dem Release (`excelinator-VERSION-site.zip`, nach `~/.cache/excelinator`) oder nimmt sie aus
+`XL_SITE` (ein Ordner oder die Adresse eines Zips). Der Dienst endet von selbst, eine halbe Stunde nachdem die Seite
+geschlossen wurde.
+
+**Die Dateien bleiben auf der Platte.** Der Ordner ist der Arbeitsordner der Seite: Der Worker kennt seine Liste,
+holt den Inhalt einer Datei erst, wenn das Modul sie liest, und schreibt Geändertes sofort zurück. Vor jeder Zeile
+des Agenten gleicht er die Liste ab; was inzwischen in den Ordner gelegt oder daraus gelöscht wurde, gilt also. Der
+Nutzer sieht in der Seite, was der Agent tut, und kann dort selbst arbeiten; auch das landet im Ordner. Dateien
+heißen wie im Arbeitsordner eines Servers nach ihrem Namen (`a.xlsx`), nicht nach einem Pfad und nicht in
+Unterordnern; ein Pfad des Rechners, der in den Ordner zeigt, wird zum Namen. Versteckte Ordner (`.git`) und
+`node_modules` sieht die Seite nicht; mehr als 20 000 Dateien lehnt der Dienst ab.
+
+**Wer den Dienst ansprechen darf.** Nur der eigene Rechner: Der Dienst lauscht auf `127.0.0.1`, prüft `Host` und
+`Origin` jeder Anfrage und nimmt alles außer Lesen nur mit einem Kopf, den die Seite einer fremden Adresse nicht
+ohne Rückfrage senden kann. Zeilen an die Seite nimmt er nur von Programmen, die sein Geheimnis lesen können
+(`~/.cache/excelinator/hub-PORT.json`, nur für den Nutzer lesbar), und Dateien gibt er nur aus Ordnern, die ein
+solches Programm genannt hat. Andere Programme desselben Nutzers können den Dienst ansprechen.
+
+Die Seite ist außerdem installierbar (`manifest.webmanifest`) und startet ohne Netz (`sw.js` hält ihre Teile vor
+und nimmt sie, wenn das Netz oder der Dienst nicht antwortet); das gilt auch, wenn sie ohne Brücke von einem
+Dateiserver kommt.
+
 ### Schnittstelle der App
 
 `POST /api/<Geheimnis>/<Aufruf>` mit den Argumenten als JSON, Antwort JSON; bei einem Fehler Status 400 und
@@ -505,9 +755,17 @@ Namen eines Stapels wie den einer Region.
 | `patch` | `store`, `region`, `patch`, [`then`] | `rows` und der Bericht dessen, was danach gerechnet hat |
 | `recalculate`, `run` | `store` | der Bericht |
 | `set_logic` | `store`, `region`, `name`, [`logic`] | prüft, setzt und rechnet |
+| `detach` | `store` | löst die Daten von der Mappe; `recalculate` |
+| `new_table`, `add_column`, `rename_column`, `move_column`, `rename_table`, `drop_column`, `drop_table` | wie die Werkzeuge gleichen Namens | Daten ohne Mappe |
+| `derive` | `store`, `name`, `spec` | legt eine Auswertung an oder macht sie anders; `recalculate` |
+| `new_table` mit `text` | `store`, `name`, `text` (kopierte Zellen: Zeilen mit Tabulatoren) | die Tabelle daraus: `rows`, `columns` |
+| `preview` | `store`, `region`, `name`, `logic`, `rows` (Zeilennummern) | `values`: was die Formel dort ergäbe, ohne sie zu übernehmen (mit Mappe `null`: nur geprüft) |
+| `profile` | `store`, `region`, `column`, [`view`] | `kind`, `rows`, `count`, `empty`, `distinct`, `min`, `max`, `mean`, `top` (`value`, `n`) oder `bins` (`from`, `to`, `n`) |
+| `step` | `store`, `back` (1: die letzte Änderung), [`region`, `limit`] | `tables` (je Tabelle `cells`, `count`, `before`, `after`, `added`, `removed`, `new`, `gone`), `region`, `rows`, `columns`: der Stand danach |
+| `words` | | `excel` (Funktionsnamen) und `polars` (`pl.col`, `.sum`, `.str.contains` …): womit die App Formeln vorschlägt |
 | `add_sheet` | `store`, `like`, `name` | `regions` des neuen Blatts |
 | `rename` | `store`, `region`, `name` | benennt eine Region um und rechnet |
-| `undo` | `store` | `undone` |
+| `undo`, `redo` | `store`, [`steps`] | `undone` bzw. `redone` |
 | `verify` | `store` | `text` |
 | `sheets` | `store` | je Blatt `name`, `rows`, `cols`, `regions` |
 | `cells` | `store`, `sheet`, [`top`, `left`, `rows`, `cols`] | `cells` als `[Zeile, Spalte, Text, Formel, Stil]`, `styles`, `merges`, `widths` |
@@ -573,6 +831,16 @@ nicht. Die Übersetzung schreibt Ausnahmezeilen mit eigener Formel noch nicht au
 `uncomputed`), `store::recalculate` gibt `plans::Recalculation` (`done`, `kept`, `from_kept`).
 
 ## 10. Grenzen
+
+**Brücke (`xl.py`)**
+
+- Sie geht nur, wo die Befehle des Agenten auf dem Rechner des Nutzers laufen und dort ein Browser offen ist. In
+  einer abgeschotteten Umgebung (Code-Umgebung eines Chats, Container) erreicht kein Browser den Dienst.
+- Die Seite muss offen bleiben. Einen Tab im Hintergrund kann der Browser schlafen legen; dann wartet der Aufruf.
+- Geprüft auf macOS mit Chrome (Tests in `bindings/python/tests/test_bridge.py`). Nicht geprüft: Windows, Linux,
+  Safari, Firefox, das Installieren als App, der Abruf der Seite von GitHub (nur aus einem lokalen Zip).
+- Rückgängig der Seite gilt für die Sitzung der Seite: Was `.undo` hält, steht nicht im Ordner.
+- Die Dateien eines Ordners liegen im Speicher der Seite, sobald sie gelesen wurden; sehr große Dateien kosten dort Platz.
 
 **Rechnen ohne Mappe**
 

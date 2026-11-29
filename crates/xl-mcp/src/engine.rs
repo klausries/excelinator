@@ -142,3 +142,67 @@ pub mod store {
         xl_engine::store::tables(&*backend(), dir)
     }
 }
+
+/// Tables without a workbook (see `xl_engine::tables`) on the backend set.
+pub mod tables {
+    use super::backend;
+    use std::path::Path;
+    use xl_engine::data::Frame;
+    use xl_engine::plans::Recalculation;
+
+    pub fn new_table(dir: &Path, name: &str, frame: &Frame) -> Result<(), String> {
+        xl_engine::tables::new_table(&*backend(), dir, name, frame)
+    }
+
+    pub fn new_table_of(dir: &Path, name: &str, columns: &[(String, String)]) -> Result<(), String> {
+        xl_engine::tables::new_table_of(&*backend(), dir, name, columns)
+    }
+
+    pub fn set_formula(dir: &Path, table: &str, column: &str, formula: Option<&str>) -> Result<Recalculation, String> {
+        xl_engine::tables::set_formula(&*backend(), dir, table, column, formula)
+    }
+
+    pub fn recalculate(dir: &Path) -> Result<Recalculation, String> {
+        xl_engine::tables::recalculate(&*backend(), dir)
+    }
+
+    pub fn add_column(dir: &Path, table: &str, column: &str, dtype: &str) -> Result<(), String> {
+        xl_engine::tables::add_column(&*backend(), dir, table, column, dtype)
+    }
+
+    pub fn drop_column(dir: &Path, table: &str, column: &str) -> Result<(), String> {
+        xl_engine::tables::drop_column(&*backend(), dir, table, column)
+    }
+
+    pub fn rename_column(dir: &Path, table: &str, column: &str, to: &str) -> Result<Recalculation, String> {
+        xl_engine::tables::rename_column(&*backend(), dir, table, column, to)
+    }
+
+    pub fn move_column(dir: &Path, table: &str, column: &str, at: usize) -> Result<(), String> {
+        xl_engine::tables::move_column(&*backend(), dir, table, column, at)
+    }
+
+    pub fn rename_table(dir: &Path, table: &str, to: &str) -> Result<Recalculation, String> {
+        xl_engine::tables::rename_table(&*backend(), dir, table, to)
+    }
+
+    pub fn derive(dir: &Path, table: &str, spec: &serde_json::Value) -> Result<Recalculation, String> {
+        xl_engine::tables::derive(&*backend(), dir, table, spec)
+    }
+
+    pub fn drop_table(dir: &Path, table: &str) -> Result<(), String> {
+        xl_engine::tables::drop_table(&*backend(), dir, table)
+    }
+
+    pub fn detach(dir: &Path) -> Result<Recalculation, String> {
+        xl_engine::tables::detach(&*backend(), dir)
+    }
+
+    pub fn adopt(dir: &Path) -> Result<Vec<String>, String> {
+        xl_engine::tables::adopt(&*backend(), dir)
+    }
+
+    pub fn set_type(dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
+        xl_engine::tables::set_type(&*backend(), dir, table, column, dtype)
+    }
+}

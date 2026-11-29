@@ -82,13 +82,59 @@ pub trait Backend {
     fn read_parquet(&self, path: &Path) -> Result<Frame, String>;
     /// The note of a file (its metadata under [`NOTE_KEY`]), if it has one.
     fn read_note(&self, path: &Path) -> Result<Option<String>, String>;
+
+    // Types beyond the engine's nine kinds (every whole number width, decimals, lists,
+    // structs, …) are the backend's: a column of such a type is held as the nearest kind,
+    // and its own type stands in the note as `polars` of the column. `write_parquet`
+    // writes the column as that type again.
+
+    /// The columns of a file whose type is not one of the engine's kinds: (name, type).
+    fn types(&self, _path: &Path) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
+
+    /// The kind (`Int64`, `String`, …) that holds values of a type.
+    fn kind_of(&self, dtype: &str) -> Result<String, String> {
+        Err(format!("a column of the type {dtype:?} cannot be made here; the types are Int64, Float64, String, Boolean, Date"))
+    }
+
+    /// Give a column of a file another type: its values are cast, the file is written
+    /// with `note`. What is no value of the type is said, and nothing is written.
+    fn retype(&self, _path: &Path, _column: &str, dtype: &str, _note: &str) -> Result<(), String> {
+        Err(format!("the type of a column cannot be changed to {dtype:?} here"))
+    }
+
+    /// Work out the columns of a file that are written as expressions of the backend's
+    /// own (of Polars: `pl.col("a").rolling_mean(3)`), in their order: (column,
+    /// expression); each may read the columns before it. The note says of each what
+    /// type it came out as. The file is written if a value or the note is another now.
+    /// Returns whether a value changed, and the note as it is written.
+    fn expressions(&self, _path: &Path, _columns: &[(String, String)], _note: &str) -> Result<(bool, String), String> {
+        Err("columns written as Polars expressions are worked out where Polars is built in: not here".into())
+    }
+
+    /// Make the table at `path` from other tables, as `spec` says (see
+    /// [`crate::tables::derive`]); `sources` are the files of the tables it names. The
+    /// file is written with `note`, in which the columns the table is made of are listed
+    /// with their types; columns the note says are calculated stay, to be calculated.
+    /// Returns whether the table is another than it was, and the note as it is written.
+    fn derive(&self, _spec: &str, _sources: &[(String, PathBuf)], _path: &Path, _note: &str) -> Result<(bool, String), String> {
+        Err("tables made from other tables are worked out where Polars is built in: not here".into())
+    }
+
+    /// The words an expression of the backend is written with, as they are typed: its
+    /// functions (`pl.col`) and its methods (`.sum`, `.str.contains`). For an editor
+    /// that proposes them.
+    fn words(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The key of a Parquet file's metadata that holds its note.
 pub const NOTE_KEY: &str = "xlcells";
 
 const MODEL: &str = "model.json";
-const NOTES: &str = "notes.json";
+pub(crate) const NOTES: &str = "notes.json";
 const WORKBOOK: &str = "workbook.xlsx";
 
 /// What [`run`] did.
@@ -137,7 +183,7 @@ fn io<T>(r: std::io::Result<T>, what: &str, path: &Path) -> Result<T, String> {
     r.map_err(|e| format!("{what} {}: {e}", path.display()))
 }
 
-fn write_parquet(b: &dyn Backend, path: &Path, df: &Frame, note: Option<&J>) -> Result<(), String> {
+pub(crate) fn write_parquet(b: &dyn Backend, path: &Path, df: &Frame, note: Option<&J>) -> Result<(), String> {
     // A column without any value has no type to store: it is kept as text.
     let mut df = df.clone();
     for c in df.columns.iter_mut() {
@@ -151,13 +197,16 @@ fn write_parquet(b: &dyn Backend, path: &Path, df: &Frame, note: Option<&J>) -> 
 
 /// The notes of a workbook's regions (see the module), in the order of [`regions`].
 pub fn notes(ex: &dyn Executor, wb: &Workbook) -> Vec<J> {
-    notes_of(ex, wb, &regions(wb))
+    notes_of(ex, wb, &regions(wb), false)
 }
 
-fn notes_of(ex: &dyn Executor, wb: &Workbook, found: &[Region]) -> Vec<J> {
+/// The notes of the regions `found`; `guarded`: plans that do not hold for every value
+/// are noted too (see [`crate::plans::Mapper::guarded`]).
+pub(crate) fn notes_of(ex: &dyn Executor, wb: &Workbook, found: &[Region], guarded: bool) -> Vec<J> {
     let context = crate::plans::Context::new(wb, found);
     let mut mapper = crate::plans::Mapper::new(wb, found, &context, Some(ex));
     mapper.mixed = true;
+    mapper.guarded = guarded;
     found
         .iter()
         .enumerate()
@@ -275,7 +324,7 @@ fn notes_of(ex: &dyn Executor, wb: &Workbook, found: &[Region]) -> Vec<J> {
 }
 
 /// The notes kept in the store beside the files: file name (as in the model) → note.
-fn kept_notes(dir: &Path) -> serde_json::Map<String, J> {
+pub(crate) fn kept_notes(dir: &Path) -> serde_json::Map<String, J> {
     fs::read_to_string(dir.join(NOTES)).ok().and_then(|t| serde_json::from_str::<J>(&t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
@@ -285,7 +334,7 @@ fn note_of(b: &dyn Backend, dir: &Path, file: &str, kept: &serde_json::Map<Strin
     own.or_else(|| kept.get(file).cloned())
 }
 
-fn read_parquet(b: &dyn Backend, path: &Path) -> Result<Frame, String> {
+pub(crate) fn read_parquet(b: &dyn Backend, path: &Path) -> Result<Frame, String> {
     if !path.exists() {
         return Err(format!("cannot read {}: no such file", path.display()));
     }
@@ -412,10 +461,10 @@ fn stack_named(dir: &Path, name: &str) -> Option<crate::stack::Stack> {
 fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Region]) -> Result<Vec<(String, usize)>, String> {
     io(fs::create_dir_all(dir.join("data")), "cannot make", &dir.join("data"))?;
     let path = dir.join(WORKBOOK);
-    io(fs::write(&path, bytes), "cannot write", &path)?;
+    io(put(&path, bytes), "cannot write", &path)?;
     let mut rows = Vec::new();
     let at = crate::frame::cell_index(wb);
-    let notes = notes_of(b.executor(), wb, found);
+    let notes = notes_of(b.executor(), wb, found, false);
     let mut kept = serde_json::Map::new();
     for (r, note) in found.iter().zip(&notes) {
         let mut df = crate::regions::region_frame_in(wb, &at, r).map_err(|e| e.to_string())?;
@@ -428,9 +477,9 @@ fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Regio
         rows.push((r.name.clone(), df.height));
     }
     let path = dir.join(NOTES);
-    io(fs::write(&path, J::Object(kept).to_string()), "cannot write", &path)?;
+    io(put(&path, J::Object(kept).to_string()), "cannot write", &path)?;
     let path = dir.join(MODEL);
-    io(fs::write(&path, serde_json::to_string_pretty(&model_of(wb, found)).unwrap_or_default()), "cannot write", &path)?;
+    io(put(&path, serde_json::to_string_pretty(&model_of(wb, found)).unwrap_or_default()), "cannot write", &path)?;
     Ok(rows)
 }
 
@@ -491,7 +540,7 @@ pub fn read_wide(b: &dyn Backend, dir: &Path, name: &str) -> Result<Frame, Strin
     wide(read_frame(b, dir, name)?)
 }
 
-fn wide(df: Frame) -> Result<Frame, String> {
+pub(crate) fn wide(df: Frame) -> Result<Frame, String> {
     if crate::long::is_long(&df) {
         crate::long::to_wide(&df)
     } else {
@@ -560,6 +609,11 @@ fn file_of(b: &dyn Backend, dir: &Path, name: &str) -> Result<(PathBuf, Option<J
 /// cells are set by name: `{"set": [{"name": "Tax rate", "value": 0.07}]}`. Returns the
 /// rows the region has afterwards.
 pub fn patch(b: &dyn Backend, dir: &Path, region: &str, patch: &J) -> Result<usize, String> {
+    if let Ok((_, Some(note))) = file_of(b, dir, region) {
+        if let Some(from) = note["derived"]["source"].as_str() {
+            return Err(format!("{region:?} is made from {from:?}: its rows are changed there, and it follows"));
+        }
+    }
     let old = read_region(b, dir, region)?;
     if crate::long::is_long(&old) {
         if !patch["delete"].is_null() || !patch["insert"].is_null() {
@@ -571,11 +625,35 @@ pub fn patch(b: &dyn Backend, dir: &Path, region: &str, patch: &J) -> Result<usi
     }
     let new = crate::view::patched(&old, patch)?;
     write_frame(b, dir, region, &new)?;
+    // Data alone: a row that is not as its column is goes with its row (with a workbook
+    // it stays where it lies in the sheet).
+    if !dir.join(WORKBOOK).exists() {
+        crate::tables::rows_moved(b, dir, region, &crate::view::moved(old.height, patch))?;
+    }
     Ok(new.height)
 }
 
 const UNDO: &str = ".undo";
+const REDO: &str = "redo";
 
+/// Write a file of a store: beside its place first, then into it in one step. What held
+/// the file before (a state kept for [`undo`], which shares its files with the store)
+/// keeps what it had.
+pub fn put(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let beside = beside(path);
+    fs::write(&beside, bytes)?;
+    fs::rename(&beside, path)
+}
+
+/// Where a file is written before it takes its place (see [`put`]).
+pub fn beside(path: &Path) -> PathBuf {
+    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".new~");
+    path.with_file_name(name)
+}
+
+/// The files of a directory in another, as they are: the same files under another name
+/// where the file system has that (no copy is made; see [`put`]), else copies.
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for e in fs::read_dir(from)?.flatten() {
@@ -583,41 +661,42 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
         if path.is_dir() && name != UNDO {
             copy_all(&path, &to.join(&name))?;
         } else if path.is_file() {
-            fs::copy(&path, to.join(&name))?;
+            let target = to.join(&name);
+            let _ = fs::remove_file(&target);
+            if fs::hard_link(&path, &target).is_err() {
+                fs::copy(&path, &target)?;
+            }
         }
     }
     Ok(())
 }
 
-fn undo_steps(dir: &Path) -> Vec<u64> {
-    let mut steps: Vec<u64> = fs::read_dir(dir.join(UNDO)).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
+fn steps_in(dir: &Path) -> Vec<u64> {
+    let mut steps: Vec<u64> = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
     steps.sort_unstable();
     steps
 }
 
-/// Keep the state of a store or directory of Parquet files as it is, to come back to
-/// with [`undo`]; `what` says what is about to change. The last 20 states are kept.
-pub fn remember(dir: &Path, what: &str) -> Result<(), String> {
-    let steps = undo_steps(dir);
-    let to = dir.join(UNDO).join((steps.last().map_or(0, |n| n + 1)).to_string());
+fn undo_steps(dir: &Path) -> Vec<u64> {
+    steps_in(&dir.join(UNDO))
+}
+
+/// The state of `dir` as it is, kept as the next step of `stack`.
+fn keep(dir: &Path, stack: &Path, what: &str) -> Result<(), String> {
+    let steps = steps_in(stack);
+    let to = stack.join((steps.last().map_or(0, |n| n + 1)).to_string());
     io(copy_all(dir, &to), "cannot keep a copy in", &to)?;
     io(fs::write(to.join(".what"), what), "cannot write in", &to)?;
-    for old in steps.iter().rev().skip(19) {
-        let _ = fs::remove_dir_all(dir.join(UNDO).join(old.to_string()));
+    for old in steps.iter().rev().skip(199) {
+        let _ = fs::remove_dir_all(stack.join(old.to_string()));
     }
     Ok(())
 }
 
-/// What can be undone, the last change first.
-pub fn undoable(dir: &Path) -> Vec<String> {
-    undo_steps(dir).iter().rev().map(|n| fs::read_to_string(dir.join(UNDO).join(n.to_string()).join(".what")).unwrap_or_default()).collect()
-}
-
-/// Bring back the state before the last change (see [`remember`]). Returns what was
-/// undone, or `None` if there is nothing to undo.
-pub fn undo(dir: &Path) -> Result<Option<String>, String> {
-    let Some(last) = undo_steps(dir).pop() else { return Ok(None) };
-    let from = dir.join(UNDO).join(last.to_string());
+/// The last step of `stack` in place of what `dir` holds; what the step was.
+fn bring_back(dir: &Path, stack: &Path) -> Result<Option<String>, String> {
+    let Some(last) = steps_in(stack).pop() else { return Ok(None) };
+    let from = stack.join(last.to_string());
     let what = fs::read_to_string(from.join(".what")).unwrap_or_default();
     for e in io(fs::read_dir(dir), "cannot read", dir)?.flatten().filter(|e| e.file_name() != UNDO) {
         let path = e.path();
@@ -627,6 +706,62 @@ pub fn undo(dir: &Path) -> Result<Option<String>, String> {
     let _ = fs::remove_file(dir.join(".what"));
     let _ = fs::remove_dir_all(&from);
     Ok(Some(what))
+}
+
+/// Keep the state of a store or directory of Parquet files as it is, to come back to
+/// with [`undo`]; `what` says what is about to change. The last 200 states are kept
+/// (each shares the files that did not change with the others). What was undone
+/// before cannot be done again after a new change.
+pub fn remember(dir: &Path, what: &str) -> Result<(), String> {
+    let _ = fs::remove_dir_all(dir.join(UNDO).join(REDO));
+    keep(dir, &dir.join(UNDO), what)
+}
+
+/// The state of a store before one of its last changes (`back` 1: before the last one),
+/// as a store of its own to read; `None` if so many changes are not kept.
+pub fn before(dir: &Path, back: usize) -> Option<PathBuf> {
+    let step = *undo_steps(dir).iter().rev().nth(back.checked_sub(1)?)?;
+    Some(dir.join(UNDO).join(step.to_string()))
+}
+
+/// What `f` makes of a copy of the store, which is gone afterwards: the store stays as
+/// it is, whatever `f` does (the copy shares the files it does not change).
+pub fn tried<T>(dir: &Path, f: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    let copy = dir.join(UNDO).join("try");
+    let _ = fs::remove_dir_all(&copy);
+    io(copy_all(dir, &copy), "cannot keep a copy in", &copy)?;
+    let out = f(&copy);
+    let _ = fs::remove_dir_all(&copy);
+    out
+}
+
+/// What can be undone, the last change first.
+pub fn undoable(dir: &Path) -> Vec<String> {
+    undo_steps(dir).iter().rev().map(|n| fs::read_to_string(dir.join(UNDO).join(n.to_string()).join(".what")).unwrap_or_default()).collect()
+}
+
+/// What was undone and can be done again, the last first.
+pub fn redoable(dir: &Path) -> Vec<String> {
+    let stack = dir.join(UNDO).join(REDO);
+    steps_in(&stack).iter().rev().map(|n| fs::read_to_string(stack.join(n.to_string()).join(".what")).unwrap_or_default()).collect()
+}
+
+/// Bring back the state before the last change (see [`remember`]). Returns what was
+/// undone, or `None` if there is nothing to undo. [`redo`] does it again.
+pub fn undo(dir: &Path) -> Result<Option<String>, String> {
+    let Some(last) = undo_steps(dir).pop() else { return Ok(None) };
+    let what = fs::read_to_string(dir.join(UNDO).join(last.to_string()).join(".what")).unwrap_or_default();
+    keep(dir, &dir.join(UNDO).join(REDO), &what)?;
+    bring_back(dir, &dir.join(UNDO))
+}
+
+/// Do again what [`undo`] took back last. Returns what it was, or `None`.
+pub fn redo(dir: &Path) -> Result<Option<String>, String> {
+    let stack = dir.join(UNDO).join(REDO);
+    let Some(last) = steps_in(&stack).pop() else { return Ok(None) };
+    let what = fs::read_to_string(stack.join(last.to_string()).join(".what")).unwrap_or_default();
+    keep(dir, &dir.join(UNDO), &what)?;
+    bring_back(dir, &stack)
 }
 
 /// The tables of a store or of a plain directory of Parquet files, as their notes
@@ -651,10 +786,15 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
     };
     let item = |c: &J| {
         let mut o = json!({ "name": c["name"], "dtype": c["dtype"] });
-        for key in ["cell", "formula", "why"] {
+        for key in ["cell", "formula", "why", "polars", "expr", "derived"] {
             if !c[key].is_null() {
                 o[key] = c[key].clone();
             }
+        }
+        if let Some(e) = c["expr"].as_str() {
+            // An expression of Polars: it is its own logic, and always worked out.
+            o["logic"] = json!(e);
+            o["state"] = json!("calculated");
         }
         if let Some(f) = c["formula"].as_str() {
             o["logic"] = json!(c["logic"].as_str().unwrap_or(f));
@@ -671,11 +811,16 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
     Ok(noted_files(b, dir)?
         .iter()
         .map(|(path, note)| {
-            json!({
+            let mut table = json!({
                 "name": note["region"], "kind": note["kind"], "sheet": note["sheet"], "ref": note["ref"],
                 "file": path.strip_prefix(dir).unwrap_or(path).display().to_string(),
                 "columns": note["columns"].as_array().into_iter().flatten().map(item).collect::<Vec<_>>(),
-            })
+            });
+            // A table made from others: how.
+            if note["derived"].is_object() {
+                table["derived"] = note["derived"].clone();
+            }
+            table
         })
         .collect())
 }
@@ -700,7 +845,7 @@ pub fn check_logic(dir: &Path, region: &str, name: &str, logic: &str) -> Result<
 
 /// Give a column or cell the logic (structured form) as its formula, filled down a
 /// table's column; `None` makes it a value again (the one it has).
-fn set_logic(wb: &mut Workbook, all: &[Region], region: &Region, item: &str, logic: Option<&str>) -> Result<(), String> {
+pub(crate) fn set_logic(wb: &mut Workbook, all: &[Region], region: &Region, item: &str, logic: Option<&str>) -> Result<(), String> {
     let s = region.area.sheet;
     let targets: Vec<(u32, u32)> = match region.kind {
         RegionKind::Cells => {
@@ -893,10 +1038,10 @@ pub fn add_sheet(b: &dyn Backend, dir: &Path, like: &str, name: &str) -> Result<
     }
     let out = xl_cells::update_bytes(bytes, &wb).map_err(|e| e.to_string())?;
     let path = dir.join(WORKBOOK);
-    io(fs::write(&path, &out), "cannot write", &path)?;
+    io(put(&path, &out), "cannot write", &path)?;
     // The data and notes of the new sheet's regions; those of the others stay.
     let at = crate::frame::cell_index(&wb);
-    let all = notes_of(b.executor(), &wb, &found);
+    let all = notes_of(b.executor(), &wb, &found, false);
     let mut kept = kept_notes(dir);
     let mut new = Vec::new();
     for (r, note) in found.iter().zip(&all).filter(|(r, _)| r.area.sheet == to) {
@@ -910,7 +1055,7 @@ pub fn add_sheet(b: &dyn Backend, dir: &Path, like: &str, name: &str) -> Result<
         new.push(r.name.clone());
     }
     let path = dir.join(NOTES);
-    io(fs::write(&path, J::Object(kept).to_string()), "cannot write", &path)?;
+    io(put(&path, J::Object(kept).to_string()), "cannot write", &path)?;
     // The model: what it says of the regions it has stays (logic may be changed there).
     let mut wanted = read_model(dir)?;
     let fresh = model_of(&wb, &found);
@@ -919,7 +1064,7 @@ pub fn add_sheet(b: &dyn Backend, dir: &Path, like: &str, name: &str) -> Result<
     }
     wanted["stacks"] = fresh["stacks"].clone();
     let path = dir.join(MODEL);
-    io(fs::write(&path, serde_json::to_string_pretty(&wanted).unwrap_or_default()), "cannot write", &path)?;
+    io(put(&path, serde_json::to_string_pretty(&wanted).unwrap_or_default()), "cannot write", &path)?;
     Ok(new)
 }
 
@@ -949,7 +1094,7 @@ pub fn rename_region(b: &dyn Backend, dir: &Path, region: &str, name: &str) -> R
     let (from, to) = (dir.join(file_name(region)), dir.join(file_name(name)));
     io(fs::rename(&from, &to), "cannot rename", &from)?;
     let path = dir.join(MODEL);
-    io(fs::write(&path, serde_json::to_string_pretty(&model).unwrap_or_default()), "cannot write", &path)?;
+    io(put(&path, serde_json::to_string_pretty(&model).unwrap_or_default()), "cannot write", &path)?;
     run(b, dir)
 }
 
@@ -1000,6 +1145,10 @@ pub fn noted_files(b: &dyn Backend, dir: &Path) -> Result<Vec<(PathBuf, J)>, Str
 /// [`recalculate_files`]): the calculation of the workbook, on the data alone. The
 /// workbook of the store is not touched; [`run`] brings it in line.
 pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<crate::plans::Recalculation, String> {
+    // Data alone: its plans may hold values of the data and are made anew where it changed.
+    if !dir.join(WORKBOOK).exists() {
+        return crate::tables::recalculate(b, dir);
+    }
     let report = recalculate_files(b, &noted_files(b, dir)?)?;
     mark_pending(dir);
     Ok(report)
@@ -1033,7 +1182,7 @@ pub fn set_model_logic(dir: &Path, region: &str, name: &str, logic: Option<&str>
         _ => {}
     }
     let path = dir.join(MODEL);
-    io(fs::write(&path, serde_json::to_string_pretty(&model).unwrap_or_default()), "cannot write", &path)?;
+    io(put(&path, serde_json::to_string_pretty(&model).unwrap_or_default()), "cannot write", &path)?;
     mark_pending(dir);
     Ok(())
 }

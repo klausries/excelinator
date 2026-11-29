@@ -2,6 +2,8 @@
 /// looks: a surface draws each kind once (HTML, widgets) and the screens follow.
 library;
 
+import 'grid.dart';
+
 /// What is shown at one moment: the head (where we are, what can be done with the
 /// store), the list at the side, the content, the tabs at the foot (the sheets of a
 /// workbook, as Excel has them), and what was said last.
@@ -44,12 +46,19 @@ enum Lay {
 
   /// Buttons of which one is on.
   tabs,
+
+  /// Across, framed: a place that holds what was put into it (see [Parts.drop]).
+  well,
 }
 
 class Parts extends Part {
-  const Parts(this.lay, this.kids);
+  const Parts(this.lay, this.kids, {this.drop});
   final Lay lay;
   final List<Part> kids;
+
+  /// Takes what is dragged onto the group and let go there (what an [Act] carries, see
+  /// [Act.drag]).
+  final void Function(String)? drop;
 }
 
 /// What a text is, which decides how it looks.
@@ -67,10 +76,26 @@ enum Tone {
 }
 
 class Words extends Part {
-  const Words(this.text, [this.tone = Tone.plain, this.tip]);
+  const Words(this.text, [this.tone = Tone.plain, this.tip, this.tint]);
   final String text;
   final Tone tone;
   final String? tip;
+
+  /// One of a few colours (their number, from 0) that say what belongs together: a
+  /// column named in a formula has the colour its head has.
+  final int? tint;
+}
+
+/// How many colours there are to tell things apart by (see [Words.tint]).
+const tints = 6;
+
+/// A place that takes what is brought to the app: a text pasted while it is shown, and
+/// (where [file] is given) a file dropped on it.
+class Landing extends Part {
+  const Landing(this.text, {required this.paste, this.file});
+  final String text;
+  final void Function(String text) paste;
+  final void Function(String name, List<int> bytes)? file;
 }
 
 /// Room that takes what is left of a bar.
@@ -81,7 +106,25 @@ class Gap extends Part {
 /// Something to press: a button, or a link ([link]) to a place of the app ([href], for
 /// surfaces that have addresses). Without [run] it cannot be pressed.
 class Act extends Part {
-  const Act(this.label, this.run, {this.tip, this.on = false, this.link = false, this.href, this.note, this.tone = Tone.plain});
+  const Act(this.label, this.run, {this.tip, this.on = false, this.link = false, this.href, this.note, this.tone = Tone.plain, this.menu = const [], this.rename, this.share, this.drag});
+
+  /// How much of a whole this stands for (0 to 1), drawn as a bar behind it.
+  final double? share;
+
+  /// What it carries when it is dragged (a group with [Parts.drop] takes it).
+  final String? drag;
+
+  /// A line between the lines of a menu.
+  static const line = Act('', null);
+
+  /// What else can be done with what this stands for: a menu at it (the right button of
+  /// the mouse opens it; pressing it does where it has no [run]). Of a line of a menu:
+  /// the lines it opens in its place.
+  final List<Act> menu;
+
+  /// Takes another name for what this stands for (a double click on it types the name);
+  /// null where it has none to give.
+  final void Function(String)? rename;
   final String label;
   final void Function()? run;
   final String? tip;
@@ -97,7 +140,28 @@ class Act extends Part {
 /// A line of text to type. [done] gets it when the person is finished with it (Enter,
 /// or leaving the field); without [done] it only shows.
 class Entry extends Part {
-  const Entry(this.value, this.done, {this.hint = '', this.tip, this.mono = false, this.wide = false, this.enterOnly = false});
+  const Entry(this.value, this.done, {this.hint = '', this.tip, this.mono = false, this.wide = false, this.enterOnly = false, this.suggest, this.typing, this.put, this.cancel, this.go = false, this.key});
+
+  /// Told what stands in the field and where the cursor is, whenever that changes.
+  final void Function(String text, int cursor)? typing;
+
+  /// A text the app wrote into the field while it is typed in, with the cursor at a
+  /// place of it; `n` counts them (a surface puts each one in once, and the cursor there).
+  final ({String text, int cursor, int n})? put;
+
+  /// Escape: what was typed is let go.
+  final void Function()? cancel;
+
+  /// A proposal that is taken is the whole text, and the field is done with it at once
+  /// (and empty again): a field for commands.
+  final bool go;
+
+  /// The key that, with Ctrl or Cmd, puts the cursor into the field.
+  final String? key;
+
+  /// What could be meant by the word being typed: for the text so far and where the
+  /// cursor is in it. Null where nothing is proposed.
+  final Proposal? Function(String text, int cursor)? suggest;
   final String value;
   final void Function(String)? done;
   final String hint;
@@ -109,6 +173,18 @@ class Entry extends Part {
 
   /// Only Enter finishes; leaving the field leaves it be.
   final bool enterOnly;
+}
+
+/// Words that could stand in a text from [from] up to the cursor: each with a few words
+/// that say what it is.
+class Proposal {
+  const Proposal(this.from, this.words);
+  final int from;
+  final List<(String, String)> words;
+
+  /// The text with word number `k` in place of what was typed of it, and where the
+  /// cursor is then.
+  (String, int) taken(String text, int cursor, int k) => (text.substring(0, from) + words[k].$1 + text.substring(cursor), from + words[k].$1.length);
 }
 
 /// One of a few: [options] are (value, label).
@@ -136,25 +212,73 @@ class ListRow {
 }
 
 /// What a cell of a grid is, which decides its ground.
-enum Ground { plain, calc, kept, own }
+enum Ground {
+  plain, calc, kept, own,
+
+  /// What a formula being typed would give: not there yet.
+  preview,
+}
 
 /// The rows of a table: columns with their sort and filter, rows by number, a foot of
 /// sums. Rows and cells are asked for when they are drawn.
 class DataGrid extends Part {
-  const DataGrid({required this.cols, required this.rows, required this.head, required this.cell, required this.foot, this.more});
+  const DataGrid({required this.cols, required this.rows, required this.head, required this.cell, required this.foot, this.more, this.nav, this.copied, this.paste, this.fill, this.frozen = 0, this.fresh = false, this.menu, this.suggest});
   final List<Col> cols;
   final int rows;
+
+  /// The last of the [rows] is none yet: what is typed into it makes it one.
+  final bool fresh;
+
+  /// What can be done at a place of the grid (the right button of the mouse asks): with
+  /// a cell, with the head of a column (`row` -1), with the head of a row (`col` -1).
+  final List<Act> Function(int row, int col)? menu;
+
+  /// What a formula typed into a cell could mean (see [Entry.suggest]).
+  final Proposal? Function(String text, int cursor)? suggest;
   final RowHead Function(int row) head;
   final Cell Function(int row, int col) cell;
   final List<Cell> foot;
 
   /// Loads further rows, where there are some.
   final Act? more;
+
+  /// What is picked and what the keys do (see [GridNav]); null for a grid without.
+  final GridNav? nav;
+
+  /// The picked cells as text for the clipboard: rows of values with tabs between, as
+  /// Excel takes and gives them.
+  final String Function()? copied;
+
+  /// Puts such a text into the cells from the picked one on.
+  final void Function(String text)? paste;
+
+  /// Fills the picked cells of each column with the value of the first of them (Ctrl+D).
+  final void Function()? fill;
+
+  /// How many of the first columns stay in sight when the grid is scrolled sideways.
+  final int frozen;
 }
 
 class Col {
-  const Col(this.name, {this.type = '', this.ground = Ground.plain, this.calc = false, this.tip, this.mark = '', required this.sort, this.filter});
+  const Col(this.name, {this.type = '', this.ground = Ground.plain, this.calc = false, this.tip, this.mark = '', required this.sort, this.filter, this.width, this.resize, this.pick, this.rename, this.fresh = false, this.types = const [], this.tint});
   final String name;
+
+  /// The colour the column has where a formula names it (see [Words.tint]).
+  final int? tint;
+
+  /// The head is pressed: the column is the one picked.
+  final void Function()? pick;
+
+  /// Takes another name for the column (a double click on its head types it); of a
+  /// column that is none yet ([fresh]) the name it is made with.
+  final void Function(String)? rename;
+
+  /// The column is none yet: its head takes the name of a new one, its cells the first
+  /// value of one.
+  final bool fresh;
+
+  /// The types the column can be given, to choose from (pressing its type shows them).
+  final List<Act> types;
   final String type;
   final Ground ground;
   final bool calc;
@@ -168,6 +292,12 @@ class Col {
 
   /// The column's filter, to type; null where it has none.
   final Entry? filter;
+
+  /// The width the person gave the column, in points of the screen; null: as it comes.
+  final double? width;
+
+  /// Gives the column a width (the person dragged its edge).
+  final void Function(double width)? resize;
 }
 
 class RowHead {

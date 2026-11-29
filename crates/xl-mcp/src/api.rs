@@ -13,7 +13,7 @@ use serde_json::{json, Value as J};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use xl_cells::{Kind, Workbook};
-use crate::engine::{store, view};
+use crate::engine::{store, tables, view};
 
 const VIEWS: &str = "views.json";
 
@@ -62,15 +62,120 @@ fn recalculated(r: &crate::engine::plans::Recalculation) -> J {
     })
 }
 
+/// That a store is data alone (no workbook), which the changes of tables and columns
+/// need: with a workbook, the workbook says what the tables are.
+fn alone(dir: &Path) -> Result<(), String> {
+    match store::paths(dir).1.exists() {
+        true => Err("this data has its workbook, which says what its tables and columns are: change them there (the workbook level), or let the data go on without the workbook (detach)".into()),
+        false => Ok(()),
+    }
+}
+
 /// What follows a change of data: the calculation from the notes (`recalculate`, the
 /// default), the workbook's (`run`), or `nothing`.
 fn follow(dir: &Path, then: Option<&str>) -> Result<J, String> {
     Ok(match then.unwrap_or("recalculate") {
         "nothing" => J::Null,
+        // Data alone: plans that hold values of the data are made anew where it changed.
+        "recalculate" | "run" if alone(dir).is_ok() => json!({ "recalculate": recalculated(&tables::recalculate(dir)?) }),
         "run" => json!({ "run": run_report(&store::run(dir)?) }),
         "recalculate" => json!({ "recalculate": recalculated(&store::recalculate(dir)?) }),
         other => return Err(format!("`then` is recalculate, run or nothing, not {other:?}")),
     })
+}
+
+/// How the tables of a store are laid out on a screen: for a table the widths of its
+/// columns and how many of them stay in sight at the left (`layout.json`).
+/// A column of data alone that has no type yet (`Null`: it was made without one) gets
+/// the type of the first value a patch puts into it: a number, a truth, a date, text.
+fn typed_by_values(dir: &Path, region: &str, patch: &J) -> Result<(), String> {
+    if alone(dir).is_err() {
+        return Ok(());
+    }
+    let listed = store::tables(dir)?;
+    let open: Vec<&str> = (listed.iter().filter(|t| t["name"] == region).flat_map(|t| t["columns"].as_array().into_iter().flatten())).filter(|c| c["dtype"] == "Null" && c["logic"].is_null()).filter_map(|c| c["name"].as_str()).collect();
+    if open.is_empty() {
+        return Ok(());
+    }
+    let sets = patch["set"].as_array().into_iter().flatten().filter_map(|s| Some((s["column"].as_str()?, &s["value"])));
+    let rows = patch["insert"]["rows"].as_array().into_iter().flatten().flat_map(|r| r.as_object().into_iter().flatten()).map(|(k, v)| (k.as_str(), v));
+    let mut first: Vec<(&str, &J)> = Vec::new();
+    for (name, value) in sets.chain(rows) {
+        if open.contains(&name) && !value.is_null() && !first.iter().any(|(n, _)| *n == name) {
+            first.push((name, value));
+        }
+    }
+    let digits = |t: &str, at: std::ops::Range<usize>| t.get(at).is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()));
+    for (name, value) in first {
+        let dtype = match value {
+            J::Bool(_) => "Boolean",
+            J::Number(_) => "Float64",
+            J::String(t) if t.len() == 10 && digits(t, 0..4) && digits(t, 5..7) && digits(t, 8..10) && &t[4..5] == "-" && &t[7..8] == "-" => "Date",
+            _ => "String",
+        };
+        tables::set_type(dir, region, name, dtype)?;
+    }
+    Ok(())
+}
+
+const LAYOUT: &str = "layout.json";
+
+fn layout(dir: &Path) -> J {
+    std::fs::read_to_string(dir.join(LAYOUT)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}))
+}
+
+/// Replace `find` by `with` in the data of a table (not in what is calculated): in text
+/// wherever it stands, in numbers where the whole number is it. In one column, or in
+/// all. Returns how many values changed.
+fn replace(dir: &Path, region: &str, find: &str, with: &str, column: Option<&str>) -> Result<usize, String> {
+    use crate::engine::data::Data;
+    if find.is_empty() {
+        return Err("what to look for is empty".into());
+    }
+    let listed = store::tables(dir)?;
+    let table = listed.iter().find(|t| t["name"] == region).ok_or_else(|| format!("no table named {region:?}"))?;
+    if table["kind"] == "cells" {
+        return Err(format!("{region:?} is single values: they are set one by one"));
+    }
+    let calculated: Vec<&str> = table["columns"].as_array().into_iter().flatten().filter(|c| !c["logic"].is_null()).filter_map(|c| c["name"].as_str()).collect();
+    let mut frame = store::read_frame(dir, region)?;
+    if let Some(c) = column.filter(|c| frame.column(c).is_none()) {
+        return Err(format!("{region:?} has no column {c:?}"));
+    }
+    let (number, to) = (find.trim().parse::<f64>().ok(), with.trim().parse::<f64>().ok());
+    let mut changed = 0;
+    for c in frame.columns.iter_mut().filter(|c| column.is_none_or(|n| n == c.name) && !calculated.contains(&c.name.as_str())) {
+        match &mut c.data {
+            Data::String(values) => {
+                for v in values.iter_mut().filter(|v| v.as_deref().is_some_and(|t| t.contains(find))) {
+                    let new = v.as_deref().unwrap_or_default().replace(find, with);
+                    *v = (!new.is_empty()).then_some(new);
+                    changed += 1;
+                }
+            }
+            Data::Float64(values) => {
+                if let (Some(x), Some(y)) = (number, to) {
+                    values.iter_mut().filter(|v| **v == Some(x)).for_each(|v| {
+                        *v = Some(y);
+                        changed += 1;
+                    });
+                }
+            }
+            Data::Int64(values) => {
+                if let (Some(x), Some(y)) = (number.filter(|x| x.fract() == 0.0), to.filter(|y| y.fract() == 0.0)) {
+                    values.iter_mut().filter(|v| **v == Some(x as i64)).for_each(|v| {
+                        *v = Some(y as i64);
+                        changed += 1;
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if changed > 0 {
+        store::write_frame(dir, region, &frame)?;
+    }
+    Ok(changed)
 }
 
 fn views(dir: &Path) -> J {
@@ -246,12 +351,48 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             data.sort_by_key(|d| d["name"].as_str().map(str::to_lowercase));
             Ok(json!({ "files": files, "stores": data, "files_url": cfg.files_url }))
         }
+        // A Parquet file: a folder of data that holds a copy of it, taken as a table.
+        "open" if text_arg(args, "file")?.to_ascii_lowercase().ends_with(".parquet") => {
+            let file = text_arg(args, "file")?;
+            let (from, dir) = (cfg.place(file)?, cfg.place(&format!("{file}.store"))?);
+            if dir.is_dir() {
+                std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot replace {}: {e}", cfg.shown(&dir)))?;
+            }
+            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", cfg.shown(&dir)))?;
+            std::fs::copy(&from, dir.join(file)).map_err(|e| format!("cannot read {file}: {e}"))?;
+            let taken = tables::adopt(&dir)?;
+            Ok(json!({ "store": format!("{file}.store"), "text": format!("table {}", taken.join(", ")) }))
+        }
+        // A CSV file: a folder of data with its table, the columns typed as their values read.
+        "open" if [".csv", ".tsv"].iter().any(|x| text_arg(args, "file").is_ok_and(|f| f.to_ascii_lowercase().ends_with(x))) => {
+            let file = text_arg(args, "file")?;
+            let (from, dir) = (cfg.place(file)?, cfg.place(&format!("{file}.store"))?);
+            let bytes = std::fs::read(&from).map_err(|e| format!("cannot read {file}: {e}"))?;
+            let text = String::from_utf8(bytes).map_err(|_| format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)"))?;
+            let frame = xl_engine::tables::from_csv(&text).map_err(|why| format!("{file}: {why}"))?;
+            if dir.is_dir() {
+                std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot replace {}: {e}", cfg.shown(&dir)))?;
+            }
+            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", cfg.shown(&dir)))?;
+            // The name of the file as a name formulas can write.
+            let stem = file.rsplit_once('.').map_or(file, |x| x.0);
+            let mut name: String = stem.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect();
+            if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+                name.insert(0, 'T');
+            }
+            tables::new_table(&dir, &name, &frame)?;
+            Ok(json!({ "store": format!("{file}.store"), "text": format!("table {name}: {} rows, {} columns", frame.height, frame.columns.len()) }))
+        }
         "open" => {
             let text = crate::tools::call(cfg, "open_workbook", &json!({ "path": text_arg(args, "file")? }))?;
             Ok(json!({ "store": format!("{}.store", text_arg(args, "file")?), "text": text }))
         }
         "tables" => {
             let dir = dir()?;
+            // Parquet files put there by other programs are tables of the data.
+            if alone(&dir).is_ok() {
+                tables::adopt(&dir)?;
+            }
             let model = store::read_model(&dir).ok();
             Ok(json!({
                 "tables": store::tables(&dir)?,
@@ -259,13 +400,75 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 "workbook": store::paths(&dir).1.exists(),
                 "pending": store::pending(&dir),
                 "undo": store::undoable(&dir),
+                "redo": store::redoable(&dir),
                 "views": views(&dir),
+                "layout": layout(&dir),
             }))
         }
         "rows" => rows(&dir()?, args),
+        // What a column holds in the rows of a view, to show beside it.
+        "profile" => {
+            let df = store::read_region(&dir()?, text_arg(args, "region")?)?;
+            view::profile(&df, &view::rows(&df, &args["view"])?, text_arg(args, "column")?)
+        }
+        // What a formula would give, without taking it: the values of the rows asked for.
+        "preview" => {
+            let (dir, region, name, logic) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "logic")?);
+            if alone(&dir).is_err() {
+                // (With its workbook, working it out is the workbook's: only whether it reads.)
+                workbook(&dir)?;
+                return store::check_logic(&dir, region, name, logic).map(|_| json!({ "values": null }));
+            }
+            let asked: Vec<usize> = args["rows"].as_array().into_iter().flatten().filter_map(|r| r.as_u64().map(|r| r as usize)).collect();
+            store::tried(&dir, |copy| {
+                tables::set_formula(copy, region, name, Some(logic))?;
+                let df = store::read_region(copy, region)?;
+                if crate::engine::long::is_long(&df) {
+                    let value = cells_of(&df)?.as_array().into_iter().flatten().find(|c| c["name"] == name).map_or(J::Null, |c| c["value"].clone());
+                    return Ok(json!({ "values": [value] }));
+                }
+                let part = view::taken(&df.select([name])?, &asked.iter().copied().filter(|&r| r < df.height).collect::<Vec<_>>());
+                let values: Vec<J> = store::rows_json(&part, 0, usize::MAX)?.as_array().into_iter().flatten().map(|r| r[name].clone()).collect();
+                Ok(json!({ "values": values }))
+            })
+        }
+        // One of the last changes (`back` 1 is the last): what it changed in which table,
+        // and the rows of one table as they were after it, with the cells it changed.
+        "step" => {
+            let (dir, back) = (dir()?, args["back"].as_u64().unwrap_or(1) as usize);
+            let was = store::before(&dir, back).ok_or("so many changes are not kept")?;
+            let now = if back == 1 { dir.clone() } else { store::before(&dir, back - 1).ok_or("so many changes are not kept")? };
+            let names = |d: &Path| -> Vec<String> { store::tables(d).unwrap_or_default().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect() };
+            let (before, after) = (names(&was), names(&now));
+            let mut tables = Vec::new();
+            for name in after.iter().chain(before.iter().filter(|n| !after.contains(n))) {
+                let (old, new) = (before.contains(name).then(|| store::read_region(&was, name)).transpose()?, after.contains(name).then(|| store::read_region(&now, name)).transpose()?);
+                let mut t = match (&old, &new) {
+                    (Some(old), Some(new)) => view::differs(old, new, 2000),
+                    _ => json!({}),
+                };
+                t["name"] = json!(name);
+                t["new"] = json!(old.is_none());
+                t["gone"] = json!(new.is_none());
+                tables.push(t);
+            }
+            let changed = |t: &J| t["new"] == true || t["gone"] == true || t["count"].as_u64().is_none_or(|n| n > 0) || [&t["added"], &t["removed"]].iter().any(|l| l.as_array().is_some_and(|l| !l.is_empty()));
+            // The table asked for, else the first one the change touched.
+            let shown = args["region"].as_str().filter(|r| after.iter().any(|n| n == r)).map(str::to_string).or_else(|| tables.iter().find(|t| changed(t) && t["gone"] != true).or(tables.first()).and_then(|t| t["name"].as_str().map(str::to_string)));
+            let mut out = json!({ "tables": tables.iter().filter(|t| changed(t)).collect::<Vec<_>>(), "region": shown });
+            if let Some(region) = shown.filter(|r| after.contains(r)) {
+                out["rows"] = rows(&now, &json!({ "region": region, "limit": args["limit"].as_u64().unwrap_or(300) }))?;
+                let listed = store::tables(&now)?;
+                let table = listed.iter().find(|t| t["name"] == region.as_str());
+                out["columns"] = table.map_or(J::Null, |t| t["columns"].clone());
+                out["kind"] = table.map_or(J::Null, |t| t["kind"].clone());
+            }
+            Ok(out)
+        }
         "patch" => {
             let (dir, region) = (dir()?, text_arg(args, "region")?);
             change(&dir, &format!("rows of {region}"), || {
+                typed_by_values(&dir, region, &args["patch"])?;
                 let rows = store::patch(&dir, region, &args["patch"])?;
                 let then = follow(&dir, then())?;
                 Ok(json!({ "rows": rows, "then": then, "pending": store::pending(&dir) }))
@@ -277,6 +480,10 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         "set_logic" => {
             let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
+            if alone(&dir).is_ok() {
+                // Data alone: the formula is written with names and translated for the data.
+                return change(&dir, &format!("formula of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&tables::set_formula(&dir, region, name, args["logic"].as_str())?) })));
+            }
             workbook(&dir)?;
             change(&dir, &format!("logic of {region}[{name}]"), || {
                 if let Some(logic) = args["logic"].as_str() {
@@ -295,7 +502,7 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             for v in all.as_object_mut().into_iter().flat_map(|o| o.values_mut()).filter(|v| v["region"] == region) {
                 v["region"] = json!(name);
             }
-            let _ = std::fs::write(dir.join(VIEWS), serde_json::to_string_pretty(&all).unwrap_or_default());
+            let _ = store::put(&dir.join(VIEWS), serde_json::to_string_pretty(&all).unwrap_or_default());
             Ok(done)
         }
         "add_sheet" => {
@@ -305,14 +512,115 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 Ok(json!({ "regions": regions, "run": run_report(&store::run(&dir)?) }))
             })
         }
+        // Data alone: tables and columns are made, named anew and taken away.
+        "new_table" => {
+            let (dir, name) = (dir()?, text_arg(args, "name")?);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", cfg.shown(&dir)))?;
+            alone(&dir)?;
+            // From cells copied out of a spreadsheet: the table they are.
+            if let Some(text) = args["text"].as_str() {
+                let frame = xl_engine::tables::from_pasted(text)?;
+                return change(&dir, &format!("table {name}"), || tables::new_table(&dir, name, &frame).map(|_| json!({ "table": name, "rows": frame.height, "columns": frame.columns.len() })));
+            }
+            let columns = args["columns"].as_array().filter(|c| !c.is_empty()).ok_or("a table needs `columns`: a name and a type for each")?;
+            let named: Vec<(String, String)> = columns.iter().map(|c| Ok((text_arg(c, "name")?.to_string(), c["dtype"].as_str().unwrap_or("String").to_string()))).collect::<Result<_, String>>()?;
+            change(&dir, &format!("table {name}"), || tables::new_table_of(&dir, name, &named).map(|_| json!({ "table": name })))
+        }
+        "add_column" => {
+            let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
+            alone(&dir)?;
+            change(&dir, &format!("column {region}[{name}]"), || {
+                let made = match args["logic"].as_str() {
+                    Some(logic) => json!({ "recalculate": recalculated(&tables::set_formula(&dir, region, name, Some(logic))?) }),
+                    None => tables::add_column(&dir, region, name, args["dtype"].as_str().unwrap_or("Float64")).map(|_| json!({}))?,
+                };
+                // Where it is to stand (else it is the last).
+                if let Some(at) = args["at"].as_u64() {
+                    tables::move_column(&dir, region, name, at as usize)?;
+                }
+                Ok(made)
+            })
+        }
+        "move_column" => {
+            let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
+            alone(&dir)?;
+            let at = args["at"].as_u64().ok_or("move_column needs `at`: the number of the column it is to be, from 0")?;
+            change(&dir, &format!("place of {region}[{name}]"), || tables::move_column(&dir, region, name, at as usize).map(|_| json!({})))
+        }
+        "rename_table" => {
+            let (dir, region, to) = (dir()?, text_arg(args, "region")?, text_arg(args, "to")?);
+            alone(&dir)?;
+            let done = change(&dir, &format!("name of {region}"), || Ok(json!({ "recalculate": recalculated(&tables::rename_table(&dir, region, to)?) })))?;
+            // Its views and the way it lies on the screen are the table's still.
+            let mut all = views(&dir);
+            for v in all.as_object_mut().into_iter().flat_map(|o| o.values_mut()).filter(|v| v["region"] == region) {
+                v["region"] = json!(to);
+            }
+            let _ = store::put(&dir.join(VIEWS), serde_json::to_string_pretty(&all).unwrap_or_default());
+            let mut lay = layout(&dir);
+            if let Some(was) = lay.as_object_mut().and_then(|o| o.remove(region)) {
+                lay[to] = was;
+                let _ = store::put(&dir.join(LAYOUT), serde_json::to_string_pretty(&lay).unwrap_or_default());
+            }
+            Ok(done)
+        }
+        // A table made from others (rows filtered, joined, grouped), or made another way.
+        "derive" => {
+            let (dir, name) = (dir()?, text_arg(args, "name")?);
+            alone(&dir)?;
+            change(&dir, &format!("table {name}"), || Ok(json!({ "table": name, "recalculate": recalculated(&tables::derive(&dir, name, &args["spec"])?) })))
+        }
+        // What formulas are written with, for an editor that proposes it.
+        "words" => Ok(json!({ "excel": xl_engine::tables::FUNCTIONS, "polars": crate::engine::backend().words() })),
+        "set_type" => {
+            let (dir, region, name, dtype) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "dtype")?);
+            alone(&dir)?;
+            change(&dir, &format!("type of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&tables::set_type(&dir, region, name, dtype)?) })))
+        }
+        "rename_column" => {
+            let (dir, region, name, to) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "to")?);
+            alone(&dir)?;
+            change(&dir, &format!("name of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&tables::rename_column(&dir, region, name, to)?) })))
+        }
+        "drop_column" => {
+            let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
+            alone(&dir)?;
+            change(&dir, &format!("column {region}[{name}]"), || tables::drop_column(&dir, region, name).map(|_| json!({})))
+        }
+        "drop_table" => {
+            let (dir, region) = (dir()?, text_arg(args, "region")?);
+            alone(&dir)?;
+            change(&dir, &format!("table {region}"), || tables::drop_table(&dir, region).map(|_| json!({})))
+        }
+        // The data goes on without its workbook.
+        "detach" => {
+            let dir = dir()?;
+            workbook(&dir)?;
+            change(&dir, "the workbook", || Ok(json!({ "recalculate": recalculated(&tables::detach(&dir)?) })))
+        }
         "undo" => {
             // The views are not part of what is taken back.
             let (dir, kept) = (dir()?, std::fs::read(dir()?.join(VIEWS)).ok());
-            let undone = store::undo(&dir)?;
+            // (`steps`: so many of the last changes at once.)
+            let mut undone = store::undo(&dir)?;
+            for _ in 1..args["steps"].as_u64().unwrap_or(1) {
+                undone = store::undo(&dir)?.or(undone);
+            }
             if let Some(views) = kept.filter(|_| undone.is_some()) {
-                let _ = std::fs::write(dir.join(VIEWS), views);
+                let _ = store::put(&dir.join(VIEWS), views);
             }
             Ok(json!({ "undone": undone }))
+        }
+        "redo" => {
+            let (dir, kept) = (dir()?, std::fs::read(dir()?.join(VIEWS)).ok());
+            let mut redone = store::redo(&dir)?;
+            for _ in 1..args["steps"].as_u64().unwrap_or(1) {
+                redone = store::redo(&dir)?.or(redone);
+            }
+            if let Some(views) = kept.filter(|_| redone.is_some()) {
+                let _ = store::put(&dir.join(VIEWS), views);
+            }
+            Ok(json!({ "redone": redone }))
         }
         "verify" => Ok(json!({ "text": crate::tools::call(cfg, "verify", args)? })),
         "sheets" => {
@@ -335,6 +643,26 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             workbook(&dir)?;
             change(&dir, &format!("cells of {sheet}"), || Ok(json!({ "run": run_report(&store::set_cells(&dir, &typed)?) })))
         }
+        // How a table lies on the screen: the widths of columns, the columns that stay in sight.
+        "layout" => {
+            let (dir, region) = (dir()?, text_arg(args, "region")?);
+            let mut all = layout(&dir);
+            for key in ["widths", "frozen"] {
+                if !args[key].is_null() {
+                    all[region][key] = args[key].clone();
+                }
+            }
+            store::put(&dir.join(LAYOUT), serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| format!("cannot write the layout: {e}"))?;
+            Ok(all)
+        }
+        "replace" => {
+            let (dir, region) = (dir()?, text_arg(args, "region")?);
+            change(&dir, &format!("values of {region}"), || {
+                let changed = replace(&dir, region, text_arg(args, "find")?, args["with"].as_str().unwrap_or(""), args["column"].as_str())?;
+                let then = if changed > 0 { follow(&dir, then())? } else { J::Null };
+                Ok(json!({ "changed": changed, "then": then, "pending": store::pending(&dir) }))
+            })
+        }
         "save_view" => {
             let (dir, name) = (dir()?, text_arg(args, "name")?);
             let mut all = views(&dir);
@@ -342,7 +670,7 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 true => all.as_object_mut().and_then(|o| o.remove(name)).map(|_| ()).unwrap_or(()),
                 false => all[name] = json!({ "region": text_arg(args, "region")?, "view": args["view"] }),
             }
-            std::fs::write(dir.join(VIEWS), serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| format!("cannot write the views: {e}"))?;
+            store::put(&dir.join(VIEWS), serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| format!("cannot write the views: {e}"))?;
             Ok(all)
         }
         "export" => export(cfg, &dir()?, args),

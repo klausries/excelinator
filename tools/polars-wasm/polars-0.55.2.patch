@@ -1,0 +1,146 @@
+--- a/polars-async/Cargo.toml
++++ b/polars-async/Cargo.toml
+@@ -72,12 +72,7 @@
+ 
+ [dependencies.tokio]
+ version = "1.44"
+-features = [
+-    "rt-multi-thread",
+-    "sync",
+-    "net",
+-    "time",
+-]
++features = ["rt", "sync", "time"]
+ default-features = false
+ 
+ [lints.clippy]
+--- a/polars-async/src/lib.rs
++++ b/polars-async/src/lib.rs
+@@ -1,6 +1,5 @@
+ use std::sync::{Arc, LazyLock};
+ 
+-use polars_error::polars_warn;
+ use polars_utils::relaxed_cell::RelaxedCell;
+ use tokio::runtime::{Builder, Runtime};
+ 
+@@ -33,20 +32,9 @@
+         let tokio_thread_count_start = Arc::new(RelaxedCell::new_i64(0));
+         let tokio_thread_count_stop = tokio_thread_count_start.clone();
+ 
+-        let rt = Builder::new_multi_thread()
+-            .worker_threads(n_threads)
+-            .max_blocking_threads(max_blocking)
+-            .on_thread_start(move || {
+-                if tokio_thread_count_start.fetch_add(1) + 1 >= (max_total_threads as i64) && !warned.load() {
+-                    warned.store(true);
+-                    polars_warn!("POLARS_MAX_BLOCKING_THREAD_COUNT reached ({max_blocking}), this may indicate a deadlock");
+-                }
+-            })
+-            .on_thread_stop(move || { tokio_thread_count_stop.fetch_sub(1); })
+-            .enable_io()
+-            .enable_time()
+-            .build()
+-            .unwrap();
++        // One thread: where there are no others (WebAssembly).
++        let _ = (max_total_threads, warned, tokio_thread_count_start, tokio_thread_count_stop);
++        let rt = Builder::new_current_thread().enable_time().build().unwrap();
+ 
+         Self { rt }
+     }
+@@ -59,7 +47,7 @@
+         if THREAD_SPAWNED_BY_POLARS_EXECUTOR.get() {
+             executor::block_in_place(f)
+         } else {
+-            tokio::task::block_in_place(f)
++            f()
+         }
+     }
+ 
+@@ -78,7 +66,7 @@
+         if THREAD_SPAWNED_BY_POLARS_EXECUTOR.get() {
+             executor::block_in_place(|| self.rt.block_on(future))
+         } else {
+-            tokio::task::block_in_place(|| self.rt.block_on(future))
++            self.rt.block_on(future)
+         }
+     }
+ 
+--- a/polars-core/Cargo.toml
++++ b/polars-core/Cargo.toml
+@@ -371,13 +371,7 @@
+ 
+ [dependencies.tokio]
+ version = "1.44"
+-features = [
+-    "fs",
+-    "net",
+-    "rt-multi-thread",
+-    "time",
+-    "sync",
+-]
++features = ["time", "sync"]
+ default-features = false
+ 
+ [dependencies.uuid]
+--- a/polars-core/src/runtime.rs
++++ b/polars-core/src/runtime.rs
+@@ -151,6 +151,10 @@
+     ///
+     /// If this thread isn't a rayon thread this simply calls f directly.
+     pub fn block_on<R: Send, F: FnOnce() -> R + Send>(&self, f: F) -> R {
++        // No pool of threads to keep free where there are none (WebAssembly).
++        #[cfg(not(any(target_os = "emscripten", not(target_family = "wasm"))))]
++        return f();
++        #[cfg(any(target_os = "emscripten", not(target_family = "wasm")))]
+         if THREAD_POOL.current_thread_index().is_some() {
+             let (send, recv) = sync_channel(1);
+             let mut opt_f: Option<F> = Some(f);
+--- a/polars-io/Cargo.toml
++++ b/polars-io/Cargo.toml
+@@ -166,7 +166,10 @@
+ object = ["polars-core/object"]
+ parquet = [
+     "polars-parquet",
+-    "polars-parquet/compression",
++    "polars-parquet/snappy",
++    "polars-parquet/gzip",
++    "polars-parquet/brotli",
++    "polars-parquet/zstd",
+     "polars-core/partition_by",
+ ]
+ python = [
+--- a/polars-io/src/utils/byte_source.rs
++++ b/polars-io/src/utils/byte_source.rs
+@@ -39,11 +39,7 @@
+         _cloud_options: Option<&CloudOptions>,
+     ) -> PolarsResult<Self> {
+         let file = Arc::new(
+-            tokio::fs::File::open(path)
+-                .await
+-                .map_err(|err| _limit_path_len_io_err(path, err))?
+-                .into_std()
+-                .await,
++            std::fs::File::open(path).map_err(|err| _limit_path_len_io_err(path, err))?,
+         );
+ 
+         Ok(Self(Buffer::from_owner(MMapSemaphore::new_from_file(
+--- a/polars-io/src/utils/mkdir.rs
++++ b/polars-io/src/utils/mkdir.rs
+@@ -15,13 +15,10 @@
+ 
+ pub async fn tokio_mkdir_recursive(path: &PlRefPath) -> io::Result<()> {
+     if !path.has_scheme() {
+-        tokio::fs::DirBuilder::new()
+-            .recursive(true)
+-            .create(
+-                path.parent()
+-                    .ok_or(io::Error::other("path is not a file"))?,
+-            )
+-            .await?;
++        std::fs::DirBuilder::new().recursive(true).create(
++            path.parent()
++                .ok_or(io::Error::other("path is not a file"))?,
++        )?;
+     }
+ 
+     Ok(())

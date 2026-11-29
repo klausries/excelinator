@@ -30,6 +30,8 @@
 //! * `--log FILE` (all ways): every tool call (and the client's `initialize`, and each
 //!   `resources/read`) is appended to FILE as a line of JSON
 //!   (tool, arguments, answer, error or not, milliseconds).
+// (The list of tools is one long `json!`.)
+#![recursion_limit = "256"]
 
 mod api;
 pub mod engine;
@@ -110,6 +112,10 @@ impl Config {
             let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
             if e.path().is_file() && matches!(ext.as_str(), "xlsx" | "xlsm" | "xls") && !name.starts_with(['.', '~']) {
                 out.push((name.clone(), w.join(format!("{name}.store")).join("model.json").exists()));
+            }
+            // A Parquet or CSV file is data to open as it is: its store is a folder that holds its table.
+            if e.path().is_file() && matches!(ext.as_str(), "parquet" | "csv" | "tsv") && !name.starts_with('.') {
+                out.push((name.clone(), w.join(format!("{name}.store")).is_dir()));
             }
         }
         out.sort();

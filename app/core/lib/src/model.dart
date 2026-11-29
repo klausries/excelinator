@@ -30,7 +30,7 @@ extension _Model on App {
               _changed();
             }))
           else
-            const Words('Dieser Datensatz hat keine Mappe: Logik lässt sich hier nur ansehen.'),
+            const Words('Dieser Datensatz hat keine Mappe: Die Daten mit ihren Formeln sind das Dokument. Formeln schreibt man mit den Namen der Spalten.'),
           if (hasBook && stacks.isNotEmpty) Act('Blatt hinzufügen …', () => _do(() => _addSheet(list(stacks.first['members']).last['sheet'] as String))),
         ]),
         if (report.isNotEmpty) Words(report, Tone.report),
@@ -77,7 +77,7 @@ extension _Model on App {
                 Parts(Lay.line, [Words(c['name'] as String), if (c['cell'] != null) Words('${c['cell']}', Tone.soft)]),
                 Words('${c['dtype'] ?? ''}'),
                 Parts(Lay.lines, [
-                  if (!hasBook || (stack && c['name'] == 'sheet')) Words(shownLogic, Tone.mono) else Entry(shownLogic, (text) => text == shownLogic ? null : _do(() => _setLogic(name, c['name'] as String, text)), hint: 'Daten', mono: true, wide: true),
+                  if (stack && c['name'] == 'sheet') Words(shownLogic, Tone.mono) else Entry(shownLogic, (text) => text == shownLogic ? null : _do(() => _setLogic(name, c['name'] as String, text)), hint: 'Daten', mono: true, wide: true),
                   if (differs != null)
                     Words('nicht in jedem Blatt gleich: ${[for (final (i, l) in (differs['logic'] as List).indexed) '${members[i]['sheet']}: ${l != null ? '= $l' : 'Daten'}'].join(' · ')}', Tone.warn),
                 ]),

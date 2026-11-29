@@ -128,6 +128,29 @@ mod engine {
             })
             .map_err(text)
         }
+
+        // Types of Polars beyond the engine's kinds, and expressions of Polars: the shim's.
+
+        fn types(&self, path: &Path) -> Result<Vec<(String, String)>, String> {
+            Python::attach(|py| py.import(SHIM)?.call_method1("types", (path.to_string_lossy().to_string(),))?.extract::<Vec<(String, String)>>()).map_err(text)
+        }
+
+        fn kind_of(&self, dtype: &str) -> Result<String, String> {
+            Python::attach(|py| py.import(SHIM)?.call_method1("kind_of", (dtype,))?.extract::<String>()).map_err(text)
+        }
+
+        fn retype(&self, path: &Path, column: &str, dtype: &str, note: &str) -> Result<(), String> {
+            Python::attach(|py| py.import(SHIM)?.call_method1("retype", (path.to_string_lossy().to_string(), column, dtype, xl_engine::store::NOTE_KEY, note)).map(|_| ())).map_err(text)
+        }
+
+        fn derive(&self, spec: &str, sources: &[(String, std::path::PathBuf)], path: &Path, note: &str) -> Result<(bool, String), String> {
+            let sources: Vec<(String, String)> = sources.iter().map(|(n, p)| (n.clone(), p.to_string_lossy().to_string())).collect();
+            Python::attach(|py| py.import(SHIM)?.call_method1("derive", (spec, sources, path.to_string_lossy().to_string(), xl_engine::store::NOTE_KEY, note))?.extract::<(bool, String)>()).map_err(text)
+        }
+
+        fn expressions(&self, path: &Path, columns: &[(String, String)], note: &str) -> Result<(bool, String), String> {
+            Python::attach(|py| py.import(SHIM)?.call_method1("expressions", (path.to_string_lossy().to_string(), columns.to_vec(), xl_engine::store::NOTE_KEY, note))?.extract::<(bool, String)>()).map_err(text)
+        }
     }
 
     pub fn backend() -> Box<dyn Backend> {
@@ -581,6 +604,18 @@ fn store_recalculate(py: Python<'_>, dir: &str) -> PyResult<Recalculated> {
     py.detach(|| xl_engine::store::recalculate(&*engine::backend(), std::path::Path::new(dir))).map(recalculated).map_err(PyValueError::new_err)
 }
 
+/// A change of tables without a workbook (see `xl_engine::tables::call`): its name and
+/// its arguments as JSON; returns (done, kept, from kept).
+#[pyfunction]
+fn store_change(py: Python<'_>, dir: &str, op: &str, args: &str) -> PyResult<Recalculated> {
+    py.detach(|| {
+        let args: serde_json::Value = serde_json::from_str(args).map_err(|e| format!("the arguments are not JSON: {e}"))?;
+        xl_engine::tables::call(&*engine::backend(), std::path::Path::new(dir), op, &args)
+    })
+    .map(recalculated)
+    .map_err(PyValueError::new_err)
+}
+
 /// Calculate Parquet files again from the notes they carry; returns (done, kept, from kept).
 #[pyfunction]
 fn recalculate_files(py: Python<'_>, paths: Vec<String>) -> PyResult<Recalculated> {
@@ -657,6 +692,7 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(store_set_cells, m)?)?;
     m.add_function(wrap_pyfunction!(store_write, m)?)?;
     m.add_function(wrap_pyfunction!(store_recalculate, m)?)?;
+    m.add_function(wrap_pyfunction!(store_change, m)?)?;
     m.add_function(wrap_pyfunction!(recalculate_files, m)?)?;
     m.add_function(wrap_pyfunction!(read_note, m)?)?;
     m.add_function(wrap_pyfunction!(store_port, m)?)?;

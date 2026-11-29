@@ -27,6 +27,8 @@ else
   mkdir -p "$dest"
 fi
 git -C "$root" archive HEAD | tar -x -C "$dest"
+# Not public yet: the desktop app (Flutter).
+rm -rf "$dest/app/desktop"
 
 # Checks: what must not go public.
 fail=0
@@ -38,7 +40,7 @@ for pattern in "$HOME/" "$host" '\.fritz\.box' '\.local>' 'BEGIN [A-Z ]*PRIVATE 
   hits=$(grep -rIl --exclude-dir=.git -e "$pattern" "$dest" 2>/dev/null | grep -v '/tools/make_public.sh$' || true)
   if [ -n "$hits" ]; then echo "\"$pattern\" found in:" >&2; echo "$hits" >&2; fail=1; fi
 done
-for d in corpus/src-enron corpus/lo-enron corpus/lo-oracle out target dist .venv; do
+for d in corpus/src-enron corpus/lo-enron corpus/lo-oracle out target dist .venv app/desktop; do
   if [ -e "$dest/$d" ]; then echo "$d must not be there" >&2; fail=1; fi
 done
 if [ "$fail" -ne 0 ]; then

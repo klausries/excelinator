@@ -15,7 +15,7 @@ body:
   - type: input
     attributes:
       label: Version and system
-      placeholder: "xlcells 0.1.0.dev1, Windows 11 x64, Python 3.13 (folder of the release)"
+      placeholder: "xlcells 0.1.0.dev2, Windows 11 x64, Python 3.13 (folder of the release)"
   - type: dropdown
     attributes:
       label: Where

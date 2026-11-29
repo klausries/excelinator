@@ -1098,7 +1098,7 @@ pub fn text_reads_plainly(text: &str, date1904: bool) -> bool {
 
 /// What Excel reads a text as in arithmetic (US settings): a number, a percentage, or a
 /// date written as `1/31/2001`, `31-JAN-2001`, `Jan 31, 2001` or `2001-01-31`.
-fn text_as_number(text: &str, date1904: bool) -> Option<f64> {
+pub(crate) fn text_as_number(text: &str, date1904: bool) -> Option<f64> {
     let t = text.trim();
     if t.is_empty() {
         return None;
