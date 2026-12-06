@@ -201,6 +201,18 @@ Meldung über der Seite, und nur der letzte. Beides wird Screenreadern angesagt 
 tragen dort ihre Rollen). Die Farben haben in beiden Schemata den Kontrast, den WCAG 2.1 AA verlangt; ein Test
 rechnet das für die Farbliste nach.
 
+**Ankunft.** Beim ersten Rechnen nach dem Öffnen vergleicht der Rechenkern jede Formelzelle mit dem Wert, den Excel in
+der Datei gespeichert hat. Die Zeile über den Daten beginnt damit: »Alle 1.240 berechneten Werte stimmen mit Excel
+überein« oder »3 Werte weichen von Excel ab« mit einem Verweis zur ersten Zelle (wie weit die Formeln ohne Excel
+rechnen, steht im Tooltip). Enthält die Datei Diagramme, Pivot-Tabellen, Makros oder Abfragen, sagt die Zeile, dass sie
+in der Mappe bleiben und beim Speichern als Excel-Datei wieder mitkommen; ebenso, wie viele Zellen Funktionen benutzen,
+die hier nicht gerechnet werden (ihre Werte bleiben, wie Excel sie gespeichert hat). Der Speicher hält das in
+`arrival.json` fest (Python: `store.arrival`). Im Kopf steht »Gespeichert«: Jede Änderung ist sofort gespeichert, die
+geöffnete Datei bleibt, wie sie war. »Als Excel-Datei speichern …« (auch Strg/⌘ S) schreibt die Mappe mit den Daten von
+jetzt unter einem eigenen Namen (vorgeschlagen: »<Name> (bearbeitet).xlsx«; den Namen des Originals nimmt es nicht);
+die geschriebene Datei steht bis zur nächsten Änderung als Verweis im Kopf. Ein leerer Ordner zeigt beim ersten Start
+drei Sätze und »Beispielmappe öffnen«.
+
 **Wenn etwas nicht geht.** Der Rechenkern lehnt in Englisch ab (Agenten lesen es) und stellt den häufigen Ablehnungen
 eine feste Kennung mit ihren Angaben voran, etwa `no_column(Sales|qty): "Sales" has no column "qty"`. Die App sagt
 danach auf Deutsch, was los ist (»»Sales« hat keine Spalte »qty«.«); für jede Kennung, die der Server kennt (Aufruf
@@ -305,6 +317,12 @@ wie die Blätter in Excel.
   Vorschläge für das Wort, das er gerade schreibt: die Spalten der Tabelle, andere Tabellen und nach `Tabelle[` deren
   Spalten, Excel-Funktionen, bei `pl.` die Funktionen und Methoden von Polars. Pfeiltasten wählen, Tab übernimmt
   (Enter auch, wenn mit den Pfeilen gewählt wurde), Esc schließt die Liste.
+- **Formeln auf Deutsch.** Formeln stehen da, wie Excel auf Deutsch sie schreibt: `=SUMMEWENN(Sales[Region];"Nord";
+  Sales[Umsatz])`, `0,19`. So werden sie auch getippt; englische Namen (`SUMIF`) und Kommas zwischen den Argumenten
+  (wenn kein `;` vorkommt) nimmt die App ebenso. Gespeichert wird die Formel, wie Excel sie in der Datei hält
+  (`SUMIF(Sales[Region],"Nord",Sales[Umsatz])`); Agenten, `model.json` und die Notizen sehen nur diese Form.
+  Ausdrücke von Polars (`pl.col(…)`) bleiben, wie sie sind. Jede Funktion, die vorgeschlagen wird, hat ihren
+  deutschen Namen (ein Test des Rechenkerns hält das fest).
 - **Fehler an der Stelle.** Eine Formel, die nicht angenommen wird, bleibt in der Zeile über dem Raster stehen;
   darunter steht, was an ihr nicht stimmt. Nichts ändert sich, bis sie stimmt.
 - **Die Mappe sperrt nicht.** Was den Aufbau ändert (Spalte anlegen, umbenennen, verschieben, löschen, Typ, neue
@@ -374,6 +392,16 @@ Startseite):
 
 **Auswertungen.** Eine Auswertung ist eine Tabelle, die sich aus anderen ergibt und ihnen folgt: die Zeilen einer
 Quelle, mit einer anderen Tabelle verbunden, gefiltert, gruppiert. Ändert sich die Quelle, wird sie neu gemacht.
+
+- Mit Mappe fragt nichts: Die Auswertung steht neben den Tabellen der Mappe (nicht in ihr) und folgt ihnen nach jedem
+  Rechnen der Mappe. Sie wird wie Daten ohne Mappe geändert (eigene Formelspalten mit Namen, umbenennen, Spalten
+  verschieben, Typen), ohne die Mappe abzulösen. Was die Mappe betrifft (eine neue Spalte in einer ihrer Tabellen,
+  eine neue Tabelle), fragt vorher: »Ab hier arbeiten Sie ohne <Datei>.xlsx weiter …«.
+- Geht verloren, woraus sie gemacht ist (in der Mappe wurde eine Spalte umbenannt, eine Tabelle ist weg), zeigt sie
+  die Zeilen von vorher und sagt darüber, warum; alles andere rechnet weiter. Liest sie Werte, die auf die Mappe
+  warten, steht auch das darüber.
+- Ein Name gilt für eins: Eine Region der Mappe bekommt nicht den Namen einer Auswertung; wird die Region umbenannt,
+  liest die Auswertung unter dem neuen Namen weiter. Aus Einzelwerten entsteht keine Auswertung.
 
 - Anlegen: »Auswerten« in der Leiste der Tabelle oder im Menü eines Tabellenreiters »Auswertung daraus …«
   (zunächst alle Zeilen), oder im Menü eines Spaltenkopfs »Gruppieren nach … …« (je Wert der Spalte eine Zeile, mit
@@ -608,7 +636,10 @@ Die Zeilen von `source`; mit `join` daneben die Spalten der ersten Zeile der and
 `sort`. Gerechnet wird das von Polars (Rust im Server, in der Desktop-App und im Browser; das Polars der Umgebung im
 Python-Paket), mit den Typen, die Polars dafür ergibt. `recalculate` macht eine Auswertung neu, wenn ihre Quellen
 andere sind als beim letzten Mal (`seen` in der Notiz), und rechnet danach, was sie liest. Spalten der Notiz ohne
-`derived` sind eigene berechnete Spalten und bleiben.
+`derived` sind eigene berechnete Spalten und bleiben. Neben einer Mappe liegt die Auswertung in `data/` mit einer
+Notiz der Version 2; `run` macht sie danach neu (`tables::rederive`), die Dateien der Mappe bleiben, wie `run` sie
+schrieb. Lässt sie sich nicht machen, steht der Grund unter `failed`; die Reihenfolge der Spalten unter `order`, ein
+gegebener Typ unter `cast` der Spalte.
 
 ### Daten ohne Mappe
 

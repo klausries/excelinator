@@ -81,6 +81,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("derive", Class::Change, "derive_table", "derive"),
     ("words", Class::Other, "app_call", "- the names of functions: app_call"),
     ("codes", Class::Other, "app_call", "- the ids of refusals, for a program that translates them"),
+    ("sample", Class::Other, "app_call", "- a workbook to try the app on: xlcells.openpyxl.load_workbook of any"),
     ("set_type", Class::Change, "app_call", "set_type"),
     ("rename_column", Class::Change, "rename_column", "rename_column"),
     ("drop_column", Class::Change, "drop_column", "drop_column"),
@@ -137,6 +138,15 @@ fn alone(dir: &Path) -> Result<(), String> {
     match store::paths(dir).1.exists() {
         true => Err(xl_engine::said::said("has_workbook", &[], "this data has its workbook, which says what its tables and columns are: change them there (the workbook level), or let the data go on without the workbook (detach)")),
         false => Ok(()),
+    }
+}
+
+/// That a table can be changed here: the store is data alone, or the table is made from
+/// others (an analysis, which stands beside the workbook).
+fn free(dir: &Path, table: &str) -> Result<(), String> {
+    match alone(dir) {
+        Err(_) if tables::is_derived(dir, table) => Ok(()),
+        other => other,
     }
 }
 
@@ -558,6 +568,8 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 "workbook": store::paths(&dir).1.exists(),
                 "pending": store::pending(&dir),
                 "version": store::version(&dir),
+                // What the first run said of the workbook against Excel (see store::ARRIVAL).
+                "arrival": std::fs::read_to_string(dir.join(store::ARRIVAL)).ok().and_then(|t| serde_json::from_str::<J>(&t).ok()),
                 "steps": store::steps(&dir).iter().map(|(at, by)| json!({ "at": at, "by": by })).collect::<Vec<_>>(),
                 "undo": store::undoable(&dir),
                 "redo": store::redoable(&dir),
@@ -646,8 +658,8 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         "set_logic" => {
             let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
-            if alone(&dir).is_ok() {
-                // Data alone: the formula is written with names and translated for the data.
+            if free(&dir, region).is_ok() {
+                // Data alone, or an analysis: the formula is written with names and translated for the data.
                 return change(&dir, &format!("formula of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&tables::set_formula(&dir, region, name, args["logic"].as_str())?) })));
             }
             workbook(&dir)?;
@@ -694,7 +706,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         "add_column" => {
             let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
-            alone(&dir)?;
+            free(&dir, region)?;
             change(&dir, &format!("column {region}[{name}]"), || {
                 let made = match args["logic"].as_str() {
                     Some(logic) => json!({ "recalculate": recalculated(&tables::set_formula(&dir, region, name, Some(logic))?) }),
@@ -709,13 +721,13 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         "move_column" => {
             let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
-            alone(&dir)?;
+            free(&dir, region)?;
             let at = args["at"].as_u64().ok_or("move_column needs `at`: the number of the column it is to be, from 0")?;
             change(&dir, &format!("place of {region}[{name}]"), || tables::move_column(&dir, region, name, at as usize).map(|_| json!({})))
         }
         "rename_table" => {
             let (dir, region, to) = (dir()?, text_arg(args, "region")?, text_arg(args, "to")?);
-            alone(&dir)?;
+            free(&dir, region)?;
             let done = change(&dir, &format!("name of {region}"), || Ok(json!({ "recalculate": recalculated(&tables::rename_table(&dir, region, to)?) })))?;
             // Its views and the way it lies on the screen are the table's still.
             let mut all = views(&dir);
@@ -733,31 +745,39 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         // A table made from others (rows filtered, joined, grouped), or made another way.
         "derive" => {
             let (dir, name) = (dir()?, text_arg(args, "name")?);
-            alone(&dir)?;
             change(&dir, &format!("table {name}"), || Ok(json!({ "table": name, "recalculate": recalculated(&tables::derive(&dir, name, &args["spec"])?) })))
         }
         // What formulas are written with, for an editor that proposes it.
-        "words" => Ok(json!({ "excel": xl_engine::tables::FUNCTIONS, "polars": crate::engine::backend().words() })),
+        "words" => Ok(json!({ "excel": xl_engine::tables::FUNCTIONS, "polars": crate::engine::backend().words(), "german": xl_engine::tables::GERMAN.iter().map(|(en, de)| json!([en, de])).collect::<Vec<_>>() })),
+        // A small workbook to try the app on (the first start): put into the workspace.
+        "sample" => {
+            let name = "Beispiel.xlsx";
+            let path = cfg.place(name)?;
+            if !path.exists() {
+                std::fs::write(&path, include_bytes!("../../../docs/demo/sales-plan.xlsx")).map_err(|e| format!("cannot write {name}: {e}"))?;
+            }
+            Ok(json!({ "file": name }))
+        }
         // The ids of refusals, with their arguments: what the app has a text of its own for.
         "codes" => Ok(json!({ "codes": xl_engine::said::IDS.iter().map(|(id, args)| json!({ "id": id, "args": args })).collect::<Vec<_>>() })),
         "set_type" => {
             let (dir, region, name, dtype) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "dtype")?);
-            alone(&dir)?;
+            free(&dir, region)?;
             change(&dir, &format!("type of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&tables::set_type(&dir, region, name, dtype)?) })))
         }
         "rename_column" => {
             let (dir, region, name, to) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "to")?);
-            alone(&dir)?;
+            free(&dir, region)?;
             change(&dir, &format!("name of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&tables::rename_column(&dir, region, name, to)?) })))
         }
         "drop_column" => {
             let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
-            alone(&dir)?;
+            free(&dir, region)?;
             change(&dir, &format!("column {region}[{name}]"), || tables::drop_column(&dir, region, name).map(|_| json!({})))
         }
         "drop_table" => {
             let (dir, region) = (dir()?, text_arg(args, "region")?);
-            alone(&dir)?;
+            free(&dir, region)?;
             change(&dir, &format!("table {region}"), || tables::drop_table(&dir, region).map(|_| json!({})))
         }
         // The data goes on without its workbook.

@@ -311,7 +311,7 @@ void main() {
     await after(() => app.screen.act(W.detach).run!());
     expect(app.hasBook, isFalse);
     // What becomes of the formulas was said before.
-    expect(host.asked.last, startsWith('Ohne die Mappe weiterarbeiten? 2 von 3 Formeln rechnen danach hier weiter; »Today« behält ihren Wert und rechnet nicht mehr mit.'));
+    expect(host.asked.last, startsWith('Ab hier arbeiten Sie ohne model.xlsx weiter: Neue Spalten und Tabellen kommen nicht mehr in diese Mappe. 2 von 3 Formeln rechnen danach hier weiter; »Today« behält ihren Wert und rechnet nicht mehr mit.'));
     expect(app.messages.last.text, startsWith('Die Mappe ist abgelöst.'));
     // The data is found again: in the head, and at the start with the workbook it came from.
     expect(app.screen.head.whereType<Pick>().single.options.map((o) => o.$2), ['model.xlsx (nur Daten)']);
@@ -330,6 +330,11 @@ void main() {
     await after(() => line.done!('= qty*price*10'));
     expect(app.rows.map((r) => r['amount']).toList(), [20, 40, 60, 80]);
     expect(app.messages.last.error, isFalse);
+    // Typed as Excel in German writes it: kept as Excel keeps it, shown again in German.
+    await after(() => line.done!('= SUMMEWENN(Sales[item];item;Sales[qty])*0,5'));
+    expect((app.messages.last.error, app.table!['columns'][3]['logic']), (false, 'SUMIF(Sales[item],item,Sales[qty])*0.5'));
+    expect(app.screen.formula.value, '= SUMMEWENN(Sales[item];item;Sales[qty])*0,5');
+    await after(() => app.screen.formula.done!('= qty*price*10'));
     // A new column with a formula; another name for one it reads: the formula follows.
     host.answers.add('double = amount*2');
     await after(() => app.screen.act(W.addColumn).run!());
@@ -485,12 +490,40 @@ void main() {
     expect((app.hasBook, app.screen.grid.count), (true, 5));
   });
 
+  test('an analysis of a workbook\'s table stands beside the workbook: nothing asks, and it follows', () async {
+    await open();
+    final asked = host.asked.length;
+    await after(() => app.screen.grid.ofColumn('item', 'Gruppieren nach item').run!());
+    expect((host.asked.length, app.hasBook, app.place.item, app.table!['kind']), (asked, true, 'Sales_nach_item', 'derived'));
+    expect(app.screen.grid.column('qty'), ['1', '2', '3', '4']);
+    // A formula column of its own, by names, calculated at once; moved: nothing asks.
+    await after(() => app.screen.grid.cols.last.rename!('doppelt = qty*2'));
+    expect(app.screen.grid.column('doppelt'), ['2', '4', '6', '8']);
+    await after(() => app.screen.grid.at(0, 'doppelt').tap!());
+    expect(app.screen.formula.value, '= qty*2');
+    await after(() => app.screen.grid.ofColumn('doppelt', W.left).run!());
+    expect(app.screen.grid.names.indexOf('doppelt'), app.screen.grid.names.length - 2);
+    expect((host.asked.length, app.hasBook), (asked, true));
+    // A value of the workbook's table changes: the analysis follows.
+    await after(() => app.go(Place(app.place.store, Level.data, 'Sales')));
+    await after(() => app.screen.grid.at(0, 'qty').edit!('5'));
+    await after(() => app.go(Place(app.place.store, Level.data, 'Sales_nach_item')));
+    expect(app.screen.grid.column('qty'), ['5', '2', '3', '4']);
+    expect(app.screen.grid.column('doppelt'), ['10', '4', '6', '8']);
+    // A new table is the workbook's no more: that asks, before its name, and says what is true.
+    host.yes = false;
+    await after(() => app.screen.foot.last.run!());
+    expect(host.asked.last, startsWith('Ab hier arbeiten Sie ohne model.xlsx weiter: Neue Spalten und Tabellen kommen nicht mehr in diese Mappe.'));
+    expect(app.hasBook, isTrue);
+    host.yes = true;
+  });
+
   test('what a formula could go on with is proposed as it is typed', () async {
     await open();
     final suggest = app.screen.grid.suggest!;
     List<String> words(String text) => [...?suggest(text, text.length)?.words.map((w) => w.$1)];
-    expect(words('= pr'), ['price', 'PRODUCT(']);
-    expect(words('= qty*a'), ['amount', 'ABS(', 'AND(', 'AVERAGE(', 'AVERAGEIF(', 'AVERAGEIFS('], reason: 'the columns first');
+    expect(words('= pr'), ['price', 'PRODUKT(']);
+    expect(words('= qty*a'), ['amount', 'ABS(', 'ANZAHL(', 'ANZAHL2(', 'ABRUNDEN(', 'AUFRUNDEN(', 'ARBEITSTAG('], reason: 'the columns first, then Excel\'s functions by their German names');
     expect(words('= SUM(Sa'), ['Sales[']);
     expect(words('= SUM(Sales[a'), ['amount]']);
     expect(words('= [@q'), ['qty]']);
@@ -505,7 +538,7 @@ void main() {
     expect(p.taken('= qty*pr + 1', 8, 0), ('= qty*price + 1', 11));
     // The line above the grid proposes the same.
     await after(() => app.screen.grid.at(0, 'amount').tap!());
-    expect(app.screen.formula.suggest!('= ROU', 5)!.words.map((w) => w.$1), ['ROUND(', 'ROUNDDOWN(', 'ROUNDUP(']);
+    expect(app.screen.formula.suggest!('= RUN', 5)!.words.map((w) => w.$1), ['RUNDEN(']);
   });
 
   test('a table is made from another: grouped from the menu of a column, changed in the line above its grid, and it follows', () async {
@@ -773,7 +806,7 @@ void main() {
     await after(() => app.screen.act(W.data).run!());
     expect((app.place.level, app.place.item), (Level.data, 'Sales'));
     // What is done with the workbook is one button's menu.
-    expect(app.screen.head.whereType<Act>().firstWhere((a) => a.label == 'Excel').menu.map((a) => a.label), ['⇩ Zurück nach Excel', 'Mappe rechnen', '', 'Daten aus model.xlsx übernehmen …', '', 'Ohne Mappe weiter …']);
+    expect(app.screen.head.whereType<Act>().firstWhere((a) => a.label == 'Excel').menu.map((a) => a.label), [W.toExcel, 'Mappe rechnen', '', 'Daten aus model.xlsx übernehmen …', '', 'Ohne Mappe weiter …']);
     // The program the formulas become stands beside them in the head.
     expect(app.screen.head.whereType<Act>().map((a) => a.label).toList().sublist(app.screen.head.whereType<Act>().toList().indexWhere((a) => a.label == 'Formeln')), ['Formeln', 'Programm', 'Excel']);
     expect(app.commands('mappe').first.$1, 'Mappe');
@@ -860,13 +893,16 @@ void main() {
     expect(app.place, const Place('model.xlsx.store', Level.data, 'Sales'));
     // What became of the workbook stands above its data, in the words the formulas
     // use, until it is closed; it leads to the formula that needs the workbook.
-    const became = '2 Tabellen. 2 von 3 Formeln rechnen sofort (67 %); eine rechnet über die Excel-Mappe.';
-    expect(app.screen.words, contains('Aus model.xlsx:\n$became'));
+    // First whether it calculates as Excel did; how far it runs without Excel in its tip.
+    expect(app.screen.words, contains('Aus model.xlsx:\nAlle 4 berechneten Werte stimmen mit Excel überein.'));
+    final agreement = every(app.screen.main).whereType<Words>().firstWhere((w) => w.text.startsWith('Alle 4'));
+    expect(agreement.tip, startsWith('2 Tabellen. 2 von 3 Formeln rechnen sofort (67 %); eine rechnet über die Excel-Mappe.'));
+    expect(app.screen.words, contains(W.saved));
     await after(() => app.screen.act(W.show).run!());
     expect((app.place.item, app.pickedName), ('Model', 'Today'));
-    expect(app.messages.last.text, '»Today« braucht die Mappe: eine Funktion, die sich von selbst ändert (heute, jetzt, Zufall).');
+    expect(app.messages.last.text, '»Today« rechnet über die Excel-Mappe: eine Funktion, die sich von selbst ändert (heute, jetzt, Zufall).');
     await after(() => app.screen.act(W.close).run!());
-    expect(app.screen.words, isNot(contains(became)));
+    expect(app.screen.words, isNot(contains('Aus model.xlsx:')));
     await after(() => app.screen.act('Sales').run!());
     // At the start the workbook is found again, with where it stands.
     await after(() => app.screen.act(W.start).run!());
@@ -877,7 +913,7 @@ void main() {
     final grid = app.screen.grid;
     expect(grid.names, ['item', 'qty', 'price', 'amount']);
     expect(grid.cols[3].calc, isTrue);
-    expect(grid.cols[3].tip, contains('ROUND([@qty]*[@price]'));
+    expect(grid.cols[3].tip, contains('RUNDEN([@qty]*[@price]'));
     expect(grid.column('amount'), ['2,38', '4,76', '99', '9,52']);
     expect(grid.foot.map((c) => c.text), ['', '10', '8', '115,66', '']);
     expect(app.screen.words, contains('4 Zeilen'));
@@ -970,7 +1006,7 @@ void main() {
     await open();
     expect(app.screen.words, contains('Eine Spalte oder Zelle anklicken'));
     await after(() => app.screen.grid.at(0, 'amount').tap!());
-    expect(app.screen.formula.value, startsWith('= ROUND([@qty]*[@price]'));
+    expect(app.screen.formula.value, '= RUNDEN([@qty]*[@price]*(1+Tax_rate);2)', reason: 'as Excel in German writes it');
     expect(app.screen.words, contains(W.runsHere));
     // Asked for, the formula stands below as Polars writes it (as the program has it).
     expect(app.screen.parts.whereType<Words>().where((w) => w.tone == Tone.report), isEmpty);
@@ -1010,7 +1046,7 @@ void main() {
     expect(app.screen.foot.map((a) => a.label), ['Verkauf', 'Model', '+']);
     // The logic of the cells that read the table names it anew.
     await after(() => app.screen.act('Model').run!());
-    expect(app.screen.parts.whereType<Entry>().map((e) => e.value), contains('= SUM(Verkauf[amount])'));
+    expect(app.screen.parts.whereType<Entry>().map((e) => e.value), contains('= SUMME(Verkauf[amount])'));
   });
 
   test('the workbook level shows the sheet and takes a cell', () async {
@@ -1030,16 +1066,35 @@ void main() {
     await after(() => app.screen.formula.done!('7'));
     expect(app.screen.sheet.cell(1, 3)!.text, '16.66', reason: 'the sheet as the workbook formats it (stage 17)');
     await after(() => app.screen.sheet.cell(1, 3)!.tap!());
-    expect(app.screen.formula.value, startsWith('=ROUND('));
+    expect(app.screen.formula.value, startsWith('=RUNDEN('), reason: 'as Excel in German writes it');
+    // A formula typed in German into a cell is the workbook's, and read in German again.
+    await after(() => app.screen.sheet.cell(1, 6)!.tap!());
+    await after(() => app.screen.formula.done!('=RUNDEN(D2*0,5;1)'));
+    expect(app.screen.sheet.cell(1, 6)!.text, '8.3');
+    await after(() => app.screen.sheet.cell(1, 6)!.tap!());
+    expect(app.screen.formula.value, '=RUNDEN(D2*0,5;1)');
   });
 
   test('the workbook goes back to Excel with the data of now', () async {
     await open();
     await after(() => app.screen.grid.at(0, 'qty').edit!('10'));
+    // Saved as an Excel file under a name of its own (the one proposed: never the original).
+    final original = File('${server.workspace.path}/model.xlsx').readAsBytesSync();
+    host.answers.add('model.xlsx');
     await after(() => app.screen.act(W.toExcel).run!());
-    expect(host.delivered.single['file'], 'model.new.xlsx');
+    expect(host.delivered, isEmpty);
+    expect(app.messages.last.text, startsWith('Die Datei model.xlsx bleibt, wie sie war'));
+    host.answers.add('model (bearbeitet).xlsx');
+    await after(() => app.screen.act(W.toExcel).run!());
+    expect(host.delivered.single['file'], 'model (bearbeitet).xlsx');
     expect(host.delivered.single['run'], isNull, reason: 'the workbook calculated along with the change');
-    expect(File('${server.workspace.path}/model.new.xlsx').existsSync(), isTrue);
+    expect(File('${server.workspace.path}/model (bearbeitet).xlsx').existsSync(), isTrue);
+    expect(File('${server.workspace.path}/model.xlsx').readAsBytesSync(), original, reason: 'the original stays as it was');
+    // The file written stands in the head until the next change.
+    expect(app.screen.has('model (bearbeitet).xlsx'), isTrue);
+    expect(app.press('to.excel'), isTrue, reason: 'Strg/⌘ S does the same');
+    host.answers.add(null);
+    await app.settled;
     expect(app.screen.words, isNot(contains('Mappe nicht aktuell')));
     await after(() => app.screen.act(W.csv).run!());
     expect(File('${server.workspace.path}/${host.delivered.last['file']}').readAsStringSync(), startsWith('item,qty,price,amount\nitem0,10,2,23.8\n'));
@@ -1049,6 +1104,7 @@ void main() {
     await open();
     // A file built like the workbook, with other numbers: next month's.
     await after(() => app.screen.grid.at(0, 'qty').edit!('10'));
+    host.answers.add('model.new.xlsx');
     await after(() => app.screen.act(W.toExcel).run!());
     await after(() => app.screen.act(W.undo).run!());
     expect(app.screen.grid.column('qty').first, '1');
@@ -1244,7 +1300,7 @@ void moreTests() {
     // The model says where the sheets differ in their logic.
     await after(() => app.screen.act(W.formulas).run!());
     expect(app.screen.words, contains('gleich gebaute Blätter: Jan, Feb, Mar'));
-    expect(app.screen.words, contains('nicht in jedem Blatt gleich: Jan: = [@[Volume actual]]-[@[Volume plan]] · Feb: = [@[Volume actual]]-[@[Volume plan]] · Mar: = ROUND([@[Volume actual]]-[@[Volume plan]],0)'));
+    expect(app.screen.words, contains('nicht in jedem Blatt gleich: Jan: = [@[Volume actual]]-[@[Volume plan]] · Feb: = [@[Volume actual]]-[@[Volume plan]] · Mar: = RUNDEN([@[Volume actual]]-[@[Volume plan]];0)'));
     expect(app.screen.has(W.renameItem), isFalse);
     host.answers.addAll(['Mar', 'Apr']);
     await after(() => app.screen.act(W.addSheet).run!());

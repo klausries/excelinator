@@ -485,6 +485,14 @@ fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Regio
     let notes = crate::tables::lifted(b, &items);
     let mut kept = serde_json::Map::new();
     let mut rows = Vec::new();
+    for r in found {
+        let path = dir.join(file_name(&r.name));
+        let analysis = path.exists() && b.read_note(&path).ok().flatten().and_then(|t| serde_json::from_str::<J>(&t).ok()).is_some_and(|n| n["derived"].is_object());
+        if analysis {
+            let free = (2..).map(|n| format!("{}_{n}", r.name)).find(|n| !dir.join(file_name(n)).exists() && !found.iter().any(|f| f.name == *n)).unwrap_or_default();
+            crate::tables::rename_table(b, dir, &r.name, &free)?;
+        }
+    }
     for ((r, note), (_, df)) in found.iter().zip(&notes).zip(&items) {
         let path = dir.join(file_name(&r.name));
         // What is as it was stays the file it was (the states kept for undo share it).
@@ -540,6 +548,11 @@ pub fn read_region(b: &dyn Backend, dir: &Path, name: &str) -> Result<Frame, Str
         if let Some(stack) = stack_named(dir, name) {
             let parts: Vec<Frame> = stack.members.iter().map(|m| read_parquet(b, &dir.join(file_name(&m.region)))).collect::<Result<_, _>>()?;
             return crate::stack::stacked(&stack, &parts);
+        }
+        // A table made from others, beside the workbook's.
+        let own = dir.join(file_name(name));
+        if own.exists() && b.read_note(&own).ok().flatten().and_then(|t| serde_json::from_str::<J>(&t).ok()).is_some_and(|n| n["region"] == name && n["derived"].is_object()) {
+            return read_parquet(b, &own);
         }
         let stacks: Vec<String> = model["stacks"].as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(str::to_string)).collect();
         return Err(format!("no region named {name:?}; the regions are {names:?}{}", if stacks.is_empty() { String::new() } else { format!(", the stacks {stacks:?}") }));
@@ -1168,6 +1181,10 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
             // A table made from others: how.
             if note["derived"].is_object() {
                 table["derived"] = note["derived"].clone();
+                // Why it could not be made anew (it keeps the rows it had).
+                if !note["failed"].is_null() {
+                    table["failed"] = note["failed"].clone();
+                }
             }
             table
         })
@@ -1323,7 +1340,7 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     steps.mark("calculate");
     report.formula_cells = calc.formula_cells;
     report.computed = calc.computed;
-    report.not_computed = calc.not_computed.into_iter().collect();
+    report.not_computed = calc.not_computed.clone().into_iter().collect();
     report.uncomputed = calc
         .uncomputed
         .iter()
@@ -1346,6 +1363,11 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     if cells.is_empty() && pending(dir) && !(report.regions_gone.is_empty() && report.regions_new.is_empty()) {
         return Err(crate::said::said("regions_change", &[], format!("with this data the workbook would not be built as it was: its regions would be others (no more: {:?}; new: {:?}). A table that gets more or fewer rows moves what lies below it, and here that joins or tears apart what lies beside or below it. Nothing was changed; give the table another number of rows, or make room for it in the workbook", report.regions_gone, report.regions_new)));
     }
+    // The first run after the file was opened: what the engine calculates against what
+    // Excel stored in the file (later runs compare the engine with itself).
+    if !dir.join(ARRIVAL).exists() {
+        let _ = put(&dir.join(ARRIVAL), serde_json::to_string_pretty(&arrival(&wb, &done, &calc, &bytes)).unwrap_or_default());
+    }
     let (out, kept_base) = xl_cells::update_bytes_report(bytes, &done).map_err(|e| e.to_string())?;
     report.kept_base = kept_base;
     steps.mark("write the workbook");
@@ -1356,7 +1378,66 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
         let _ = fs::remove_file(dir.join(file_name(gone)));
     }
     let _ = fs::remove_file(dir.join(PENDING));
+    // The tables made from the workbook's (analyses) follow them.
+    crate::tables::rederive(b, dir)?;
+    steps.mark("tables made from others");
     Ok(report)
+}
+
+/// What a store says of the workbook it was opened from (written by its first run):
+/// how many calculated values agree with what Excel stored, which do not, and what the
+/// file holds that is not shown here (charts, pivot tables, macros, queries).
+pub const ARRIVAL: &str = "arrival.json";
+
+fn arrival(stored: &Workbook, done: &Workbook, calc: &crate::lift::Calculation, bytes: &[u8]) -> J {
+    let left: HashSet<usize> = calc.uncomputed.iter().map(|(i, _)| *i).collect();
+    let at = crate::frame::cell_index(done);
+    let (mut same, mut differ, mut open) = (0u64, Vec::new(), 0u64);
+    let (s, d) = (&stored.cells, &done.cells);
+    for i in 0..s.len() {
+        if s.formula[i].is_none() {
+            continue;
+        }
+        let Some(&k) = at.get(&(s.sheet[i], s.row[i], s.col[i])) else { continue };
+        let (was, now) = (s.value(i), d.value(k));
+        if left.contains(&k) || matches!(was, xl_cells::Value::Blank) {
+            open += 1;
+            continue;
+        }
+        let agree = match (&was, &now) {
+            (xl_cells::Value::Number(x), xl_cells::Value::Number(y)) => x == y || (x - y).abs() <= 1e-9 * x.abs().max(y.abs()),
+            (a, b) => a == b,
+        };
+        if agree {
+            same += 1;
+        } else {
+            let name = format!("{}!{}{}", done.sheets[d.sheet[k] as usize].name, xl_formula::col_name(d.col[k] + 1), d.row[k] + 1);
+            differ.push(json!({ "cell": name, "excel": shown_value(&was), "here": shown_value(&now) }));
+        }
+    }
+    let names: Vec<String> = xl_opc::Package::open(bytes.to_vec()).map(|p| p.part_names().map(str::to_string).collect()).unwrap_or_default();
+    let count = |pre: &str| names.iter().filter(|n| n.trim_start_matches('/').starts_with(pre)).count();
+    let functions: Vec<J> = calc.not_computed.iter().filter(|(why, _)| why.starts_with("function ")).map(|(why, n)| json!({ "why": why, "cells": n })).collect();
+    json!({
+        "same": same,
+        "different": differ.len(),
+        "first_different": differ.into_iter().take(20).collect::<Vec<_>>(),
+        "not_compared": open,
+        "charts": count("xl/charts/chart"),
+        "pivots": count("xl/pivotTables/"),
+        "macros": names.iter().any(|n| n.ends_with("vbaProject.bin")),
+        "queries": count("xl/queryTables/") + count("xl/connections.xml"),
+        "functions": functions,
+    })
+}
+
+fn shown_value(v: &xl_cells::Value) -> J {
+    match v {
+        xl_cells::Value::Number(n) => json!(n),
+        xl_cells::Value::Text(t) | xl_cells::Value::Error(t) => json!(t),
+        xl_cells::Value::Bool(b) => json!(b),
+        xl_cells::Value::Blank => J::Null,
+    }
 }
 
 /// A copy of a sheet in the workbook `wb`, as its last sheet: cells with values, formulas
@@ -1458,8 +1539,9 @@ pub fn rename_region(b: &dyn Backend, dir: &Path, region: &str, name: &str) -> R
     }
     let mut model = read_model(dir)?;
     let taken = |list: &J| list.as_array().into_iter().flatten().any(|x| x["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name) || file_name(n).eq_ignore_ascii_case(&file_name(name))));
-    if taken(&model["regions"]) || taken(&model["stacks"]) {
-        return Err(format!("there is a region or stack named {name:?} already"));
+    let analysis = !name.eq_ignore_ascii_case(region) && dir.join(file_name(name)).exists();
+    if taken(&model["regions"]) || taken(&model["stacks"]) || analysis {
+        return Err(crate::said::said("table_exists", &[name], format!("there is a region, stack or table named {name:?} already")));
     }
     // The model anew, from the workbook read with the new name: the logic of other
     // regions that names this one says the new name too.
@@ -1472,6 +1554,19 @@ pub fn rename_region(b: &dyn Backend, dir: &Path, region: &str, name: &str) -> R
     io(fs::rename(&from, &to), "cannot rename", &from)?;
     let path = dir.join(MODEL);
     io(put(&path, serde_json::to_string_pretty(&model).unwrap_or_default()), "cannot write", &path)?;
+    // The tables made from it name it as it is named now.
+    for (path, mut note) in noted_files(b, dir)?.into_iter().filter(|(_, n)| n["derived"].is_object()) {
+        let mut hit = false;
+        for key in ["/derived/source", "/derived/join/table"] {
+            if let Some(v) = note.pointer_mut(key).filter(|v| **v == region) {
+                *v = json!(name);
+                hit = true;
+            }
+        }
+        if hit {
+            write_parquet(b, &path, &read_parquet(b, &path)?, Some(&note))?;
+        }
+    }
     run(b, dir)
 }
 
@@ -1480,6 +1575,11 @@ pub fn rename_region(b: &dyn Backend, dir: &Path, region: &str, name: &str) -> R
 /// files are written anew. `files` are (path, note): all regions the plans read must be
 /// among them. What has no plan keeps its values and is named in the result.
 pub fn recalculate_files(b: &dyn Backend, files: &[(PathBuf, J)]) -> Result<crate::plans::Recalculation, String> {
+    recalculate_files_where(b, files, &|_| true)
+}
+
+/// [`recalculate_files`], writing only the files whose note `write` takes (all are read).
+pub fn recalculate_files_where(b: &dyn Backend, files: &[(PathBuf, J)], write: &dyn Fn(&J) -> bool) -> Result<crate::plans::Recalculation, String> {
     let notes: Vec<J> = files.iter().map(|(_, n)| n.clone()).collect();
     // Single cells are rows in the files, and one row with a column per cell to the plans.
     let mut frames = Vec::new();
@@ -1492,7 +1592,7 @@ pub fn recalculate_files(b: &dyn Backend, files: &[(PathBuf, J)]) -> Result<crat
     let report = crate::plans::recalculate(b.executor(), &notes, &mut frames)?;
     let changed: HashSet<&str> = report.done.iter().map(|(r, _)| r.as_str()).collect();
     for (((path, note), frame), as_rows) in files.iter().zip(&frames).zip(rows) {
-        if note["region"].as_str().is_some_and(|r| changed.contains(r)) {
+        if note["region"].as_str().is_some_and(|r| changed.contains(r)) && write(note) {
             if as_rows {
                 let cells: Vec<(String, String)> = note["columns"].as_array().into_iter().flatten().filter_map(|c| Some((c["name"].as_str()?.to_string(), c["cell"].as_str().unwrap_or("").to_string()))).collect();
                 write_parquet(b, path, &crate::long::to_long(frame, &cells), Some(note))?;
@@ -1617,8 +1717,8 @@ pub fn check(b: &dyn Backend, dir: &Path) -> (Vec<String>, bool) {
             wrong.push(format!("region {} (the file is {name:?})", note["region"]));
         }
         let kind = note["kind"].as_str().unwrap_or("");
-        if !["table", "block", "cells"].contains(&kind) {
-            wrong.push(format!("kind {:?} (table, block or cells)", kind));
+        if !["table", "block", "cells", "derived"].contains(&kind) {
+            wrong.push(format!("kind {:?} (table, block, cells or derived)", kind));
         }
         let columns: Vec<&J> = note["columns"].as_array().map(|c| c.iter().collect()).unwrap_or_default();
         let listed: Vec<&str> = columns.iter().filter_map(|c| c["name"].as_str()).collect();

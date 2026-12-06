@@ -910,3 +910,128 @@ fn a_plan_takes_the_place_of_the_workbooks_values_only_where_it_gives_them() {
     let (status, why) = app.ask("set_logic", json!({ "store": "Alone", "region": "T", "name": "c", "logic": "C7*2" }));
     assert!(status == 400 && why["error"].as_str().unwrap().contains("reads cells by address (C7)"), "{why}");
 }
+
+#[test]
+fn on_arrival_the_store_says_whether_it_calculates_as_excel_and_what_stays_in_the_workbook() {
+    let app = App::start("arrival");
+    let m365 = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/m365");
+    // A workbook as Excel saved it, with one stored value made wrong.
+    let mut wb = xl_cells::read_bytes(std::fs::read(m365.join("cross_sheet.xlsx")).unwrap()).unwrap();
+    let c = &mut wb.cells;
+    let calc = (0..c.len()).find(|&i| c.formula[i].as_deref() == Some("Input!B1*Input!B2")).expect("the net");
+    c.num[calc] += 1.0;
+    std::fs::write(app.dir.join("off.xlsx"), xl_cells::write_bytes(&wb).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "off.xlsx" }))["store"].as_str().unwrap().to_string();
+    assert!(app.call("tables", json!({ "store": &s }))["arrival"].is_null(), "not yet: the first run compares");
+    app.call("run", json!({ "store": &s }));
+    let a = app.call("tables", json!({ "store": &s }))["arrival"].clone();
+    assert_eq!((a["different"].as_u64(), a["first_different"][0]["cell"].as_str()), (Some(1), Some("Calc!B1")), "{a}");
+    assert_eq!((a["first_different"][0]["excel"].as_f64(), a["first_different"][0]["here"].as_f64()), (Some(101.0), Some(100.0)));
+    assert!(a["same"].as_u64().unwrap() >= 4, "{a}");
+
+    // A workbook with a chart, a pivot table and macros in its file: said, and kept on the way back.
+    let mut bytes = std::fs::read(m365.join("chart.xlsx")).unwrap();
+    {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(&mut bytes)).unwrap();
+        for part in ["xl/pivotTables/pivotTable1.xml", "xl/vbaProject.bin"] {
+            zip.start_file(part, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"<x/>").unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    std::fs::write(app.dir.join("rich.xlsx"), &bytes).unwrap();
+    let s = app.call("open", json!({ "file": "rich.xlsx" }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": &s }));
+    let a = app.call("tables", json!({ "store": &s }))["arrival"].clone();
+    assert_eq!((a["charts"].as_u64(), a["pivots"].as_u64(), a["macros"].as_bool()), (Some(1), Some(1), Some(true)), "{a}");
+    assert!(a["functions"].is_array());
+
+    // Saved as an Excel file under a name of its own: the file it was opened from stays as it was.
+    let before = std::fs::read(app.dir.join("rich.xlsx")).unwrap();
+    app.call("patch", json!({ "store": &s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 9 }] }, "then": "run" }));
+    let out = app.call("export", json!({ "store": &s, "path": "rich (bearbeitet).xlsx" }));
+    assert_eq!(out["file"], "rich (bearbeitet).xlsx");
+    assert_eq!(std::fs::read(app.dir.join("rich.xlsx")).unwrap(), before, "the original is untouched");
+    let written = xl_cells::read_bytes(std::fs::read(app.dir.join("rich (bearbeitet).xlsx")).unwrap()).unwrap();
+    assert!(!written.sheets[0].drawings.is_empty(), "the chart came back");
+
+    // The first start: a workbook to try.
+    assert_eq!(app.call("sample", json!({}))["file"], "Beispiel.xlsx");
+    assert!(app.dir.join("Beispiel.xlsx").exists());
+}
+
+#[test]
+fn an_analysis_stands_beside_the_workbook_and_follows_it() {
+    let app = App::start("beside");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+    app.call("run", json!({ "store": s }));
+    let table = |name: &str| app.call("tables", json!({ "store": s }))["tables"].as_array().unwrap().iter().find(|t| t["name"] == name).cloned();
+
+    // An analysis of the orders: made without letting the workbook go.
+    let spec = json!({ "source": "Orders", "group": ["item"], "values": [{ "name": "amount", "column": "amount", "how": "sum" }] });
+    app.call("derive", json!({ "store": s, "name": "ByItem", "spec": spec }));
+    assert!(app.dir.join(s).join("workbook.xlsx").exists(), "the workbook stays");
+    assert_eq!(app.column(s, "ByItem", "amount"), vec![json!(2), json!(4), json!(6)]);
+    // A value of the workbook's table changes, the workbook is calculated: it follows.
+    app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 5 }] }, "then": "run" }));
+    assert_eq!(app.column(s, "ByItem", "amount"), vec![json!(10), json!(4), json!(6)]);
+    app.call("undo", json!({ "store": s }));
+    assert_eq!(app.column(s, "ByItem", "amount"), vec![json!(2), json!(4), json!(6)]);
+
+    // It is changed as data alone is, without a question: a formula column of its own,
+    // its place, a type; they stay when it is made anew.
+    app.call("add_column", json!({ "store": s, "region": "ByItem", "name": "double", "logic": "amount*2" }));
+    app.call("move_column", json!({ "store": s, "region": "ByItem", "name": "double", "at": 0 }));
+    app.call("set_type", json!({ "store": s, "region": "ByItem", "name": "amount", "dtype": "Float64" }));
+    app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 1, "column": "qty", "value": 4 }] }, "then": "run" }));
+    let t = table("ByItem").unwrap();
+    assert_eq!(t["columns"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["double", "item", "amount"]);
+    assert_eq!((app.column(s, "ByItem", "amount"), app.column(s, "ByItem", "double")), (vec![json!(2.0), json!(8.0), json!(6.0)], vec![json!(4), json!(16), json!(12)]));
+    // The workbook's tables stay the workbook's.
+    let (status, why) = app.ask("add_column", json!({ "store": s, "region": "Orders", "name": "x", "logic": "qty*2" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().starts_with("has_workbook("), "{why}");
+    let (status, why) = app.ask("new_table", json!({ "store": s, "name": "Plan", "columns": [{ "name": "a" }] }));
+    assert!(status == 400 && why["error"].as_str().unwrap().starts_with("has_workbook("), "{why}");
+    // Single values are no rows to be made into a table.
+    let (status, why) = app.ask("derive", json!({ "store": s, "name": "Of", "spec": { "source": "Rates" } }));
+    assert!(status == 400 && why["error"].as_str().unwrap().starts_with("derive_cells(Rates)"), "{why}");
+
+    // The folder is of its format still; the port of the workbook is made beside it.
+    let out = Command::new(env!("CARGO_BIN_EXE_xl-mcp")).args(["check", app.dir.join(s).to_str().unwrap()]).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success() && said.ends_with("format 1: yes\n"), "{said}");
+    app.call("export_port", json!({ "store": s }));
+    assert_eq!(app.column(s, "ByItem", "amount"), vec![json!(2.0), json!(8.0), json!(6.0)]);
+
+    // One name for one thing: a region is not named as an analysis; a region named anew
+    // is still what the analysis is made from.
+    let (status, why) = app.ask("rename", json!({ "store": s, "region": "Orders", "name": "ByItem" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().starts_with("table_exists(ByItem)"), "{why}");
+    app.call("rename", json!({ "store": s, "region": "Orders", "name": "Sales" }));
+    assert_eq!(table("ByItem").unwrap()["derived"]["source"], "Sales");
+    app.call("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 2, "column": "qty", "value": 1 }] }, "then": "run" }));
+    assert_eq!(app.column(s, "ByItem", "amount"), vec![json!(2.0), json!(8.0), json!(2.0)]);
+
+    // What it is made from is gone (a column named anew in the workbook): it keeps its
+    // rows and says why; the rest is calculated on.
+    app.call("set_cells", json!({ "store": s, "sheet": "Report", "cells": [{ "cell": "A2", "value": "name" }] }));
+    app.call("run", json!({ "store": s }));
+    let t = table("ByItem").unwrap();
+    assert!(t["failed"].as_str().is_some_and(|w| w.contains("item")), "{t}");
+    assert_eq!(app.column(s, "ByItem", "amount"), vec![json!(2.0), json!(8.0), json!(2.0)]);
+    assert_eq!(app.value(s, "Rates", "Gross"), json!(24));
+    app.call("undo", json!({ "store": s }));
+    app.call("undo", json!({ "store": s }));
+    assert!(table("ByItem").unwrap()["failed"].is_null());
+
+    // Letting the workbook go keeps it; taken back, the workbook is there again.
+    app.call("detach", json!({ "store": s }));
+    assert_eq!(table("ByItem").unwrap()["derived"]["source"], "Sales");
+    assert_eq!(app.column(s, "ByItem", "double"), vec![json!(4), json!(16), json!(4)]);
+    app.call("undo", json!({ "store": s }));
+    assert!(app.dir.join(s).join("workbook.xlsx").exists());
+    assert!(table("ByItem").is_some());
+}

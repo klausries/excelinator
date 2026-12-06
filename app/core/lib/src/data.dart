@@ -74,6 +74,7 @@ extension _Data on App {
   /// Whether the data is alone then.
   Future<bool> _free() async {
     if (!hasBook) return true;
+    final file = place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '');
     // What becomes of the formulas is said before it is done.
     String formulas;
     try {
@@ -88,7 +89,7 @@ extension _Data on App {
     } catch (e) {
       formulas = '';
     }
-    if (!await host.confirm('Ohne die Mappe weiterarbeiten?$formulas Tabellen und Spalten lassen sich dann anlegen, umbenennen und löschen. Der Weg zurück in die alte Form der Mappe entfällt; »Rückgängig« holt sie wieder.')) return false;
+    if (!await host.confirm('Ab hier arbeiten Sie ohne $file weiter: Neue Spalten und Tabellen kommen nicht mehr in diese Mappe.$formulas Mit »Rückgängig« nehmen Sie den Schritt zurück.')) return false;
     try {
       final r = await _api('detach', {'store': place.store, ..._seenOf(place.store)});
       await _show();
@@ -99,6 +100,17 @@ extension _Data on App {
     }
     return !hasBook && table != null;
   }
+
+  /// Whether the table `name` is one made from others (an analysis): it stands beside
+  /// the workbook and is changed without letting the workbook go.
+  bool _analysis(String? name) => tables.any((t) => t['name'] == name && t['derived'] != null);
+
+  /// That the table shown can be changed in how it is built: data alone, an analysis, or
+  /// after asking, without the workbook.
+  Future<bool> _freeHere() async => _analysis(place.item) || await _free();
+
+  /// Formulas are written by names and calculated here (data alone, or an analysis).
+  bool get byNames => !hasBook || _analysis(place.item);
 
   /// A name no column of the table has yet: `spalte1`, `spalte2`, …
   String _freshName() {
@@ -116,11 +128,11 @@ extension _Data on App {
     final head = (eq < 0 ? text : text.substring(0, eq)).trim();
     final name = head.split(':').first.trim();
     if (name.isEmpty) return false;
-    if (!await _free()) return false;
+    if (!await _freeHere()) return false;
     final r = await _change('add_column', {
       'region': place.item,
       'name': name,
-      if (eq >= 0) 'logic': text.substring(eq + 1).trim() else 'dtype': head.contains(':') ? head.substring(head.indexOf(':') + 1).trim() : 'Null',
+      if (eq >= 0) 'logic': en(text.substring(eq + 1).trim()) else 'dtype': head.contains(':') ? head.substring(head.indexOf(':') + 1).trim() : 'Null',
       'at': ?at,
     }, (r) => 'Spalte $name angelegt. ${r['recalculate'] != null ? outcome(r) : ''}');
     if (r != null) pickedName = name;
@@ -129,6 +141,8 @@ extension _Data on App {
   }
 
   Future<void> _askColumn({int? at}) async {
+    // (What takes the workbook away is asked before the name.)
+    if (!await _freeHere()) return;
     final text = await host.ask('Neue Spalte: ihr Name. Mit »= Formel« dahinter ist sie berechnet (betrag = menge*preis); mit »: Typ« hat sie den Typ von Anfang an (sonst den des ersten Werts).', initial: _freshName());
     if (text != null && text.trim().isNotEmpty) await _addColumn(text, at: at);
   }
@@ -142,7 +156,6 @@ extension _Data on App {
   /// Makes a table from the table `source` as `spec` says, under a name that is asked
   /// for, and goes there.
   Future<void> _deriveNew(String suggested, Json spec) async {
-    if (!await _free()) return;
     // (A name as formulas write it, and one no table has: it is there at once, and a
     // double click on its tab gives it another.)
     final taken = {for (final t in tables) '${t['name']}'.toLowerCase()};
@@ -226,6 +239,10 @@ extension _Data on App {
         ? 'Anzahl'
         : '${v['name'] == v['column'] ? '' : '${v['name']}: '}${groupValues.where((g) => g.$1 == v['how']).firstOrNull?.$2 ?? v['how']} ${v['column']}';
     return [
+      // What it is made from is gone: it shows the rows it had, and says why.
+      if (t['failed'] != null) Parts(Lay.bar, [Words('Lässt sich nicht neu berechnen: ${plainly(t['failed'] as String)} Sie zeigt die Zeilen von vorher.', Tone.warn)]),
+      // Beside a workbook not calculated with the data of now: it reads values of before.
+      if (hasBook && info?['pending'] == true) Parts(Lay.bar, [const Words('Liest Werte, die auf die Mappe warten (»Mappe rechnen«).', Tone.warn)]),
       Parts(Lay.bar, [
         const Words('Auswertung aus', Tone.soft),
         Pick([for (final x in others) (x['name'] as String, x['name'] as String)], spec['source'] as String?, (v) => set({'source': v, 'join': null, 'group': null, 'values': null, 'filter': null, 'filter_text': null, 'sort': null}), hint: 'Tabelle …'),
@@ -466,7 +483,7 @@ extension _Data on App {
       final item = cells ? row['name'] as String : name;
       // What a cell holds, to type over: as it is written here (a number with its comma, a
       // date as 31.01.2026), so that what is read back is the value again.
-      final raw = calc ? '= ${meta['logic']}' : (value == null ? '' : value is num ? germanNumber(value) : value is bool ? shown(value) : value is String && RegExp(r'^(Date|Decimal)').hasMatch('${typeOf(meta)}') ? shownAs(value, typeOf(meta)) : '$value');
+      final raw = calc ? '= ${de(meta['logic'])}' : (value == null ? '' : value is num ? germanNumber(value) : value is bool ? shown(value) : value is String && RegExp(r'^(Date|Decimal)').hasMatch('${typeOf(meta)}') ? shownAs(value, typeOf(meta)) : '$value');
       if (tried != null && name == draft!.name && tried.containsKey(number)) {
         return Cell(shown(tried[number]), number: tried[number] is num, ground: Ground.preview, tip: 'Vorschau: Das ergäbe die Formel, die gerade getippt wird', tap: () => pick(item, except));
       }
@@ -478,7 +495,7 @@ extension _Data on App {
           null => null,
         },
         ground: except != null ? Ground.own : !logic ? Ground.plain : meta['state'] != 'kept' ? Ground.calc : stale ? Ground.stale : Ground.kept,
-        tip: logic && except == null && meta['state'] == 'kept' && stale ? 'Noch der Wert vor der Änderung: Diese Formel rechnet die Mappe (»Mappe rechnen«). = ${meta['logic']}' : except != null ? (except['logic'] != null ? 'Eigene Formel dieser Zeile: = ${except['logic']}' : 'Fester Wert in einer berechneten Spalte') : logic ? '= ${meta['logic']}' : meta['derived'] == true ? 'Ergibt sich aus ${spec?['source']}: dort ändern' : null,
+        tip: logic && except == null && meta['state'] == 'kept' && stale ? 'Noch der Wert vor der Änderung: Diese Formel rechnet die Mappe (»Mappe rechnen«). = ${de(meta['logic'])}' : except != null ? (except['logic'] != null ? 'Eigene Formel dieser Zeile: = ${de(except['logic'])}' : 'Fester Wert in einer berechneten Spalte') : logic ? '= ${de(meta['logic'])}' : meta['derived'] == true ? 'Ergibt sich aus ${spec?['source']}: dort ändern' : null,
         tap: () {
           pickedCell = (r, name);
           pick(item, except);
@@ -518,7 +535,7 @@ extension _Data on App {
       // An expression has the type it gives; a formula gives a number, shown as one of these.
       if (!built || c['expr'] != null || c['derived'] == true) return const [];
       Future<void> set(String to) async {
-        if (to.isEmpty || to == now || !await _free()) return;
+        if (to.isEmpty || to == now || !await _freeHere()) return;
         await _change('set_type', {'region': place.item, 'name': name, 'dtype': to}, (_) => 'Spalte $name ist jetzt $to.');
       }
 
@@ -613,11 +630,11 @@ extension _Data on App {
               else if (const ['List', 'Array'].contains(typeParts(typeOf(c)).$1))
                 Act(W.countAsColumn, id: 'count.as.column', () => _do(() => _addColumn('${name}_anzahl = pl.col("$name").list.len()')), tip: 'Eine berechnete Spalte ${name}_anzahl: wie viele Elemente die Liste jeder Zeile hat'),
             if (isLogic(c) && !made) Act(W.toData, id: 'to.data', () => _do(() => _setLogic(place.item!, name, '')), tip: 'Die Spalte behält ihre Werte und wird nicht mehr berechnet'),
-            if (!made) Act(W.left, id: 'left', k == 0 ? null : () => _do(() => _moveColumn(name, k - 1))),
-            if (!made) Act(W.right, id: 'right', k == n - 1 ? null : () => _do(() => _moveColumn(name, k + 1))),
+            Act(W.left, id: 'left', k == 0 ? null : () => _do(() => _moveColumn(name, k - 1))),
+            Act(W.right, id: 'right', k == n - 1 ? null : () => _do(() => _moveColumn(name, k + 1))),
             Act.line,
             Act(W.dropColumn, id: 'drop.column', () => _do(() async {
-              if (!await host.confirm('Die Spalte $name löschen?') || !await _free()) return;
+              if (!await host.confirm('Die Spalte $name löschen?') || !await _freeHere()) return;
               pickedName = null;
               await _change('drop_column', {'region': place.item, 'name': name}, (_) => 'Spalte $name gelöscht.');
             })),
@@ -741,7 +758,7 @@ extension _Data on App {
                 calc: logic,
                 ground: !logic ? Ground.plain : c['state'] == 'kept' ? Ground.kept : Ground.calc,
                 tip: logic
-                    ? '= ${c['logic']}${c['why'] != null ? '\nRechnet über die Excel-Mappe: ${reasonShown(c['why'])}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
+                    ? '= ${de(c['logic'])}${c['why'] != null ? '\nRechnet über die Excel-Mappe: ${reasonShown(c['why'])}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
                     : c['derived'] != true
                     // (The type as Polars names it, one step deeper.)
                     ? '${typeWords(typeOf(c)).isEmpty ? 'Daten' : 'Daten · ${typeWords(typeOf(c))}'}${'${typeOf(c) ?? ''}'.isEmpty || typeOf(c) == 'Null' ? '' : '\nIn Polars: ${typeOf(c)}'}'
@@ -785,7 +802,7 @@ extension _Data on App {
                 filter: cells && name == 'value' ? null : Entry(view.filter[name] ?? '', (text) => _review(() => view.filter[name] = text), hint: 'Filter', tip: 'Text enthält …, oder =, !=, <, <=, >, >= mit einem Wert, oder »leer«'),
               );
             }(),
-          if (built) Col('', fresh: true, tip: 'Neue Spalte: ihren Namen hier eintippen (mit »= Formel« dahinter eine berechnete), oder einen Wert in eine ihrer Zellen', sort: (_) {}, rename: (text) => _do(() => _addColumn(text))),
+          if (built) Col('', fresh: true, tip: 'Neue Spalte: ihren Namen hier eintippen (mit »= Formel« dahinter eine berechnete), oder einen Wert in eine ihrer Zellen${byNames ? '' : '. Danach arbeiten Sie ohne die Mappe weiter (es wird vorher gefragt).'}', sort: (_) {}, rename: (text) => _do(() => _addColumn(text))),
         ],
         rows: rows,
         fresh: spare,
@@ -876,13 +893,13 @@ extension _Data on App {
 
   Future<void> _renameColumn(String name, String to) async {
     to = to.trim();
-    if (to.isEmpty || to == name || !await _free()) return;
+    if (to.isEmpty || to == name || !await _freeHere()) return;
     if (pickedName == name) pickedName = to;
     await _change('rename_column', {'region': place.item, 'name': name, 'to': to}, (_) => 'Spalte $name heißt jetzt $to.');
   }
 
   Future<void> _moveColumn(String name, int at) async {
-    if (!await _free()) return;
+    if (!await _freeHere()) return;
     await _change('move_column', {'region': place.item, 'name': name, 'at': at}, (_) => 'Spalte $name verschoben.');
   }
 
@@ -916,20 +933,48 @@ extension _Data on App {
         if (first == null && c['logic'] != null && c['state'] == 'kept') first = (t['name'] as String, c);
       }
     }
+    // What the first run said of the workbook against what Excel stored in it.
+    final arrival = info!['arrival'] as Json?;
+    final same = (arrival?['same'] as num?)?.toInt() ?? 0, differ = (arrival?['different'] as num?)?.toInt() ?? 0;
+    final firstOff = list(arrival?['first_different']).firstOrNull;
+    final agreement = arrival == null
+        ? 'Noch nicht mit Excel verglichen.'
+        : differ == 0
+        ? (same == 0 ? 'Keine Formel zum Vergleichen.' : '${same == 1 ? 'Der berechnete Wert stimmt' : 'Alle ${germanNumber(same)} berechneten Werte stimmen'} mit Excel überein.')
+        : '${differ == 1 ? 'Ein Wert weicht' : '${germanNumber(differ)} Werte weichen'} von Excel ab.';
+    // What the file holds that is not shown here: it stays in the workbook.
+    final charts = (arrival?['charts'] as num?)?.toInt() ?? 0, pivots = (arrival?['pivots'] as num?)?.toInt() ?? 0, queries = (arrival?['queries'] as num?)?.toInt() ?? 0;
+    final kept = [
+      if (charts > 0) counted(charts, 'Diagramm', 'Diagramme'),
+      if (pivots > 0) counted(pivots, 'Pivot-Tabelle', 'Pivot-Tabellen'),
+      if (arrival?['macros'] == true) 'Makros',
+      if (queries > 0) counted(queries, 'Abfrage', 'Abfragen'),
+    ];
+    final functions = list(arrival?['functions']);
+    final unworked = functions.fold<int>(0, (n, f) => n + ((f['cells'] as num?)?.toInt() ?? 0));
+    final names = {for (final f in functions) '${f['why']}'.replaceFirst('function ', '').replaceAll(RegExp(r'^_XLFN\.(_XLWS\.)?'), '')}.join(', ');
     return [
       Parts(Lay.bar, [
         Words('Aus $file:', Tone.strong),
         Words(
-          '${counted(list(info!['tables']).length, 'Tabelle', 'Tabellen')}. ${progress(polars, all)}',
-          Tone.plain,
-          'Rechnet sofort: Die Formel rechnet hier mit, ohne Excel, mit demselben Ergebnis. Rechnet über die Excel-Mappe: Sie wird gerechnet, wie Excel es tut; das geschieht nach jeder Änderung von selbst, solange es schnell geht.',
+          agreement,
+          differ > 0 ? Tone.warn : Tone.plain,
+          '${counted(list(info!['tables']).length, 'Tabelle', 'Tabellen')}. ${progress(polars, all)} Verglichen werden die Werte, die Excel in der Datei gespeichert hat, mit denen, die hier gerechnet werden${arrival == null ? '' : ' (${germanNumber((arrival['not_compared'] as num?) ?? 0)} ohne gespeicherten Wert oder nicht gerechnet)'}.',
         ),
+        if (firstOff != null)
+          Act(W.show, id: 'show.off', () => _do(() async {
+            final at = '${firstOff['cell']}', sheet = at.contains('!') ? at.substring(0, at.lastIndexOf('!')) : null;
+            if (sheet != null) await _go(Place(place.store, Level.book, sheet));
+            say('$at: Excel hat ${shown(firstOff['excel'])}, hier ${shown(firstOff['here'])}.', error: true);
+          }), link: true, tip: 'Zur ersten Zelle, die abweicht'),
+        if (kept.isNotEmpty) Words('Die Mappe enthält ${kept.join(', ')}: Sie bleiben in der Mappe und kommen beim Speichern als Excel-Datei wieder mit.', Tone.soft),
+        if (unworked > 0) Words('${counted(unworked, 'Zelle benutzt', 'Zellen benutzen')} Funktionen, die hier nicht gerechnet werden ($names): Ihre Werte bleiben, wie Excel sie gespeichert hat.', Tone.soft),
         if (first case (final table, final c))
           Act(W.show, id: 'show', () => _do(() async {
             if (place.item != table) await _go(Place(place.store, Level.data, table));
             pickedName = c['name'] as String;
-            say('»${c['name']}« braucht die Mappe: ${reasonShown('${c['why'] ?? ''}'.split(':').first)}.');
-          }), link: true, tip: 'Zur ersten Formel, die die Mappe braucht, mit dem Grund'),
+            say('»${c['name']}« rechnet über die Excel-Mappe: ${reasonShown('${c['why'] ?? ''}'.split(':').first)}.');
+          }), link: true, tip: 'Zur ersten Formel, die über die Excel-Mappe rechnet, mit dem Grund'),
         const Gap(),
         Act(W.detach, id: 'detach', () => _do(_free), tip: 'Sagt zuerst, was aus den Formeln wird. Danach sind die Daten mit ihren Formeln das Dokument.'),
         Act(W.close, id: 'close', () {
@@ -955,7 +1000,7 @@ extension _Data on App {
     final reads = (meta['reads'] as List?) ?? const [];
     final own = pickedOwn;
     final failed = wrong != null && wrong!.item == place.item && wrong!.name == name ? wrong : null;
-    final stored = logic != null ? '= $logic' : '';
+    final stored = logic != null ? '= ${de(logic)}' : '';
     final typing = draft != null && draft!.item == place.item && draft!.name == name;
     return [
       Parts(Lay.formula, [
@@ -966,7 +1011,7 @@ extension _Data on App {
           typing: (text, cursor) => _typing(name, text, cursor, stored),
           put: _put,
           cancel: typing ? () => _drop(stored) : null,
-          hint: hasBook ? 'keine Formel (Daten) – eine Formel eintragen, z. B. = [@qty]*[@price]' : 'Daten – eine Formel eintragen, z. B. = menge*preis, = SUMIF(Andere[schlüssel], schlüssel, Andere[wert]) oder ein Polars-Ausdruck: pl.col("menge").cum_sum()',
+          hint: !byNames ? 'keine Formel (Daten) – eine Formel eintragen, z. B. = [@qty]*[@price]' : 'Daten – eine Formel eintragen, z. B. = menge*preis, = SUMMEWENN(Andere[schlüssel]; schlüssel; Andere[wert]) oder ein Polars-Ausdruck: pl.col("menge").cum_sum()',
           mono: true,
           wide: true,
           enterOnly: true,
@@ -980,7 +1025,7 @@ extension _Data on App {
           // While the workbook is current, what it calculates is as it should be: said
           // plainly; only what waits for it (data changed since) is a warning.
           if (meta['state'] == 'kept')
-            Words(!hasBook ? W.notCalculated : info?['pending'] == true ? W.waitsForBook : W.runsInBook, !hasBook || info?['pending'] == true ? Tone.badgeWarn : Tone.soft, reasonShown(meta['why']))
+            Words(byNames ? W.notCalculated : info?['pending'] == true ? W.waitsForBook : W.runsInBook, byNames || info?['pending'] == true ? Tone.badgeWarn : Tone.soft, reasonShown(meta['why']))
           else if (logic != null)
             const Words(W.runsHere, Tone.badgeOk, 'Wird aus den Daten allein berechnet, ohne die Mappe, mit demselben Ergebnis'),
           if (logic != null && hasBook)
@@ -990,7 +1035,7 @@ extension _Data on App {
               _changed();
             }), on: asPolars, tip: 'Zeigt unter der Formel, wie Polars sie schreibt (so steht sie im Programm)'),
           if (reads.isNotEmpty) Parts(Lay.line, [const Words('liest: ', Tone.soft), for (final r in reads) _reads('$r', tinted['$r'])]),
-          if (own != null) Words(own['logic'] != null ? 'diese Zeile: = ${own['logic']}' : 'diese Zeile: fester Wert', Tone.soft),
+          if (own != null) Words(own['logic'] != null ? 'diese Zeile: = ${de(own['logic'])}' : 'diese Zeile: fester Wert', Tone.soft),
         ],
       ]),
       if (!typing && failed != null) Parts(Lay.bar, [Words('Nicht übernommen: ${failed.why}', Tone.warn)]),
@@ -1016,7 +1061,7 @@ extension _Data on App {
   /// Gives a column or cell a formula (none: it is data again). What is wrong with a
   /// formula is said where it was typed, and the formula stays there.
   Future<void> _setLogic(String region, String name, String text) async {
-    final logic = text.trim().replaceFirst(RegExp(r'^='), '').trim();
+    final logic = en(text.trim().replaceFirst(RegExp(r'^='), '').trim());
     try {
       final r = await _api('set_logic', {'store': place.store, ..._seenOf(place.store), 'region': region, 'name': name, if (logic.isNotEmpty) 'logic': logic});
       wrong = null;

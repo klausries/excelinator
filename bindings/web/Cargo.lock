@@ -3895,6 +3895,7 @@ dependencies = [
  "serde_json",
  "xl-cells",
  "xl-formula",
+ "xl-opc",
 ]
 
 [[package]]

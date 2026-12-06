@@ -13,7 +13,9 @@ abstract final class W {
   static const undo = '↶ Rückgängig';
   static const redo = '↷ Wiederholen';
   static const run = 'Mappe rechnen';
-  static const toExcel = '⇩ Zurück nach Excel';
+  static const toExcel = 'Als Excel-Datei speichern …';
+  static const saved = 'Gespeichert';
+  static const sample = 'Beispielmappe öffnen';
   static const card = 'Spalte';
   static const history = 'Verlauf';
   static const start = 'Start';
@@ -118,6 +120,7 @@ abstract final class W {
     'not_utf8': (a) => '${a.first} ist nicht als UTF-8 gespeichert: in Excel als »CSV UTF-8« speichern.',
     'by_address': (a) => 'Die Formel liest Zellen nach ihrer Adresse (${a.first}): Daten haben keine Zellen, nur Spalten und benannte Werte.',
     'regions_change': (a) => 'Nicht geändert: Mit diesen Daten wäre die Mappe anders gebaut (eine Tabelle stieße an das, was neben oder unter ihr steht). Die Tabelle anders lang machen oder in der Mappe Platz schaffen.',
+    'derive_cells': (a) => '»${a.first}« sind Einzelwerte, keine Zeilen: Eine Auswertung entsteht aus einer Tabelle.',
     'damaged_step': (a) => 'Der Stand vor »${a.first}« lässt sich nicht zurückholen: Ein anderes Programm hat in die Dateien geschrieben.',
   };
 

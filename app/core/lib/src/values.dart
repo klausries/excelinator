@@ -417,3 +417,69 @@ String filterExpr(String text, List<String> columns) {
 String _quoted(String text) => '"${text.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
 
 String kindOf(Object? kind) => kinds[kind] ?? '$kind';
+
+/// A formula as Excel in German writes it, from the form it is kept in (`SUMIF(a,b)`,
+/// `0.5`): the German names of [german] (English to German), `;` between arguments, a
+/// decimal comma. Names in brackets (`Sales[qty]`), in quotes and of sheets stay.
+String formulaGerman(String f, Map<String, String> german) => _formula(f, german, toGerman: true);
+
+/// A formula typed as Excel in German writes it, in the form it is kept in: the English
+/// names, `,` between arguments, a decimal point. One typed without `;` is taken as it is
+/// written (`ROUND(a,2)`), but for the names.
+String formulaEnglish(String f, Map<String, String> german) => _formula(f, {for (final e in german.entries) e.value: e.key}, toGerman: false, german: f.contains(';'));
+
+String _formula(String f, Map<String, String> names, {required bool toGerman, bool german = true}) {
+  final out = StringBuffer();
+  final upper = {for (final e in names.entries) e.key.toUpperCase(): e.value};
+  var i = 0;
+  bool word(String c) => RegExp(r'[A-Za-z0-9_.$ÄÖÜäöüß]').hasMatch(c);
+  while (i < f.length) {
+    final c = f[i];
+    // Texts, names of sheets and what is in brackets stay as they are.
+    if (c == '"' || c == "'") {
+      var j = i + 1;
+      while (j < f.length && (f[j] != c || (j + 1 < f.length && f[j + 1] == c && (j++ > 0)))) {
+        j++;
+      }
+      out.write(f.substring(i, (j + 1).clamp(0, f.length)));
+      i = j + 1;
+      continue;
+    }
+    if (c == '[') {
+      var depth = 0, j = i;
+      for (; j < f.length; j++) {
+        if (f[j] == '[') depth++;
+        if (f[j] == ']' && --depth == 0) break;
+      }
+      out.write(f.substring(i, (j + 1).clamp(0, f.length)));
+      i = j + 1;
+      continue;
+    }
+    // A number standing for itself: its decimal mark.
+    if (RegExp(r'[0-9]').hasMatch(c) && (i == 0 || !word(f[i - 1]))) {
+      final m = RegExp(toGerman ? r'^\d+(\.\d+)?([eE][-+]?\d+)?' : (german ? r'^\d+(,\d+)?([eE][-+]?\d+)?' : r'^\d+(\.\d+)?([eE][-+]?\d+)?')).firstMatch(f.substring(i))!;
+      final n = m[0]!;
+      out.write(toGerman ? n.replaceFirst('.', ',') : n.replaceFirst(',', '.'));
+      i += n.length;
+      continue;
+    }
+    // A name: a function's where a bracket follows.
+    if (RegExp(r'[A-Za-zÄÖÜäöüß_]').hasMatch(c) && (i == 0 || !word(f[i - 1]))) {
+      final m = RegExp(r'^[A-Za-z0-9_.ÄÖÜäöüß]+').firstMatch(f.substring(i))!;
+      final name = m[0]!;
+      final next = i + name.length < f.length ? f[i + name.length] : '';
+      out.write(next == '(' ? (upper[name.toUpperCase()] ?? name) : name);
+      i += name.length;
+      continue;
+    }
+    if (toGerman && c == ',') {
+      out.write(';');
+    } else if (!toGerman && german && c == ';') {
+      out.write(',');
+    } else {
+      out.write(c);
+    }
+    i++;
+  }
+  return out.toString();
+}

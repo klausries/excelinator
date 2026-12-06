@@ -56,7 +56,7 @@ Proposal? propose(String text, int cursor, Known w) {
     final columns = open[1] == null ? w.own : w.tables[table] ?? const <String>[];
     return of(cursor - open[2]!.length, _starting(columns.map((c) => (c, '$c]', table == null ? 'Spalte' : 'Spalte von $table')), open[2]!));
   }
-  final word = RegExp(r'[A-Za-z_][A-Za-z0-9_.]*$').firstMatch(before);
+  final word = RegExp(r'[A-Za-zÄÖÜäöüß_][A-Za-z0-9_.ÄÖÜäöüß]*$').firstMatch(before);
   if (word == null) return null;
   // (Not inside a text of the formula.)
   if ('"'.allMatches(before).length.isOdd) return null;

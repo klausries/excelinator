@@ -249,6 +249,14 @@ impl xl_engine::store::Backend for Polars {
         }
         let mut df = lf.collect().map_err(|e| e.to_string())?;
         let made: Vec<String> = df.get_column_names().iter().map(|n| n.to_string()).collect();
+        // A type given here to a column it is made of stays its type.
+        let casts: Vec<(String, String)> = noted["columns"].as_array().into_iter().flatten().filter(|c| c["derived"] == true).filter_map(|c| Some((c["name"].as_str()?.to_string(), c["cast"].as_str()?.to_string()))).collect();
+        for (name, to) in &casts {
+            if let Ok(c) = df.column(name) {
+                let cast = c.cast(&types::type_of(to)?).map_err(|e| format!("{name} as {to}: {e}"))?;
+                df.with_column(cast).map_err(|e| e.to_string())?;
+            }
+        }
 
         // What the table had before: whether it is another now, and its calculated
         // columns, which stay (with their values while the rows are as many).
@@ -266,6 +274,9 @@ impl xl_engine::store::Backend for Polars {
             if !types::is_plain(&dtype) {
                 entry["polars"] = json!(types::type_text(&dtype));
             }
+            if let Some((_, to)) = casts.iter().find(|(n, _)| n == name) {
+                entry["cast"] = json!(to);
+            }
             columns.push(entry);
         }
         for c in noted["columns"].as_array().into_iter().flatten().filter(|c| c["derived"] != true) {
@@ -276,6 +287,13 @@ impl xl_engine::store::Backend for Polars {
             let kept = old.as_ref().and_then(|o| o.column(name).ok()).filter(|_| old.as_ref().is_some_and(|o| o.height() == df.height())).cloned();
             df.with_column(kept.unwrap_or_else(|| Column::full_null(name.into(), df.height(), &DataType::Null))).map_err(|e| e.to_string())?;
             columns.push(c.clone());
+        }
+        // The columns in the order they were put in here (what is new: at the end).
+        if let Some(order) = noted["order"].as_array().cloned() {
+            let at = |name: &str| order.iter().position(|o| o == name).unwrap_or(usize::MAX);
+            columns.sort_by_key(|c| at(c["name"].as_str().unwrap_or_default()));
+            let names: Vec<String> = columns.iter().filter_map(|c| c["name"].as_str().map(str::to_string)).collect();
+            df = df.select(names).map_err(|e| e.to_string())?;
         }
         noted["columns"] = J::Array(columns);
         // Written where the table or what its file says of it (how it is made) is another.

@@ -142,7 +142,7 @@ extension Assist on App {
       final asked = index.take(App.pageRows).toList();
       ({String text, Map<int, dynamic>? values, String? why}) got;
       try {
-        final r = await backend.call('preview', {'store': place.store, 'region': d.item, 'name': d.name, 'logic': d.text.trim().replaceFirst(RegExp(r'^='), '').trim(), 'rows': asked});
+        final r = await backend.call('preview', {'store': place.store, 'region': d.item, 'name': d.name, 'logic': en(d.text.trim().replaceFirst(RegExp(r'^='), '').trim()), 'rows': asked});
         final values = r['values'] as List?;
         got = (text: d.text, values: values == null ? null : {for (final (k, v) in values.indexed) asked.elementAtOrNull(k) ?? k: v}, why: null);
       } catch (e) {
@@ -159,7 +159,7 @@ extension Assist on App {
   /// else (and with a workbook), as a Polars column in a Polars expression.
   String _named(String column, String formula) {
     if (RegExp(r'^=?\s*\(?pl\.').hasMatch(formula.trimLeft())) return 'pl.col("$column")';
-    return !hasBook && RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(column) && !RegExp(r'^[A-Za-z]{1,3}\d+$').hasMatch(column) ? column : '[@[$column]]';
+    return byNames && RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(column) && !RegExp(r'^[A-Za-z]{1,3}\d+$').hasMatch(column) ? column : '[@[$column]]';
   }
 
   /// Writes a column into the formula being typed, where the cursor is.

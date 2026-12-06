@@ -75,19 +75,19 @@ extension _Model on App {
               final logic = c['logic'] as String?;
               final differs = list(t['differs']).where((d) => d['column'] == c['name']).firstOrNull;
               final exceptions = list(c['exceptions']);
-              final shownLogic = logic != null ? '= $logic' : '';
+              final shownLogic = logic != null ? '= ${de(logic)}' : '';
               return ListRow([
                 Parts(Lay.line, [Words(c['name'] as String), if (c['cell'] != null) Words('${c['cell']}', Tone.soft)]),
                 Words('${c['dtype'] ?? ''}'),
                 Parts(Lay.lines, [
                   if (stack && c['name'] == 'sheet') Words(shownLogic, Tone.mono) else Entry(shownLogic, (text) => text == shownLogic ? null : _do(() => _setLogic(name, c['name'] as String, text)), hint: 'Daten', mono: true, wide: true),
                   if (differs != null)
-                    Words('nicht in jedem Blatt gleich: ${[for (final (i, l) in (differs['logic'] as List).indexed) '${members[i]['sheet']}: ${l != null ? '= $l' : 'Daten'}'].join(' · ')}', Tone.warn),
+                    Words('nicht in jedem Blatt gleich: ${[for (final (i, l) in (differs['logic'] as List).indexed) '${members[i]['sheet']}: ${l != null ? '= ${de(l)}' : 'Daten'}'].join(' · ')}', Tone.warn),
                 ]),
                 if (logic == null) const Words('Daten') else if (c['state'] == 'kept') Words(W.runsInBook, info?['pending'] == true ? Tone.badgeWarn : Tone.soft, reasonShown(c['why'])) else const Words(W.runsHere, Tone.badgeOk, 'Wird aus den Daten allein berechnet, ohne die Mappe, mit demselben Ergebnis'),
                 Parts(Lay.line, [for (final r in (c['reads'] as List?) ?? const []) _reads('$r')]),
                 Parts(Lay.lines, [
-                  for (final e in exceptions.take(8)) Words('Zeile ${(e['row'] as int) + 1}: ${e['logic'] != null ? '= ${e['logic']}' : 'fester Wert'}'),
+                  for (final e in exceptions.take(8)) Words('Zeile ${(e['row'] as int) + 1}: ${e['logic'] != null ? '= ${de(e['logic'])}' : 'fester Wert'}'),
                   if (exceptions.length > 8) Words('… und ${exceptions.length - 8} weitere'),
                 ]),
               ]);

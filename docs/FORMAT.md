@@ -12,7 +12,7 @@ own.
 
 | Folder | Holds | Tables |
 |---|---|---|
-| made from a workbook | `model.json`, `workbook.xlsx`, `notes.json`, `data/` | `data/*.parquet` |
+| made from a workbook | `model.json`, `workbook.xlsx`, `notes.json`, `data/` | `data/*.parquet` (the workbook's regions, and the tables made from them: analyses) |
 | data alone (opened from CSV or Parquet, made in the app, or a workbook's data that went on without it) | the Parquet files themselves | `*.parquet` in the folder |
 
 Read the tables there and only there. Never read the folder recursively: `.undo/`
@@ -43,7 +43,7 @@ of its own, "files from outside").
 |---|---|
 | `version` | 1: from a workbook (with `sheet`, `ref`, `source`); 2: data alone |
 | `region` | the table's name |
-| `kind` | `table`, `block` or `cells` (single values) |
+| `kind` | `table`, `block`, `cells` (single values) or `derived` (a table made from others: an analysis) |
 | `form` | `"rows"` for single values: the file has a row per value |
 | `columns` | each column (of single values: each value) with `name` and `dtype` |
 | `columns[].formula`, `logic` | the formula as the workbook has it, and as written with names |
@@ -54,7 +54,10 @@ of its own, "files from outside").
 | `columns[].polars` | the column's own type, where it is not one of the nine kinds (`Int16`, `Decimal(10, 2)`, `List(String)`) |
 | `columns[].expr` | a column written as an expression of Polars (`pl.col("a").rolling_mean(3)`) |
 | `columns[].baked`, `reads`, `seen` | a plan that holds values of the data: what it read, and a mark of the values it was made from |
-| `derived` | a table made from others: how (`source`, `join`, `filter`, `group`, `values`, `sort`) |
+| `derived` | a table made from others: how (`source`, `join`, `filter`, `group`, `values`, `sort`); its note is of version 2 also beside a workbook, which it does not go into |
+| `failed` | of a table made from others: why it could not be made anew (what it is made from is gone); it keeps the rows it had |
+| `order` | of a table made from others: the order its columns were put in |
+| `columns[].derived`, `cast` | a column a table is made of, and the type it was given (it is cast to it each time) |
 | `plans` | the plans the columns name |
 
 Keys a reader does not know are to be left alone: later versions only add keys
@@ -81,7 +84,8 @@ A group of single values (`kind` `cells`, `form` `rows`) is a file with a row pe
 |---|---|---|
 | `model.json` | the regions of the workbook, their logic (a store made from a workbook) | read |
 | `workbook.xlsx` | the workbook, the form the data goes back into | read |
-| `notes.json` | the notes of all files once more (for a file that lost its note) | read |
+| `notes.json` | the notes of the workbook's regions once more (for a file that lost its note) | read |
+| `arrival.json` | what the first run said of the workbook: values that agree with what Excel stored, those that do not, charts, pivot tables, macros, queries in the file | read |
 | `views.json`, `layout.json` | views kept and how the app lays tables out | none |
 | `.pending` | the workbook is not calculated with the data of now | none |
 | `.undo/` | the history: states kept, `.lock`, `.version` | private |

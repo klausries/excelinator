@@ -550,6 +550,11 @@ def derive(spec, sources, path, key, note):
         raise ValueError(str(e).splitlines()[0]) from None
 
     made = list(df.columns)
+    # A type given here to a column it is made of stays its type.
+    casts = {c["name"]: c["cast"] for c in noted.get("columns") or [] if c.get("derived") and c.get("cast")}
+    for name, to in casts.items():
+        if name in made:
+            df = df.with_columns(pl.col(name).cast(type_of(to), strict=False))
     old = pl.read_parquet(path) if os.path.exists(path) else None
     same = old is not None and old.height == df.height and all(n in old.columns and old[n].dtype == df[n].dtype and old[n].equals(df[n], null_equal=True) for n in made)
     columns = []
@@ -558,6 +563,8 @@ def derive(spec, sources, path, key, note):
         entry = {"name": name, "dtype": _kind(d), "derived": True}
         if type_text(d) not in _PLAIN:
             entry["polars"] = type_text(d)
+        if name in casts:
+            entry["cast"] = casts[name]
         columns.append(entry)
     for c in noted.get("columns") or []:
         if c.get("derived"):
@@ -568,6 +575,11 @@ def derive(spec, sources, path, key, note):
         kept = old[name] if old is not None and name in old.columns and old.height == df.height else pl.Series(name, [None] * df.height, dtype=pl.Null)
         df = df.with_columns(kept.alias(name))
         columns.append(c)
+    # The columns in the order they were put in here (what is new: at the end).
+    if noted.get("order"):
+        at = {n: i for i, n in enumerate(noted["order"])}
+        columns.sort(key=lambda c: at.get(c["name"], len(at)))
+        df = df.select([c["name"] for c in columns])
     noted["columns"] = columns
     now = json.dumps(noted, separators=(",", ":"), ensure_ascii=False)
     # Written where the table or what its file says of it (how it is made) is another.

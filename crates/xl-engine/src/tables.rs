@@ -31,6 +31,33 @@ fn file(dir: &Path, table: &str) -> PathBuf {
     if data.is_dir() { data } else { dir.to_path_buf() }.join(format!("{table}.parquet"))
 }
 
+/// Whether the store of `dir` has its workbook: its tables are the workbook's then, and
+/// only tables made from others (analyses) are changed here.
+fn with_book(dir: &Path) -> bool {
+    store::paths(dir).1.exists()
+}
+
+/// Refuses a change of the table of `note` where the workbook says what it is (a store
+/// with its workbook): only a table made from others is changed beside it.
+fn changeable(dir: &Path, note: &J) -> Result<(), String> {
+    match with_book(dir) && !note["derived"].is_object() {
+        true => Err(crate::said::said("has_workbook", &[], "this data has its workbook, which says what its tables and columns are: change them there (the workbook level), or let the data go on without the workbook (detach)")),
+        false => Ok(()),
+    }
+}
+
+/// Whether `table` of `dir` is made from others (an analysis): it can be changed beside a
+/// workbook.
+pub fn is_derived(b: &dyn Backend, dir: &Path, table: &str) -> bool {
+    store::noted_files(b, dir).unwrap_or_default().iter().any(|(_, n)| n["region"] == table && n["derived"].is_object())
+}
+
+/// What follows a change of a table: all that is calculated in the directory, or with a
+/// workbook only the tables made from others (the workbook's are as `run` left them).
+fn settle(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
+    if with_book(dir) { rederive(b, dir) } else { recalculate(b, dir) }
+}
+
 /// The functions of Excel a formula is most often written with, for an editor that
 /// proposes them (the engine reads more; what it cannot translate it says).
 pub const FUNCTIONS: &[&str] = &[
@@ -40,10 +67,55 @@ pub const FUNCTIONS: &[&str] = &[
     "SUBTOTAL", "SUM", "SUMIF", "SUMIFS", "SUMPRODUCT", "TEXT", "TRIM", "TRUNC", "UPPER", "VALUE", "VAR", "VLOOKUP", "WEEKDAY", "WORKDAY", "XIRR", "XNPV", "YEAR", "YEARFRAC",
 ];
 
+/// The functions of Excel by their German names, as Excel in German writes them: what a
+/// person types and reads there is taken and shown so by the app (the formulas are kept
+/// with the English names, which agents and the engine read). Every one of
+/// [`FUNCTIONS`] is here (a test holds that), and the frequent others.
+pub const GERMAN: &[(&str, &str)] = &[
+    ("ABS", "ABS"), ("AND", "UND"), ("AVERAGE", "MITTELWERT"), ("AVERAGEA", "MITTELWERTA"), ("AVERAGEIF", "MITTELWERTWENN"), ("AVERAGEIFS", "MITTELWERTWENNS"),
+    ("CEILING", "OBERGRENZE"), ("CHAR", "ZEICHEN"), ("CHOOSE", "WAHL"), ("CLEAN", "SÄUBERN"), ("CODE", "CODE"), ("COLUMN", "SPALTE"), ("COLUMNS", "SPALTEN"),
+    ("COMBIN", "KOMBINATIONEN"), ("CONCAT", "TEXTKETTE"), ("CONCATENATE", "VERKETTEN"), ("CORREL", "KORREL"), ("COUNT", "ANZAHL"), ("COUNTA", "ANZAHL2"),
+    ("COUNTBLANK", "ANZAHLLEEREZELLEN"), ("COUNTIF", "ZÄHLENWENN"), ("COUNTIFS", "ZÄHLENWENNS"), ("DATE", "DATUM"), ("DATEVALUE", "DATWERT"), ("DAY", "TAG"),
+    ("DAYS", "TAGE"), ("DAYS360", "TAGE360"), ("EDATE", "EDATUM"), ("EOMONTH", "MONATSENDE"), ("EVEN", "GERADE"), ("EXACT", "IDENTISCH"), ("EXP", "EXP"),
+    ("FACT", "FAKULTÄT"), ("FALSE", "FALSCH"), ("FILTER", "FILTER"), ("FIND", "FINDEN"), ("FIXED", "FEST"), ("FLOOR", "UNTERGRENZE"), ("FV", "ZW"),
+    ("HLOOKUP", "WVERWEIS"), ("HOUR", "STUNDE"), ("HYPERLINK", "HYPERLINK"), ("IF", "WENN"), ("IFERROR", "WENNFEHLER"), ("IFNA", "WENNNV"), ("IFS", "WENNS"),
+    ("INDEX", "INDEX"), ("INDIRECT", "INDIREKT"), ("INT", "GANZZAHL"), ("IPMT", "ZINSZ"), ("IRR", "IKV"), ("ISBLANK", "ISTLEER"), ("ISERR", "ISTFEHL"),
+    ("ISERROR", "ISTFEHLER"), ("ISEVEN", "ISTGERADE"), ("ISLOGICAL", "ISTLOG"), ("ISNA", "ISTNV"), ("ISNUMBER", "ISTZAHL"), ("ISODD", "ISTUNGERADE"),
+    ("ISTEXT", "ISTTEXT"), ("LARGE", "KGRÖSSTE"), ("LEFT", "LINKS"), ("LEN", "LÄNGE"), ("LET", "LET"), ("LN", "LN"), ("LOG", "LOG"), ("LOG10", "LOG10"),
+    ("LOOKUP", "VERWEIS"), ("LOWER", "KLEIN"), ("MATCH", "VERGLEICH"), ("MAX", "MAX"), ("MAXA", "MAXA"), ("MAXIFS", "MAXWENNS"), ("MEDIAN", "MEDIAN"),
+    ("MID", "TEIL"), ("MIN", "MIN"), ("MINA", "MINA"), ("MINIFS", "MINWENNS"), ("MINUTE", "MINUTE"), ("MOD", "REST"), ("MODE", "MODALWERT"), ("MONTH", "MONAT"),
+    ("MROUND", "VRUNDEN"), ("NA", "NV"), ("NETWORKDAYS", "NETTOARBEITSTAGE"), ("NOT", "NICHT"), ("NOW", "JETZT"), ("NPER", "ZZR"), ("NPV", "NBW"), ("ODD", "UNGERADE"),
+    ("OFFSET", "BEREICH.VERSCHIEBEN"), ("OR", "ODER"), ("PERCENTILE", "QUANTIL"), ("PI", "PI"), ("PMT", "RMZ"), ("POWER", "POTENZ"), ("PPMT", "KAPZ"),
+    ("PRODUCT", "PRODUKT"), ("PROPER", "GROSS2"), ("PV", "BW"), ("QUOTIENT", "QUOTIENT"), ("RAND", "ZUFALLSZAHL"), ("RANDBETWEEN", "ZUFALLSBEREICH"), ("RANK", "RANG"),
+    ("RATE", "ZINS"), ("REPLACE", "ERSETZEN"), ("REPT", "WIEDERHOLEN"), ("RIGHT", "RECHTS"), ("ROUND", "RUNDEN"), ("ROUNDDOWN", "ABRUNDEN"), ("ROUNDUP", "AUFRUNDEN"),
+    ("ROW", "ZEILE"), ("ROWS", "ZEILEN"), ("SEARCH", "SUCHEN"), ("SECOND", "SEKUNDE"), ("SEQUENCE", "SEQUENZ"), ("SIGN", "VORZEICHEN"), ("SMALL", "KKLEINSTE"),
+    ("SORT", "SORTIEREN"), ("SQRT", "WURZEL"), ("STDEV", "STABW"), ("STDEVP", "STABWN"), ("SUBSTITUTE", "WECHSELN"), ("SUBTOTAL", "TEILERGEBNIS"), ("SUM", "SUMME"),
+    ("SUMIF", "SUMMEWENN"), ("SUMIFS", "SUMMEWENNS"), ("SUMPRODUCT", "SUMMENPRODUKT"), ("SWITCH", "ERSTERWERT"), ("TEXT", "TEXT"), ("TEXTJOIN", "TEXTVERKETTEN"),
+    ("TIME", "ZEIT"), ("TODAY", "HEUTE"), ("TRIM", "GLÄTTEN"), ("TRUE", "WAHR"), ("TRUNC", "KÜRZEN"), ("UNIQUE", "EINDEUTIG"), ("UPPER", "GROSS"), ("VALUE", "WERT"),
+    ("VAR", "VARIANZ"), ("VARP", "VARIANZEN"), ("VLOOKUP", "SVERWEIS"), ("WEEKDAY", "WOCHENTAG"), ("WEEKNUM", "KALENDERWOCHE"), ("WORKDAY", "ARBEITSTAG"),
+    ("XIRR", "XINTZINSFUSS"), ("XLOOKUP", "XVERWEIS"), ("XMATCH", "XVERGLEICH"), ("XNPV", "XKAPITALWERT"), ("YEAR", "JAHR"), ("YEARFRAC", "BRTEILJAHRE"),
+];
+
+#[cfg(test)]
+mod german {
+    #[test]
+    fn every_function_offered_has_its_german_name_and_each_name_one_function() {
+        for f in super::FUNCTIONS {
+            assert!(super::GERMAN.iter().any(|(en, _)| en == f), "no German name for {f}");
+        }
+        let mut de: Vec<&str> = super::GERMAN.iter().map(|(_, d)| *d).collect();
+        de.sort();
+        let n = de.len();
+        de.dedup();
+        assert_eq!(de.len(), n, "a German name twice");
+    }
+}
+
 /// Whether a new table of `dir` can have the name: there is none of it, and formulas
 /// can write it as it is.
 fn free_name(b: &dyn Backend, dir: &Path, name: &str) -> Result<(), String> {
-    if store::noted_files(b, dir).unwrap_or_default().iter().any(|(_, n)| n["region"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(name))) || file(dir, name).exists() {
+    let stacks = store::stacks(dir).unwrap_or_default();
+    if store::noted_files(b, dir).unwrap_or_default().iter().any(|(_, n)| n["region"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(name))) || file(dir, name).exists() || stacks.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
         return Err(crate::said::said("table_exists", &[name], format!("there is a table {name:?} already")));
     }
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') || name.starts_with(|c: char| c.is_ascii_digit()) {
@@ -369,6 +441,11 @@ pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recal
     if spec["source"].as_str().is_none() {
         return Err("a table made from another needs `source`: the table it is made from".into());
     }
+    for s in &sources {
+        if files[table_at(&files, s)?].1["kind"] == "cells" {
+            return Err(crate::said::said("derive_cells", &[s], format!("{s:?} holds single values, no rows: a table is made from a table")));
+        }
+    }
     // No circle: none of the tables it is made from is made from it.
     let (mut todo, mut met) = (sources.clone(), std::collections::HashSet::new());
     while let Some(t) = todo.pop() {
@@ -389,8 +466,9 @@ pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recal
     };
     note["derived"] = spec.clone();
     note["seen"] = json!(seen_sources(&read_all(b, &files)?, spec));
+    note.as_object_mut().map(|o| o.remove("failed"));
     b.derive(&spec.to_string(), &source_files(&files, spec)?, &path, &note.to_string())?;
-    recalculate(b, dir)
+    settle(b, dir)
 }
 
 /// The tables made from `table` (from its `column`, if one is named).
@@ -488,13 +566,30 @@ fn noted(note: &mut J, mut entry: J, plan: Option<J>) {
 /// data it was made from (a table it looks up in) is made anew where that data is
 /// another now, until nothing changes any more.
 pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
+    recalculating(b, dir, false)
+}
+
+/// Beside a workbook: the tables made from others made anew where what they are made from
+/// is another now, and their own calculated columns; the workbook's tables stay as they
+/// are (`run` made them). A table that cannot be made any more (what it is made from is
+/// gone) keeps its rows and says why (`failed` in its note); the others go on.
+pub fn rederive(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
+    recalculating(b, dir, true)
+}
+
+fn recalculating(b: &dyn Backend, dir: &Path, derived_only: bool) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
+    if derived_only && !files.iter().any(|(_, n)| n["derived"].is_object()) {
+        return Ok(Recalculation::default());
+    }
+    let ours = |n: &J| !derived_only || n["derived"].is_object();
     let mut rounds = 0;
     loop {
-        let report = store::recalculate_files(b, &files)?;
+        let report = store::recalculate_files_where(b, &files, &ours)?;
         let items = read_all(b, &files)?;
         let mut changed = false;
-        for k in 0..files.len() {
+        let mine: Vec<usize> = (0..files.len()).filter(|&k| ours(&files[k].1)).collect();
+        for k in mine {
             let table = files[k].1["region"].as_str().unwrap_or_default().to_string();
             let baked: Vec<J> = files[k].1["columns"].as_array().into_iter().flatten().filter(|c| c["baked"] == true).cloned().collect();
             for c in baked {
@@ -520,7 +615,7 @@ pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String>
             }
         }
         if changed {
-            for ((path, note), (_, frame)) in files.iter().zip(&items) {
+            for ((path, note), (_, frame)) in files.iter().zip(&items).filter(|((_, n), _)| ours(n)) {
                 store::write_parquet(b, path, frame, Some(note))?;
             }
         }
@@ -537,13 +632,21 @@ pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String>
                 continue;
             }
             files[k].1["seen"] = json!(now);
-            let (_, noted) = b.derive(&spec.to_string(), &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
-            files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?;
+            files[k].1.as_object_mut().map(|o| o.remove("failed"));
+            let made = source_files(&files, &spec).and_then(|sources| b.derive(&spec.to_string(), &sources, &files[k].0, &files[k].1.to_string()));
+            match made {
+                Ok((_, noted)) => files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?,
+                // It keeps the rows it has and says why; the rest is calculated on.
+                Err(why) => {
+                    files[k].1["failed"] = json!(why);
+                    store::write_parquet(b, &files[k].0, &items[k].1, Some(&files[k].1))?;
+                }
+            }
             moved = true;
         }
         // The columns written as expressions of the backend (Polars), on the files as
         // they are now; what reads them is calculated in the next round.
-        for (path, note) in files.iter_mut() {
+        for (path, note) in files.iter_mut().filter(|(_, n)| ours(n)) {
             let written: Vec<(String, String)> = note["columns"].as_array().into_iter().flatten().filter_map(|c| Some((c["name"].as_str()?.to_string(), c["expr"].as_str()?.to_string()))).collect();
             if !written.is_empty() {
                 let (other, now) = b.expressions(path, &written, &note.to_string())?;
@@ -567,6 +670,7 @@ pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String>
 pub fn set_formula(b: &dyn Backend, dir: &Path, table: &str, column: &str, formula: Option<&str>) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let at = files.iter().position(|(_, n)| n["region"] == table).ok_or_else(|| crate::said::said("no_table", &[table], format!("no table named {table:?}; the tables are {:?}", files.iter().filter_map(|(_, n)| n["region"].as_str()).collect::<Vec<_>>())))?;
+    changeable(dir, &files[at].1)?;
     not_derived(&files[at].1, table, Some(column))?;
     let mut frame = store::read_parquet(b, &files[at].0)?;
     match formula.map(|f| f.trim().trim_start_matches('=').trim()) {
@@ -579,7 +683,7 @@ pub fn set_formula(b: &dyn Backend, dir: &Path, table: &str, column: &str, formu
             }
             store::write_parquet(b, &files[at].0, &frame, Some(&files[at].1))?;
             // What cannot be worked out leaves the table as it was.
-            return recalculate(b, dir).inspect_err(|_| {
+            return settle(b, dir).inspect_err(|_| {
                 let _ = store::read_parquet(b, &files[at].0).map(|mut f| {
                     if !kept["columns"].as_array().into_iter().flatten().any(|c| c["name"] == column) {
                         f.columns.retain(|c| c.name != column);
@@ -601,7 +705,7 @@ pub fn set_formula(b: &dyn Backend, dir: &Path, table: &str, column: &str, formu
         }
     }
     store::write_parquet(b, &files[at].0, &frame, Some(&files[at].1))?;
-    recalculate(b, dir)
+    settle(b, dir)
 }
 
 /// A formula in which the names that read as addresses of cells (`c2`, `ab12`) are
@@ -725,6 +829,7 @@ fn table_at(files: &[(PathBuf, J)], table: &str) -> Result<usize, String> {
 pub fn add_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &str) -> Result<(), String> {
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
+    changeable(dir, &files[at].1)?;
     not_derived(&files[at].1, table, None)?;
     let mut frame = store::read_parquet(b, &files[at].0)?;
     if column.trim().is_empty() || frame.column(column).is_some() {
@@ -751,7 +856,16 @@ pub fn add_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype:
 pub fn set_type(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
-    not_derived(&files[at].1, table, Some(column))?;
+    changeable(dir, &files[at].1)?;
+    let made = files[at].1["columns"].as_array().into_iter().flatten().any(|c| c["name"] == column && c["derived"] == true);
+    if made {
+        // A column a table is made of: the type is given each time it is made.
+        let entry = files[at].1["columns"].as_array_mut().into_iter().flatten().find(|c| c["name"] == column).ok_or("no such column")?;
+        entry["cast"] = json!(dtype);
+        files[at].1.as_object_mut().map(|o| o.remove("seen"));
+        store::write_parquet(b, &files[at].0, &store::read_parquet(b, &files[at].0)?, Some(&files[at].1))?;
+        return settle(b, dir);
+    }
     let entry = files[at].1["columns"].as_array_mut().into_iter().flatten().find(|c| c["name"] == column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?;
     if entry["expr"].is_string() {
         return Err(format!("{table}[{column}] is a Polars expression: its type is what the expression gives (a cast in it gives another)"));
@@ -776,13 +890,14 @@ pub fn set_type(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &
         false => entry["polars"] = json!(dtype),
     }
     b.retype(&files[at].0, column, dtype, &files[at].1.to_string())?;
-    recalculate(b, dir)
+    settle(b, dir)
 }
 
 /// Take a column out of a table. Not while a formula names it.
 pub fn drop_column(b: &dyn Backend, dir: &Path, table: &str, column: &str) -> Result<(), String> {
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
+    changeable(dir, &files[at].1)?;
     not_derived(&files[at].1, table, Some(column))?;
     let read_by = readers(&files, table, Some(column));
     if !read_by.is_empty() {
@@ -810,6 +925,7 @@ pub fn drop_column(b: &dyn Backend, dir: &Path, table: &str, column: &str) -> Re
 pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to: &str) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
+    changeable(dir, &files[at].1)?;
     not_derived(&files[at].1, table, Some(column))?;
     let mut frame = store::read_parquet(b, &files[at].0)?;
     if to.trim().is_empty() || frame.column(to).is_some() {
@@ -903,7 +1019,7 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
         noted_again(&mut files[k].1, entry, plan);
         store::write_parquet(b, &files[k].0, &items[k].1, Some(&files[k].1))?;
     }
-    recalculate(b, dir)
+    settle(b, dir)
 }
 
 /// Put a column where the column number `at` of its table is now (counted from 0; past
@@ -911,7 +1027,7 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
 pub fn move_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, at: usize) -> Result<(), String> {
     let mut files = store::noted_files(b, dir)?;
     let k = table_at(&files, table)?;
-    not_derived(&files[k].1, table, None)?;
+    changeable(dir, &files[k].1)?;
     let mut frame = store::read_parquet(b, &files[k].0)?;
     let from = frame.columns.iter().position(|c| c.name == column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?;
     let moved = frame.columns.remove(from);
@@ -920,6 +1036,10 @@ pub fn move_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, at: u
     let mut entries = files[k].1["columns"].as_array().cloned().unwrap_or_default();
     entries.sort_by_key(|e| frame.columns.iter().position(|c| e["name"] == c.name.as_str()).unwrap_or(usize::MAX));
     files[k].1["columns"] = J::Array(entries);
+    // A table made from others keeps the order each time it is made.
+    if files[k].1["derived"].is_object() {
+        files[k].1["order"] = json!(frame.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>());
+    }
     store::write_parquet(b, &files[k].0, &frame, Some(&files[k].1))
 }
 
@@ -942,6 +1062,7 @@ fn renamed_table(formula: &str, old: &str, new: &str) -> Option<String> {
 pub fn rename_table(b: &dyn Backend, dir: &Path, table: &str, to: &str) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
+    changeable(dir, &files[at].1)?;
     free_name(b, dir, to)?;
     let old = files[at].0.clone();
     files[at].0 = file(dir, to);
@@ -976,13 +1097,14 @@ pub fn rename_table(b: &dyn Backend, dir: &Path, table: &str, to: &str) -> Resul
         noted_again(&mut files[k].1, entry, plan);
         store::write_parquet(b, &files[k].0, &items[k].1, Some(&files[k].1))?;
     }
-    recalculate(b, dir)
+    settle(b, dir)
 }
 
 /// Take a table away. Not while a formula of another table names it.
 pub fn drop_table(b: &dyn Backend, dir: &Path, table: &str) -> Result<(), String> {
     let files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
+    changeable(dir, &files[at].1)?;
     let read_by: Vec<String> = readers(&files, table, None).into_iter().filter(|(t, _)| t != table).map(|(t, c)| format!("{t}[{c}]")).collect();
     if !read_by.is_empty() {
         return Err(format!("{table:?} is read by {}: change those formulas first", read_by.join(", ")));
@@ -1193,6 +1315,10 @@ pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let items = read_all(b, &files)?;
     for k in 0..files.len() {
+        // A table made from others is of the data alone already.
+        if files[k].1["derived"].is_object() {
+            continue;
+        }
         let home = files[k].1["region"].as_str().unwrap_or_default().to_string();
         let columns: Vec<J> = files[k].1["columns"].as_array().cloned().unwrap_or_default();
         files[k].1["plans"] = json!([]);

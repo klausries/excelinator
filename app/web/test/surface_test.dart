@@ -52,7 +52,7 @@ void main() {
     // What became of the workbook stands above its data and stays; the way on to Polars
     // stands in the head, and a switch there says where one is.
     expect(textOf('#status'), 'model.xlsx ist geöffnet.');
-    expect(the('.bar').textContent, allOf(contains('Aus model.xlsx:'), contains('2 von 3 Formeln rechnen sofort (67 %); eine rechnet über die Excel-Mappe.')));
+    expect(the('.bar').textContent, allOf(contains('Aus model.xlsx:'), contains('Alle 4 berechneten Werte stimmen mit Excel überein.')));
     expect([for (final b in all('header button.on')) b.textContent], ['Daten']);
     expect(has('header button[data-id="program"]'), isTrue);
     // A formula says where it runs, and shows itself as Polars writes it when asked.
@@ -114,7 +114,7 @@ void main() {
     press(cell(1, 3));
     await until(() => textOf('.formula > b') == 'D2', what: 'the name box');
     expect(textOf('.formula > small'), 'ƒx');
-    expect((the('.formula input') as web.HTMLInputElement).value, startsWith('=ROUND('));
+    expect((the('.formula input') as web.HTMLInputElement).value, startsWith('=RUNDEN('), reason: 'as Excel in German writes it');
     expect(textOf('#grid thead th.at'), 'D', reason: 'the column of the picked cell is marked');
     expect(textOf('#grid tbody th.at'), '2');
     expect(cell(1, 3).classList.contains('picked'), isTrue);
@@ -403,7 +403,7 @@ void main() {
     await until(() => has('#grid td input.edit'), what: 'the field');
     typing(the('#grid td input.edit'), '= menge*pr');
     await until(() => has('.suggest div'), what: 'the proposals');
-    expect([for (final d in all('.suggest div code')) d.textContent], ['preis', 'PRODUCT(']);
+    expect([for (final d in all('.suggest div code')) d.textContent], ['preis', 'PRODUKT(']);
     keyIn(the('#grid td input.edit'), 'Tab');
     await until(() => !has('.suggest'), what: 'the proposal taken');
     expect((the('#grid td input.edit') as web.HTMLInputElement).value, '= menge*preis');

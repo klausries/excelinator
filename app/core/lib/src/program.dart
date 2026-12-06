@@ -79,7 +79,7 @@ extension _Program on App {
                   portPicked = '${i['region']}/${i['name']}';
                   _changed();
                 }, link: true),
-                Words('${i['logic'] ?? i['formula']}', Tone.mono),
+                Words(i['logic'] != null ? de(i['logic']) : '${i['formula']}', Tone.mono),
                 Words(_how[i['how']] ?? '${i['how']}', i['how'] == 'rest' ? Tone.badgeWarn : Tone.badgeOk, i['reason'] == null ? _written[i['how']] : reasonShown(i['reason'])),
                 Words(_state[i['state']] ?? '–', i['state'] == 'differs' ? Tone.warn : Tone.plain),
                 if (portDetail) Words('${i['line']}'),

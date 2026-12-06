@@ -68,11 +68,11 @@ extension _Book on App {
           const Words('Eine Zelle anklicken: hier steht ihr Wert oder ihre Formel und lässt sich ändern. Farbige Rahmen sind die erkannten Tabellen und Einzelwerte.', Tone.hint)
         else ...[
           Entry(
-            pickedCell == null ? '' : '${pickedCell[3] ?? pickedCell[2]}',
+            pickedCell == null ? '' : (pickedCell[3] != null ? '=${de('${pickedCell[3]}'.replaceFirst(RegExp(r'^='), ''))}' : '${pickedCell[2]}'),
             (text) => _do(() => _change('set_cells', {
               'sheet': sheet['name'],
               'cells': [
-                {'cell': address, 'value': text.startsWith('=') ? text : typed(text)},
+                {'cell': address, 'value': text.startsWith('=') ? '=${en(text.substring(1))}' : typed(text)},
               ],
             })),
             hint: 'Wert oder =Formel, dann Enter',

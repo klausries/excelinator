@@ -144,3 +144,19 @@ def test_a_table_is_made_from_others_and_follows_them(tmp_path):
         store.derive("Bad", "Orders", group="region", values={"x": ("middle", "qty")})
     assert "Bad" not in store.tables
 
+
+
+def test_an_analysis_stands_beside_the_workbook_and_follows_it(tmp_path):
+    store = xo.load_workbook(DATA / "model.xlsx").to_store(tmp_path / "model.store")
+    store.run()
+    store.derive("ByItem", "Sales", group="item", values={"qty": "sum"})
+    assert (tmp_path / "model.store" / "workbook.xlsx").exists(), "the workbook stays"
+    assert store.tables["ByItem"]["derived"]["source"] == "Sales"
+    assert store.read("ByItem")["qty"].to_list() == [1, 2, 3, 4]
+    store.set_formula("ByItem", "double", "qty*2")
+    store.patch("Sales", set=[{"row": 0, "column": "qty", "value": 5}])
+    store.run()
+    assert store.read("ByItem")["double"].to_list() == [10, 4, 6, 8]
+    # The workbook's tables are the workbook's.
+    with pytest.raises(Exception, match="has_workbook"):
+        store.set_formula("Sales", "double", "qty*2")

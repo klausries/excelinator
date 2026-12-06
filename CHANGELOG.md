@@ -2,6 +2,28 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- An analysis needs no detach: a table made from others (grouped, filtered, joined)
+  stands beside the workbook's tables in `data/`, follows them after every run
+  (`tables::rederive`), and is changed like data alone (formula columns by names,
+  names, order, types) without a question. What would change the workbook's tables
+  asks first, before the name, and says what is true (»Ab hier arbeiten Sie ohne
+  <Datei>.xlsx weiter …«). An analysis whose source is gone keeps its rows and says
+  why (`failed`); the rest calculates on. A region is not named as an analysis, one
+  renamed is read under its new name; single values are no source (`derive_cells`).
+  `xl-mcp check` takes `kind: derived`; `Store.derive` works beside the workbook.
+- Formulas in German, as Excel in German writes them: `SUMMEWENN(Sales[Region];"Nord";
+  Sales[Umsatz])`, `0,19`, shown so in the formula line, the grid, the list of formulas
+  and the workbook's cells, typed so (English names and commas are taken as well), kept
+  and sent as Excel keeps them in the file. The server's `words` lists the German name of
+  every function it offers, and a test holds that each has one, and each name one function.
+- On arrival: the first run after a workbook is opened compares every formula cell with
+  the value Excel stored, and the line above the data leads with it (»Alle 1.240
+  berechneten Werte stimmen mit Excel überein«, or how many differ, with a way to the
+  first); it says what the file holds that is not shown here (charts, pivot tables,
+  macros, queries, functions not calculated) and that it comes back with the workbook
+  (`arrival.json`, `Store.arrival`). »Gespeichert« in the head; »Als Excel-Datei speichern
+  …« (also Ctrl/⌘ S) writes under a name of its own, never the original's; a first start
+  offers a sample workbook.
 - Refusals of the engine carry an id with their arguments in front of the English text
   (`no_column(Sales|qty): …`, see `xl_engine::said`); the app says them in German by the
   id, the server lists the ids (`codes`), and a test holds that each has German words.

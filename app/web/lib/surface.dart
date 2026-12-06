@@ -84,6 +84,10 @@ class _SurfaceState extends State<Surface> {
       setState(() => menu = (x, y, lines));
       Future.microtask(() => (web.document.querySelector('.menu button:not([disabled])') as web.HTMLElement?)?.focus());
     };
+    // Strg/⌘ S: as Excel does, the workbook as a file (here: as an Excel file, under a name).
+    web.document.addEventListener('keydown', ((web.KeyboardEvent k) {
+      if ((k.ctrlKey || k.metaKey) && k.key.toLowerCase() == 's' && component.app.press('to.excel')) k.preventDefault();
+    }).toJS);
     // F6 goes from one part of the page to the next: the head, the grid, the tabs below.
     web.document.addEventListener('keydown', ((web.KeyboardEvent k) {
       if (k.key != 'F6') return;

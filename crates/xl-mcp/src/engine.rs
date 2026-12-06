@@ -190,6 +190,10 @@ pub mod tables {
         xl_engine::tables::derive(&*backend(), dir, table, spec)
     }
 
+    pub fn is_derived(dir: &Path, table: &str) -> bool {
+        xl_engine::tables::is_derived(&*backend(), dir, table)
+    }
+
     pub fn drop_table(dir: &Path, table: &str) -> Result<(), String> {
         xl_engine::tables::drop_table(&*backend(), dir, table)
     }

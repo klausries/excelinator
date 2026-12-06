@@ -31,6 +31,10 @@ extension _Frame on App {
       if (hasBook) Act(W.book, id: 'book', () => go(Place(place.store, Level.book)), on: place.level == Level.book, tip: 'Die Blätter, wie Excel sie zeigt, mit den Tabellen darin'),
       if (info != null && (place.level == Level.model || place.level == Level.program)) Words(place.level == Level.model ? 'Formeln im Überblick' : 'Als Python-Programm auf Polars', Tone.strong),
       const Gap(),
+      // Every change is kept at once: said once, where one looks for it.
+      if (info != null)
+        Words(W.saved, Tone.soft, 'Jede Änderung ist sofort gespeichert.${hasBook ? ' Die Datei ${place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '')} bleibt, wie sie war.' : ''}${written == null ? '' : ' Als Excel-Datei gespeichert: ${written!.$1}, ${App.when(written!.$3.millisecondsSinceEpoch ~/ 1000)}.'}'),
+      if (info != null && written != null) Act(written!.$1, () => host.deliver(written!.$2), link: true, tip: 'Die Excel-Datei, die eben geschrieben wurde'),
       if (stale) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Die Daten wurden geändert. Werte, die nur die Mappe rechnet, sind noch auf dem Stand davor (im Raster kursiv).'),
       if (stale) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Alles so rechnen, wie Excel es tut'),
       if (info != null)
@@ -125,9 +129,10 @@ extension _Frame on App {
   Future<void> _renameTable(String name, String to) async {
     // With its workbook the table is a region of it, which has a name of its own; alone,
     // a name as formulas write it.
-    to = hasBook ? to.trim() : _tableName(to);
+    final region = hasBook && !_analysis(name);
+    to = region ? to.trim() : _tableName(to);
     if (to.isEmpty || to == name) return;
-    final r = await _change(hasBook ? 'rename' : 'rename_table', {'region': name, hasBook ? 'name' : 'to': to}, (_) => 'Tabelle $name heißt jetzt $to.');
+    final r = await _change(region ? 'rename' : 'rename_table', {'region': name, region ? 'name' : 'to': to}, (_) => 'Tabelle $name heißt jetzt $to.');
     if (r != null && place.item == name) await _go(Place(place.store, place.level, to));
   }
 
@@ -159,7 +164,7 @@ extension _Frame on App {
               Act(W.delete, id: 'delete', () => _do(() async {
                 if (!await host.confirm('Die Tabelle $name löschen?')) return;
                 if (place.item != name) await _go(Place(place.store, place.level, name));
-                if (!await _free()) return;
+                if (!await _freeHere()) return;
                 final r = await _change('drop_table', {'region': name}, (_) => 'Tabelle $name gelöscht.');
                 if (r != null) await _go(Place(place.store, place.level));
               })),
@@ -178,8 +183,21 @@ extension _Frame on App {
     host.deliver(r);
   }
 
+  /// The workbook with the data of now as an Excel file, under a name the person
+  /// chooses: never the file it was opened from, which stays as it was.
   Future<void> _toExcel() async {
-    await _export({}, (r) => 'Geschrieben: ${r['file']}${r['run'] != null ? ' (vorher gerechnet)' : ''}');
+    final file = place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '');
+    final stem = file.replaceFirst(RegExp(r'\.(xlsx|xlsm|xls)$', caseSensitive: false), '');
+    final name = (await host.ask('Als Excel-Datei speichern unter:', initial: '$stem (bearbeitet).xlsx'))?.trim();
+    if (name == null || name.isEmpty) return;
+    if (name.toLowerCase() == file.toLowerCase()) {
+      say('Die Datei $file bleibt, wie sie war: bitte einen anderen Namen wählen.', error: true);
+      return;
+    }
+    final r = await _api('export', {'store': place.store, 'path': name.toLowerCase().endsWith('.xlsx') ? name : '$name.xlsx'});
+    say('Als Excel-Datei gespeichert: ${r['file']}${r['run'] != null ? ' (vorher gerechnet)' : ''}');
+    host.deliver(r);
+    written = ('${r['file']}', r, DateTime.now());
     await _show();
   }
 
@@ -245,8 +263,17 @@ extension _Frame on App {
                   await open(name);
                 }),
         ),
+        // The first start: what this is, in three sentences, and something to try it on.
+        if (files.isEmpty && stores.isEmpty && upload != null) ...[
+          const Words('Willkommen', Tone.title),
+          const Words('Hier arbeiten Sie mit den Tabellen Ihrer Excel-Mappen wie in Excel: Werte ändern, filtern, auswerten. Die Formeln rechnen mit, und was Excel rechnen würde, steht daneben. Die Mappe selbst bleibt unverändert, bis Sie sie als Excel-Datei speichern.'),
+          Act(W.sample, id: 'sample', () => _do(() async {
+            final r = await _api('sample');
+            await open('${r['file']}');
+          }), tip: 'Eine kleine Mappe mit Umsätzen und Formeln, zum Ausprobieren'),
+        ],
         const Words('Im Ordner', Tone.title),
-        const Words('Eine Mappe wird beim Öffnen gelesen: Ihre Tabellen und Formeln stehen dann hier zum Arbeiten. Die Datei selbst bleibt, wie sie ist; »Zurück nach Excel« schreibt sie mit den Daten von dann neu.'),
+        const Words('Eine Mappe wird beim Öffnen gelesen: Ihre Tabellen und Formeln stehen dann hier zum Arbeiten. Die Datei selbst bleibt, wie sie ist; »Als Excel-Datei speichern …« schreibt eine neue mit den Daten von dann.'),
         if (upload == null && files.isEmpty) const Words('Hier gibt es keinen Ordner: Mappen öffnet der Agent im Gespräch und zeigt sie dann hier.', Tone.hint),
         // One list of all there is, each with where it stands.
         Listing(const [], [

@@ -81,6 +81,19 @@ class Store:
         return self
 
     @property
+    def arrival(self):
+        """What the first run said of the workbook the store was opened from (a dict, or
+        None before it): ``same`` and ``different`` values against what Excel stored in
+        the file, ``first_different`` (cell, excel, here), ``not_compared``, and what the
+        file holds that is not shown in the data: ``charts``, ``pivots``, ``macros``,
+        ``queries``, ``functions`` not calculated (why, cells)."""
+        path = os.path.join(self.path, "arrival.json")
+        if not os.path.exists(path):
+            return None
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    @property
     def version(self):
         """How often the store has changed (a change, an undo and a redo each count one)."""
         return engine("A store").store_version(self.path)
@@ -303,7 +316,8 @@ class Store:
         return self._tables("rename_table", table=table, to=to)
 
     def derive(self, name, source, *, join=None, on=None, filter=None, group=None, values=None, sort=None):
-        """A table made from other tables, which follows them (data alone): the rows of
+        """A table made from other tables, which follows them (an analysis: in data alone,
+        or beside the workbook's tables, which it follows after every run): the rows of
         `source`; with `join` (another table) and `on` (``{"own column": "its column"}``,
         or a name both have), beside each row the columns of the first row there with the
         same values; of these the rows for which `filter` holds (an expression of

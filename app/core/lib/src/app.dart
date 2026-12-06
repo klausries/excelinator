@@ -121,6 +121,19 @@ class App {
   /// The words formulas are written with, as the server knows them (asked once).
   Json? _lexicon;
 
+  /// The German names of Excel's functions (`SUMIF` → `SUMMEWENN`), as the server knows them.
+  Map<String, String> get german => _german ??= _lexicon == null ? const {} : {for (final p in (_lexicon!['german'] as List?) ?? const []) '${p[0]}': '${p[1]}'};
+  Map<String, String>? _german;
+
+  /// A formula as it is shown: as Excel in German writes it (`SUMMEWENN(a;b)`, `0,5`).
+  /// A Polars expression stays as it is.
+  String de(Object? logic) => _polars('$logic') ? '$logic' : formulaGerman('$logic', german);
+
+  /// A formula typed in German (or in English) in the form it is kept and sent in.
+  String en(String typed) => _polars(typed) ? typed : formulaEnglish(typed, german);
+
+  static bool _polars(String f) => RegExp(r'^\s*=?\s*\(?pl\.').hasMatch(f) || f.contains('pl.col(');
+
   /// What can be proposed while a formula of the table shown is typed.
   Known get known => Known(
     own: [for (final c in list(table?['columns'])) c['name'] as String],
@@ -128,7 +141,7 @@ class App {
       for (final t in list(info?['tables']))
         if (t['kind'] == 'table' || t['kind'] == 'derived') t['name'] as String: [for (final c in list(t['columns'])) c['name'] as String],
     },
-    excel: ((_lexicon?['excel'] as List?) ?? const []).cast(),
+    excel: [for (final f in ((_lexicon?['excel'] as List?) ?? const []).cast<String>()) german[f] ?? f],
     polars: ((_lexicon?['polars'] as List?) ?? const []).cast(),
   );
 
@@ -145,6 +158,9 @@ class App {
   /// Whether the formula line shows its formula as Polars writes it too, and the
   /// formulas of the store so written (by `table/name`; read when first asked for).
   bool asPolars = false;
+
+  /// The Excel file written last of the store shown, and when: shown until the next change.
+  (String, Json, DateTime)? written;
   Map<String, Json>? polars;
 
   /// Stores whose workbook takes long to calculate: there it calculates when asked, not
@@ -238,6 +254,7 @@ class App {
       say('$e', error: true);
     }
     back = then = null;
+    written = null;
     await _show();
     return r;
   }
@@ -313,7 +330,10 @@ class App {
     _shown = place;
     info = place.store == null ? null : await _api('tables', {'store': place.store});
     // (A server of before does not know the call: then nothing is proposed.)
-    if (info != null) _lexicon ??= await _api('words').catchError((Object _) => <String, dynamic>{});
+    if (info != null && _lexicon == null) {
+      _lexicon = await _api('words').catchError((Object _) => <String, dynamic>{});
+      _german = null;
+    }
     sheets = info?['workbook'] == true ? list((await _api('sheets', {'store': place.store}))['sheets']) : [];
     // The program shows every table unless one is picked.
     if (info != null && place.item == null && place.level != Level.program) {
@@ -391,6 +411,25 @@ class App {
   /// A screen to show in place of the app's own (the gallery of the parts, in the tests of
   /// the surfaces); null: the app's own again.
   Screen Function()? showing;
+
+  /// Does what the control of the head with the id [id] does (also one in a menu of the
+  /// head), as a key pressed for it does: Strg/⌘ S for `to.excel`. False where there is none.
+  bool press(String id) {
+    Iterable<Act> all(Iterable<Part> parts) sync* {
+      for (final p in parts) {
+        if (p is Act) {
+          yield p;
+          yield* all(p.menu);
+        } else if (p is Parts) {
+          yield* all(p.kids);
+        }
+      }
+    }
+
+    final act = all([...screen.head, ...screen.main]).where((a) => a.id == id && a.run != null).firstOrNull;
+    act?.run!();
+    return act != null;
+  }
 
   void show(Screen Function()? screen) {
     showing = screen;

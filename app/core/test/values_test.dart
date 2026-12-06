@@ -35,4 +35,17 @@ void main() {
     expect(filterOf('d', '< 31.01.2026'), {'column': 'd', 'op': '<', 'value': '2026-01-31'});
     expect(filterExpr('n > 1.000,5', ['n']), 'pl.col("n") > 1000.5');
   });
+
+  test('a formula as Excel in German writes it, and back', () {
+    const german = {'SUMIF': 'SUMMEWENN', 'ROUND': 'RUNDEN', 'IF': 'WENN', 'SUM': 'SUMME', 'VLOOKUP': 'SVERWEIS'};
+    const kept = 'SUMIF(Sales[Region],"Nord, Süd",Sales[Umsatz])*0.19+ROUND(qty*1.5,2)';
+    const shown = 'SUMMEWENN(Sales[Region];"Nord, Süd";Sales[Umsatz])*0,19+RUNDEN(qty*1,5;2)';
+    expect(formulaGerman(kept, german), shown);
+    expect(formulaEnglish(shown, german), kept);
+    // Typed with commas as in English: only the names.
+    expect(formulaEnglish('RUNDEN(qty*1.5,2)', german), 'ROUND(qty*1.5,2)');
+    // Names that are no functions, sheets, cells: as they are.
+    expect(formulaGerman("IF(A1>0,'Mein Blatt'!B2,Sum_total)", german), "WENN(A1>0;'Mein Blatt'!B2;Sum_total)");
+    expect(formulaEnglish('summewenn(a;b)', german), 'SUMIF(a,b)');
+  });
 }
