@@ -67,4 +67,11 @@ abstract class Host {
 
   /// A text into the clipboard (cells as Excel pastes them).
   Future<void> copy(String text);
+
+  /// What was kept under `key` for the person here (their name, what they chose to see),
+  /// from an earlier time; null if nothing was.
+  String? recall(String key);
+
+  /// Keeps `value` under `key` for the next time (null: forgets it).
+  void remember(String key, String? value);
 }

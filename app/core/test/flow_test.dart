@@ -698,7 +698,7 @@ void main() {
     await after(() => app.screen.grid.cols[0].filter!.done!(''));
     await after(() => field().done!('betrag = menge*preis'));
     expect(app.screen.grid.column('betrag'), ['3', '7,5', '7,5']);
-    expect(offered('formeln'), contains('Formeln'));
+    expect(offered('formeln'), contains('Mehr › Formeln'));
     expect(offered('csv'), ['CSV für Excel', 'CSV']);
     await after(() => field().done!('nichts davon'));
     expect(app.messages.last.text, contains('Dazu gibt es hier nichts'));
@@ -794,6 +794,8 @@ void main() {
   });
 
   test('one sheet: the data is the app; formulas, workbook and program come when asked for and have a way back', () async {
+    // (All the head has: see the test of »einfach« for the few things first.)
+    host.kept['detail'] = 'alles';
     await open();
     expect(app.screen.head.whereType<Parts>(), isEmpty, reason: 'no levels to choose from: the head is one line');
     // One switch says where one is: the data worked on, or the workbook it came from.
@@ -808,7 +810,7 @@ void main() {
     // What is done with the workbook is one button's menu.
     expect(app.screen.head.whereType<Act>().firstWhere((a) => a.label == 'Excel').menu.map((a) => a.label), [W.toExcel, 'Mappe rechnen', '', 'Daten aus model.xlsx übernehmen …', '', 'Ohne Mappe weiter …']);
     // The program the formulas become stands beside them in the head.
-    expect(app.screen.head.whereType<Act>().map((a) => a.label).toList().sublist(app.screen.head.whereType<Act>().toList().indexWhere((a) => a.label == 'Formeln')), ['Formeln', 'Programm', 'Excel']);
+    expect(app.screen.head.whereType<Act>().map((a) => a.label).toList().sublist(app.screen.head.whereType<Act>().toList().indexWhere((a) => a.label == 'Formeln')), ['Formeln', 'Programm', 'Excel', W.fewer, W.legend]);
     expect(app.commands('mappe').first.$1, 'Mappe');
     await after(() => app.commands('mappe').first.$3());
     expect(app.place.level, Level.book);
@@ -966,7 +968,7 @@ void main() {
 
   test('filtered and sorted as in Excel: values ticked, a number above, a period, each filter a mark to take away', () async {
     await open();
-    final grid = () => app.screen.grid;
+    DataGrid grid() => app.screen.grid;
     expect(app.screen.words, contains('4 Zeilen'));
     // Two values ticked beside the data, from the menu of the column.
     await after(() => grid().ofColumn('item', W.filterValues).run!());
@@ -1283,11 +1285,68 @@ void main() {
 
     check();
     await open();
+    for (final detail in ['einfach', 'alles']) {
+      host.kept['detail'] = detail;
+      for (final level in [Level.data, Level.model, Level.book, Level.program]) {
+        await after(() => app.go(Place(app.place.store, level)));
+        check();
+      }
+    }
+    expect(seen, containsAll(['data', 'book', 'formulas', 'program', 'undo', 'redo', 'excel', 'menu', 'legend', 'detail']));
+  });
+
+  test('few things first: the head of »einfach« has the rest under »Mehr«, remembered; »?« says what signs and colours mean', () async {
+    await open();
+    expect(host.kept['detail'], isNull, reason: '»einfach« is what a new person sees');
+    String labels() => [for (final a in app.screen.head.whereType<Act>()) a.label].join(' · ');
+    expect(labels(), contains('Daten · Mappe · ${W.undo} · ${W.redo} · ${W.refresh} · ${W.toExcel} · ${W.more} · ?'));
+    expect(app.screen.words, contains(W.saved));
+    expect(app.screen.parts.whereType<Entry>().where((e) => e.key == null), isNotEmpty, reason: 'the formula line stays');
+    // Every control of the full head is in the simple one, or under »Mehr« (each level).
+    Set<String> ids() => {for (final a in app.screen.head.whereType<Act>()) ...[if (a.run != null) ?a.id, for (final m in a.menu) if (m.run != null) ?m.id]};
     for (final level in [Level.data, Level.model, Level.book, Level.program]) {
       await after(() => app.go(Place(app.place.store, level)));
-      check();
+      final few = ids();
+      host.kept['detail'] = 'alles';
+      await after(() => app.go(Place(app.place.store, level)));
+      final full = ids();
+      host.kept.remove('detail');
+      expect(full.difference(few), isEmpty, reason: 'at $level, only in the full head');
     }
-    expect(seen, containsAll(['data', 'book', 'formulas', 'program', 'undo', 'redo', 'excel']));
+    await after(() => app.go(Place(app.place.store, Level.data)));
+    // »Alle Funktionen zeigen« is remembered for the next time.
+    await after(() => pick(app.screen.act(W.more).menu, W.allFunctions).run!());
+    expect((host.kept['detail'], app.screen.has(W.excel)), ('alles', true));
+    await after(() => app.screen.act(W.fewer).run!());
+    expect(host.kept['detail'], 'einfach');
+    await after(() => app.screen.act(W.legend).run!());
+    expect(app.screen.side.whereType<Words>().map((w) => w.text), contains('Zeichen und Farben'));
+  });
+
+  test('five ways through what »einfach« shows (T9): open and see it agrees with Excel, filter and sort, a sum by group, a calculated column, the result as an Excel file', () async {
+    bool shown(String label) => app.screen.has(label);
+    // Open, and see it agrees with Excel.
+    expect(shown(W.open), isTrue);
+    await open();
+    expect(app.screen.words, contains('stimmen mit Excel überein'));
+    // Filter and sort.
+    host.answers.add('2');
+    await after(() => app.screen.grid.ofColumn('qty', W.greaterThan).run!());
+    await after(() => app.screen.grid.ofColumn('qty', W.sortDown).run!());
+    expect(app.screen.grid.column('qty'), ['4', '3']);
+    await after(() => app.screen.act('qty: > 2 ×').run!());
+    // A calculated column, from the empty head.
+    await after(() => app.screen.grid.cols.last.rename!('doppelt = qty*2'));
+    expect(app.screen.grid.column('doppelt'), isNotEmpty);
+    expect(shown(W.toExcel), isTrue);
+    // A sum by group: from the menu of a column, beside the workbook.
+    await after(() => app.screen.grid.ofColumn('item', 'Gruppieren nach item').run!());
+    expect(app.table!['kind'], 'derived');
+    // The result as an Excel file.
+    host.answers.add('Ergebnis.xlsx');
+    await after(() => app.screen.act(W.toExcel).run!());
+    expect(app.messages.last.text, startsWith('Als Excel-Datei gespeichert: Ergebnis.xlsx'));
+    expect(host.kept['detail'], isNull, reason: 'all of it in »einfach«');
   });
 
   test('places are written and read as addresses', () {

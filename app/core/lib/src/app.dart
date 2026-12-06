@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'backend.dart';
 import 'grid.dart';
@@ -168,7 +169,16 @@ class App {
 
   /// Stores whose workbook takes long to calculate: there it calculates when asked, not
   /// with every change. And the stores whose line about their workbook was closed.
-  final _slow = <String>{}, _closed = <String>{};
+  /// (Kept for the next time by the host: see [Host.remember].)
+  Set<String> _kept(String key) {
+    try {
+      return {...(jsonDecode(host.recall(key) ?? '[]') as List).cast<String>()};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  void _keep(String key, String item, bool on) => host.remember(key, jsonEncode([...(on ? (_kept(key)..add(item)) : (_kept(key)..remove(item)))]));
 
   /// A formula of the store needs its workbook.
   bool get needsBook => hasBook && _moved.$1 < _moved.$2;
@@ -243,14 +253,14 @@ class App {
     Json? r;
     // As Excel does, the workbook calculates along with a change of the data, where a
     // formula needs it and it is quick.
-    final along = needsBook && !_slow.contains(place.store) && (op == 'patch' || op == 'replace');
+    final along = needsBook && !_kept('slow').contains(place.store) && (op == 'patch' || op == 'replace');
     final clock = Stopwatch()..start();
     try {
       // (What was changed meanwhile by someone else is seen first: `seen`.)
       r = await _api(op, {'store': place.store, if (along) 'then': 'run', 'seen': ?info?['version'], ...args});
       say(done != null ? done(r) : outcome(r));
       if (along && clock.elapsedMilliseconds > slowBook) {
-        _slow.add(place.store!);
+        _keep('slow', place.store!, true);
         say('Diese Mappe braucht zum Rechnen länger: Sie rechnet von jetzt an erst auf »Mappe rechnen«.');
       }
     } catch (e) {

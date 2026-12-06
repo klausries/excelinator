@@ -10,6 +10,9 @@ abstract final class W {
   static const program = 'Programm';
   static const excel = 'Excel';
   static const more = 'Mehr';
+  static const legend = '?';
+  static const allFunctions = 'Alle Funktionen zeigen';
+  static const fewer = 'Weniger zeigen';
   static const undo = '↶ Rückgängig';
   static const redo = '↷ Wiederholen';
   static const run = 'Mappe rechnen';

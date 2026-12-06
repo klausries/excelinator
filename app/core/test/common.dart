@@ -87,6 +87,15 @@ class TestHost implements Host {
 
   @override
   Future<void> copy(String text) async => copied.add(text);
+
+  /// What is kept for the next time.
+  final kept = <String, String>{};
+
+  @override
+  String? recall(String key) => kept[key];
+
+  @override
+  void remember(String key, String? value) => value == null ? kept.remove(key) : kept[key] = value;
 }
 
 /// Every part of a list of parts, those inside others too.

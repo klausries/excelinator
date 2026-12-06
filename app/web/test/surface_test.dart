@@ -32,6 +32,8 @@ void main() {
     words.listen(ready.foreign.sink.add);
     ready.foreign.stream.listen(server.sink.add);
     app = App(ChannelBackend(ready.local), PageHost(opened.add));
+    // (These tests go through all the head has; »einfach« has a test of its own.)
+    app.host.remember('detail', 'alles');
     runApp(Surface(app, app.host as PageHost));
     app.start();
   });
@@ -123,6 +125,22 @@ void main() {
     expect(has('.bar', '4 Zeilen'), isTrue);
     press(the('header button[data-id="card"]'));
     await until(() => !has('#side .item'), what: 'the side closed');
+  });
+
+  test('»einfach« first: the rest of the head under »Mehr«, and »?« says what signs and colours mean', () async {
+    app.host.remember('detail', 'einfach');
+    app.go(app.place);
+    await until(() => has('header button[data-id="menu"]'), what: 'the simple head');
+    expect(has('header button[data-id="formulas"]'), isFalse);
+    press(the('header button[data-id="menu"]'));
+    await until(() => has('.menu button[data-id="formulas"]'), what: 'the menu of the head');
+    press(the('.menu button[data-id="detail"]'));
+    await until(() => has('header button[data-id="formulas"]'), what: 'all of the head');
+    press(the('header button[data-id="legend"]'));
+    await until(() => has('#side', 'Zeichen und Farben'), what: 'the legend');
+    press(the('header button[data-id="legend"]'));
+    await until(() => !has('#side', 'Zeichen und Farben'), what: 'the legend closed');
+    expect(app.host.recall('detail'), 'alles');
   });
 
   test('undo takes the change back', () async {

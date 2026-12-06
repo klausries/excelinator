@@ -2,6 +2,13 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Few things first: a new person sees a simple head (the file with »Gespeichert«,
+  Daten | Mappe, undo and redo, »Daten aktualisieren …«, »Als Excel-Datei speichern …«,
+  »Mehr«, »?«); the rest is under »Mehr«, »Alle Funktionen zeigen« is remembered. »?«
+  explains the signs and colours. The host remembers for the person (`Host.recall`,
+  `Host.remember`: localStorage, a settings file on the desktop): the name, the line
+  closed, workbooks that do not calculate along. A test walks five ways through what
+  the simple head shows (T9), another that every control of the full head is there.
 - Filtered and sorted as in Excel, from the menu of a head: values ticked beside the data
   (with their counts and a search), above, below or between numbers, this month, last
   month, this year; »12 von 480 Zeilen« above the data and each filter a mark that takes

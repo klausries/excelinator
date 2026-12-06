@@ -183,6 +183,16 @@ Wiederholen, »Spalte« und »Verlauf« (was neben den Daten erscheint), »Forme
 auf einen Blick) und, wo es eine Mappe gibt, »Programm« (die Formeln als Python-Projekt auf Polars) und »Excel«
 (zurück nach Excel, Mappe rechnen, ohne Mappe weiter).
 
+**Weniger zuerst.** Wer neu ist, sieht im Kopf nur, was man zuerst braucht (»einfach«): die Datei mit »Gespeichert«,
+»Daten | Mappe«, Rückgängig und Wiederholen, »Daten aktualisieren …« (die Datei vom nächsten Monat), »Als
+Excel-Datei speichern …«, »Mehr« und »?«. Das Befehlsfeld bleibt (wie das Suchfeld oben in Excel; Strg/⌘ K), die
+Formelzeile und »Auswerten« in der Leiste der Tabelle auch. Unter »Mehr« stehen Start, Spalte, Verlauf, Formeln,
+Programm, Mappe rechnen, Ohne Mappe weiter und »Alle Funktionen zeigen«; das wird gemerkt, »Weniger zeigen« führt
+zurück. »?« erklärt neben den Daten die Zeichen und Farben (ƒ, die Plaketten, kursiv, blau, ▲ ▼, ×, +, Σ, die
+Rahmen in der Mappe). Gemerkt wird je Person: im Browser im Browser, auf dem Desktop in
+`Application Support/excelinator/settings.json` (Windows: `%APPDATA%\excelinator`), sonst für die Sitzung; dort
+stehen auch der Name für den Verlauf, die geschlossene Zeile über einer Mappe und Mappen, die nicht mitrechnen.
+
 **Eine Mappe öffnen und mit ihr arbeiten.** Die Startseite zeigt in einer Liste, was im Arbeitsordner liegt, und zu
 jedem den Stand: »noch nicht geöffnet«, »geöffnet«, »geöffnet, arbeitet ohne die Mappe«, »nur Daten, ohne Mappe«.
 »öffnen« liest die Mappe; der Name führt später dorthin zurück, wo man war; »neu einlesen …« fragt, bevor es ersetzt,

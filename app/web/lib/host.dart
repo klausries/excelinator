@@ -62,6 +62,27 @@ class PageHost implements Host {
     return done.future;
   }
 
+  /// Kept in the browser (localStorage); where a frame may not, for this visit.
+  final _visit = <String, String>{};
+
+  @override
+  String? recall(String key) {
+    try {
+      // (The name was kept under a key of its own before.)
+      return web.window.localStorage.getItem('excelinator.$key') ?? (key == 'name' ? web.window.localStorage.getItem('name') : null) ?? _visit[key];
+    } catch (_) {
+      return _visit[key];
+    }
+  }
+
+  @override
+  void remember(String key, String? value) {
+    value == null ? _visit.remove(key) : _visit[key] = value;
+    try {
+      value == null ? web.window.localStorage.removeItem('excelinator.$key') : web.window.localStorage.setItem('excelinator.$key', value);
+    } catch (_) {}
+  }
+
   @override
   Future<void> copy(String text) async {
     await web.window.navigator.clipboard.writeText(text).toDart;
@@ -92,6 +113,12 @@ class AloneHost implements Host {
 
   @override
   Future<void> copy(String text) => page.copy(text);
+
+  @override
+  String? recall(String key) => page.recall(key);
+
+  @override
+  void remember(String key, String? value) => page.remember(key, value);
 
   @override
   void deliver(Json written) async {

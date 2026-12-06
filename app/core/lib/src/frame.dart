@@ -2,7 +2,70 @@ part of 'app.dart';
 
 /// The frame around every level: the head, the list at the side, and the start.
 extension _Frame on App {
+  /// Whether the head shows the few things looked for first (»einfach«, the default:
+  /// someone who comes from Excel), or all.
+  bool get simple => (host.recall('detail') ?? 'einfach') == 'einfach';
+
+  void _detail(bool simple) {
+    host.remember('detail', simple ? 'einfach' : 'alles');
+    _changed();
+  }
+
+  /// The signs and colours of the app, explained (beside the data).
+  Act _legend() => Act(W.legend, id: 'legend', () => _beside('legend'), on: beside == 'legend', tip: 'Was die Zeichen und Farben bedeuten');
+
+  List<Part> _legendSide() => const [
+    Words('Zeichen und Farben', Tone.heading),
+    Words('ƒ vor einem Spaltennamen: Die Spalte wird von einer Formel berechnet; ihre Formel steht in der Zeile über den Daten.'),
+    Words(W.runsHere, Tone.badgeOk, 'Die Formel rechnet hier sofort, mit demselben Ergebnis wie Excel.'),
+    Words(W.runsInBook, Tone.soft, 'Diese Formel rechnet Excel; ihr Wert kommt aus der Mappe.'),
+    Words(W.waitsForBook, Tone.badgeWarn, 'Die Daten wurden geändert, die Mappe ist noch nicht gerechnet (»Mappe rechnen«).'),
+    Words('Kursiv: ein Wert von vor der letzten Änderung, bis die Mappe gerechnet ist.'),
+    Words('Blau hinterlegt: was eine Formel ergäbe, während sie getippt wird.'),
+    Words('▲ ▼ im Spaltenkopf: sortiert, aufsteigend oder absteigend.'),
+    Words('× an einer Marke über den Daten: diesen Filter aufheben.'),
+    Words('+ unter oder neben der Tabelle: eine neue Zeile oder Spalte.'),
+    Words('Σ in der Fußzeile: die Summe der Zahlen einer Spalte.'),
+    Words('Farbige Rahmen in der Mappe: die Tabellen und Einzelwerte, die erkannt wurden.'),
+  ];
+
   List<Part> _head() {
+    if (!simple || info == null) return _allHead();
+    final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [];
+    final all = _allHead();
+    Act? find(String id) => all.whereType<Act>().where((a) => a.id == id).firstOrNull;
+    // The files that bring new data, as »Excel« offers them.
+    final takes = [...?find('excel')?.menu.where((a) => a.id == 'take.from')];
+    return [
+      ...all.takeWhile((p) => !(p is Act && p.id == 'start')),
+      if (find('data') case final a?) a,
+      if (find('book') case final a?) a,
+      if (place.level == Level.model || place.level == Level.program) Words(place.level == Level.model ? 'Formeln im Überblick' : 'Als Python-Programm auf Polars', Tone.strong),
+      const Gap(),
+      Words(W.saved, Tone.soft, 'Jede Änderung ist sofort gespeichert.${hasBook ? ' Die Datei ${place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '')} bleibt, wie sie war.' : ''}'),
+      if (written != null) Act(written!.$1, () => host.deliver(written!.$2), link: true, tip: 'Die Excel-Datei, die eben geschrieben wurde'),
+      if (stale) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Die Daten wurden geändert. Werte, die nur die Mappe rechnet, sind noch auf dem Stand davor (im Raster kursiv).'),
+      if (stale) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Alles so rechnen, wie Excel es tut'),
+      Act(W.undo, id: 'undo', undo.isEmpty ? null : () => _do(() => _change('undo', {}, (r) => 'Zurückgenommen: ${App.named(r['undone'])}')), tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}'),
+      Act(W.redo, id: 'redo', redo.isEmpty ? null : () => _do(() => _change('redo', {}, (r) => 'Wiederholt: ${App.named(r['redone'])}')), tip: redo.isEmpty ? 'Nichts zu wiederholen' : 'Wiederholen: ${App.named(redo.first)}'),
+      if (takes.isNotEmpty) Act(W.refresh, id: 'refresh', null, menu: takes, tip: 'Die Zeilen einer Datei, die gebaut ist wie diese Daten (die Datei vom nächsten Monat): Formeln und alles, was hier geändert wurde, bleiben'),
+      if (place.level == Level.data || hasBook) Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: hasBook ? 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt' : 'Jede Tabelle ein Blatt mit einer Excel-Tabelle, Formeln, wo Excel sie haben kann'),
+      Act(W.more, id: 'menu', null, tip: 'Was man seltener braucht', menu: [
+        if (find('start') case final a?) a,
+        if (find('card') case final a?) a,
+        if (find('history') case final a?) a,
+        if (find('formulas') case final a?) a,
+        if (find('program') case final a?) a,
+        if (hasBook) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Daten und Formeln in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
+        if (find('excel')?.menu.where((a) => a.id == 'detach').firstOrNull case final a?) a,
+        Act.line,
+        Act(W.allFunctions, id: 'detail', () => _detail(false), tip: 'Alle Knöpfe im Kopf zeigen (wird gemerkt)'),
+      ]),
+      _legend(),
+    ];
+  }
+
+  List<Part> _allHead() {
     final stores = list(ws?['stores']);
     final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [];
     return [
@@ -68,6 +131,8 @@ extension _Frame on App {
           Act.line,
           Act(W.detach, id: 'detach', () => _do(_free), tip: 'Die Daten mit ihren Formeln sind von da an das Dokument: Tabellen und Spalten lassen sich anlegen, umbenennen und löschen. Die Mappe wird nicht mehr gebraucht.'),
         ]),
+      Act(W.fewer, id: 'detail', () => _detail(true), tip: 'Nur zeigen, was man zuerst braucht; der Rest steht unter »Mehr«'),
+      _legend(),
     ];
   }
 
@@ -224,6 +289,7 @@ extension _Frame on App {
     return [
       if (beside == 'card' && back == null) ..._cardSide(),
       if (beside == 'history') ..._historySide(),
+      if (beside == 'legend') ..._legendSide(),
       if (views.isNotEmpty) const Words('Ansichten', Tone.heading),
       for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${v.value['region']}'),
     ];
@@ -242,7 +308,7 @@ extension _Frame on App {
       home = false;
       await _go(Place(r['store'] as String));
       // (What became of the workbook stands above its data: see `_arrival`.)
-      _closed.remove(r['store']);
+      _keep('closed', r['store'] as String, false);
       if (hasBook) say('$name ist geöffnet.');
     }
 

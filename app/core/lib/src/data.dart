@@ -974,7 +974,7 @@ extension _Data on App {
   /// closed: how far its formulas run here, the way to the one that does not, and how
   /// to go on without the workbook.
   List<Part> _arrival() {
-    if (!hasBook || _closed.contains(place.store)) return const [];
+    if (!hasBook || _kept('closed').contains(place.store)) return const [];
     final (polars, all, _) = _moved;
     final file = place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '');
     (String, Json)? first;
@@ -1028,7 +1028,7 @@ extension _Data on App {
         const Gap(),
         Act(W.detach, id: 'detach', () => _do(_free), tip: 'Sagt zuerst, was aus den Formeln wird. Danach sind die Daten mit ihren Formeln das Dokument.'),
         Act(W.close, id: 'close', () {
-          _closed.add(place.store!);
+          _keep('closed', place.store!, true);
           _changed();
         }, tip: 'Diese Zeile schließen'),
       ]),
