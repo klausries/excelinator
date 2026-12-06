@@ -462,7 +462,7 @@ fn several_work_on_the_same_data_and_the_history_says_who_and_when() {
     // her change is refused and says who was there, and goes through once she has looked.
     call("patch", json!({ "store": s, "region": "Liste", "patch": { "delete": [0] }, "by": "Ben", "seen": seen["version"] })).unwrap();
     let set = |seen: &J| call("patch", json!({ "store": s, "region": "Liste", "patch": { "set": [{ "row": 2, "column": "zahl", "value": 30 }] }, "by": "Anna", "seen": seen }));
-    assert_eq!(set(&seen["version"]).unwrap_err(), "changed meanwhile by Ben: rows of Liste");
+    assert_eq!(set(&seen["version"]).unwrap_err(), "changed_meanwhile(Ben|rows of Liste): changed meanwhile by Ben: rows of Liste");
     let state = call("state", json!({ "store": s })).unwrap();
     assert_eq!((state["by"].clone(), state["what"].clone()), (json!("Ben"), json!("rows of Liste")));
     assert!(state["version"].as_u64() > seen["version"].as_u64());
@@ -541,7 +541,7 @@ fn the_data_of_a_new_file_built_alike_comes_into_what_the_store_has_become() {
     assert_eq!(app.column(s, "Orders", "amount"), vec![json!(13), json!(41)]);
     std::fs::write(app.dir.join("short.csv"), "item;qty\nx;2\n").unwrap();
     let (status, why) = app.ask("refresh", json!({ "store": s, "file": "short.csv" }));
-    assert_eq!((status, why["error"].as_str().unwrap()), (400, "short.csv is not built like this data (\"Orders\": the file has no column \"price\")"));
+    assert_eq!((status, why["error"].as_str().unwrap()), (400, "not_alike(short.csv|\"Orders\": the file has no column \"price\"): short.csv is not built like this data (\"Orders\": the file has no column \"price\")"));
     assert_eq!(app.column(s, "Orders", "item"), vec![json!("x"), json!("y")]);
 }
 
@@ -619,7 +619,7 @@ fn every_change_goes_through_one_door_whoever_makes_it() {
     let seen = two.call("tables", json!({ "store": s }))["version"].clone();
     one.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 7 }] }, "by": "Anna" }));
     let (status, why) = two.ask("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 8 }] }, "by": "Ben", "seen": seen }));
-    assert_eq!((status, why["error"].as_str().unwrap()), (400, "changed meanwhile by Anna: rows of Orders"));
+    assert_eq!((status, why["error"].as_str().unwrap()), (400, "changed_meanwhile(Anna|rows of Orders): changed meanwhile by Anna: rows of Orders"));
     assert_eq!(two.column(s, "Orders", "qty"), vec![json!(7), json!(2), json!(3)]);
 
     // Every call that changes the store, refused alike on an old state (before it reads
@@ -628,14 +628,15 @@ fn every_change_goes_through_one_door_whoever_makes_it() {
     let changing = ["patch", "recalculate", "run", "set_logic", "rename", "add_sheet", "new_table", "add_column", "move_column", "rename_table", "derive", "set_type", "rename_column", "drop_column", "drop_table", "detach", "refresh", "undo", "redo", "set_cells", "replace", "save_view"];
     for op in changing {
         let (status, why) = two.ask(op, json!({ "store": s, "seen": old }));
-        assert!(status == 400 && why["error"].as_str().unwrap().starts_with("changed meanwhile"), "{op}: {why}");
+        assert!(status == 400 && why["error"].as_str().unwrap().starts_with("changed_meanwhile("), "{op}: {why}");
     }
 
     // Another program holds the store (as the Python package and the server do: a lock
-    // of the operating system on .undo/.lock): a change waits, and says who holds it.
+    // of the operating system on .undo/.lock, its name in .undo/.holder): a change waits,
+    // and says who holds it.
     let lock = std::fs::OpenOptions::new().read(true).write(true).open(one.dir.join(s).join(".undo/.lock")).unwrap();
     lock.lock().unwrap();
-    std::fs::write(one.dir.join(s).join(".undo/.lock"), "Tester\t0").unwrap();
+    std::fs::write(one.dir.join(s).join(".undo/.holder"), "Tester\t0").unwrap();
     let (status, why) = two.ask("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 9 }] } }));
     assert!(status == 400 && why["error"].as_str().unwrap().contains("held by Tester for "), "{why}");
     lock.unlock().unwrap();
@@ -678,7 +679,7 @@ print("done")
     for engine in ["", "wasm"] {
         let out = Command::new(&py).args(["-c", script, one.dir.join(s).to_str().unwrap()]).env("XLCELLS_ENGINE", engine).output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
-        assert!(said.contains("refused: changed meanwhile") && said.contains("done"), "{engine}: {said} {}", String::from_utf8_lossy(&out.stderr));
+        assert!(said.contains("refused: changed_meanwhile(") && said.contains("done"), "{engine}: {said} {}", String::from_utf8_lossy(&out.stderr));
         let t = two.call("tables", json!({ "store": s }));
         assert!(t["steps"][0]["by"].as_str().unwrap().ends_with("(Python)"), "{engine}: {}", t["steps"]);
         assert_eq!(two.column(s, "Orders", "qty"), vec![json!(7), json!(20), json!(30)]);

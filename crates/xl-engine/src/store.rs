@@ -707,6 +707,8 @@ fn patience() -> std::time::Duration {
 }
 
 const LOCK: &str = ".lock";
+/// Who holds the store alone, and since when (beside the lock, which may not be read).
+const HOLDER: &str = ".holder";
 
 /// Hold `dir` for a call (see [`Held`]). Who holds it alone says so in the lock file;
 /// a call that waits longer than [`patience`] is told who.
@@ -727,7 +729,7 @@ pub fn hold(dir: &Path, access: Access, by: &str) -> Result<Held, String> {
         };
         let Ok(file) = file else {
             return match alone {
-                true => Err(format!("{} cannot be changed here: its folder cannot be written", dir.display())),
+                true => Err(crate::said::said("not_writable", &[&dir.display().to_string()], format!("{} cannot be changed here: its folder cannot be written", dir.display()))),
                 false => Ok(Held { _file: None, host: None, here: false }),
             };
         };
@@ -738,20 +740,19 @@ pub fn hold(dir: &Path, access: Access, by: &str) -> Result<Held, String> {
                 Ok(()) => break,
                 Err(fs::TryLockError::WouldBlock) if start.elapsed() < patience() => std::thread::sleep(std::time::Duration::from_millis(20)),
                 Err(fs::TryLockError::WouldBlock) => {
-                    let holder = fs::read_to_string(&path).unwrap_or_default();
+                    // (Beside the lock: Windows lets nobody read a file another holds.)
+                    let holder = fs::read_to_string(undo.join(HOLDER)).unwrap_or_default();
                     let (who, since) = holder.split_once('\t').unwrap_or((holder.as_str(), ""));
                     let since: u64 = since.trim().parse().unwrap_or(0);
                     let ago = now_secs().saturating_sub(since);
-                    return Err(format!("held by {} for {ago} s: try again in a moment", if who.trim().is_empty() { "another program" } else { who.trim() }));
+                    let who = if who.trim().is_empty() { "another program" } else { who.trim() };
+                    return Err(crate::said::said("held", &[who, &ago.to_string()], format!("held by {who} for {ago} s: try again in a moment")));
                 }
                 Err(fs::TryLockError::Error(e)) => return Err(format!("cannot hold {}: {e}", dir.display())),
             }
         }
         if alone {
-            use std::io::Write;
-            let mut f = &file;
-            let _ = file.set_len(0);
-            let _ = write!(f, "{by}\t{}", now_secs());
+            let _ = fs::write(undo.join(HOLDER), format!("{by}\t{}", now_secs()));
         }
         Ok(Held { _file: Some(file), host: None, here: true })
     }
@@ -797,7 +798,8 @@ pub fn guarded<T>(dir: &Path, access: Access, by: &str, seen: Option<u64>, f: im
         Some(_) => {
             let last = undoable(dir).into_iter().next().unwrap_or_default();
             let who = steps(dir).into_iter().next().map(|s| s.1).filter(|b| !b.is_empty()).map(|b| format!(" by {b}")).unwrap_or_default();
-            Err(format!("changed meanwhile{who}: {last}"))
+            let by = steps(dir).into_iter().next().map(|s| s.1).unwrap_or_default();
+            Err(crate::said::said("changed_meanwhile", &[&by, &last], format!("changed meanwhile{who}: {last}")))
         }
         None => f(),
     };
@@ -1094,7 +1096,7 @@ pub fn undo(dir: &Path) -> Result<Option<String>, String> {
     let Some(last) = undo_steps(dir).pop() else { return Ok(None) };
     let what = fs::read_to_string(dir.join(UNDO).join(last.to_string()).join(".what")).unwrap_or_default();
     if !intact(&dir.join(UNDO).join(last.to_string())) {
-        return Err(format!("the state before {what:?} cannot be brought back: another program wrote into the files of the data in place, which changed the state kept with them (this file system keeps no copies of its own)"));
+        return Err(crate::said::said("damaged_step", &[&what], format!("the state before {what:?} cannot be brought back: another program wrote into the files of the data in place, which changed the state kept with them (this file system keeps no copies of its own)")));
     }
     keep(dir, &dir.join(UNDO).join(REDO), &what)?;
     count_up(dir);
@@ -1342,7 +1344,7 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     report.regions_gone = before.iter().filter(|n| !after.iter().any(|r| r.name == **n)).map(|n| n.to_string()).collect();
     report.regions_new = after.iter().filter(|r| !before.contains(&r.name.as_str())).map(|r| r.name.clone()).collect();
     if cells.is_empty() && pending(dir) && !(report.regions_gone.is_empty() && report.regions_new.is_empty()) {
-        return Err(format!("with this data the workbook would not be built as it was: its regions would be others (no more: {:?}; new: {:?}). A table that gets more or fewer rows moves what lies below it, and here that joins or tears apart what lies beside or below it. Nothing was changed; give the table another number of rows, or make room for it in the workbook", report.regions_gone, report.regions_new));
+        return Err(crate::said::said("regions_change", &[], format!("with this data the workbook would not be built as it was: its regions would be others (no more: {:?}; new: {:?}). A table that gets more or fewer rows moves what lies below it, and here that joins or tears apart what lies beside or below it. Nothing was changed; give the table another number of rows, or make room for it in the workbook", report.regions_gone, report.regions_new)));
     }
     let (out, kept_base) = xl_cells::update_bytes_report(bytes, &done).map_err(|e| e.to_string())?;
     report.kept_base = kept_base;

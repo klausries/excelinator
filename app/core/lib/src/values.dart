@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import 'backend.dart';
+import 'words.dart';
 
 /// The members of a JSON list as objects.
 List<Json> list(Object? v) => [for (final x in (v as List? ?? const [])) (x as Map).cast<String, dynamic>()];
@@ -76,19 +77,67 @@ String typeWords(Object? type) => switch (typeParts(type)) {
   _ => '',
 };
 
-/// A value of a table as it is shown.
+/// A value of a table as Excel shows it here: a number with a decimal comma and points
+/// between thousands (rounded to six places), a truth as WAHR or FALSCH.
 String shown(Object? v) {
   if (v == null) return '';
+  if (v is bool) return v ? 'WAHR' : 'FALSCH';
   if (v is! num) return '$v';
   if (!v.isFinite) return '$v';
-  if (v == v.roundToDouble() && v.abs() < 1e15) return v.round().toString();
-  return ((v * 1e6).round() / 1e6).toString();
+  return germanNumber(v == v.roundToDouble() && v.abs() < 1e15 ? v.round() : (v * 1e6).round() / 1e6);
+}
+
+/// A number written as Excel writes it here, with all its places: `1.234,5`, `-0,25`.
+String germanNumber(num n) {
+  final text = n.abs().toString();
+  if (text.contains('e') || text.contains('E')) return '${n < 0 ? '-' : ''}${text.replaceFirst('.', ',')}';
+  final [whole, ...rest] = text.split('.');
+  final grouped = StringBuffer();
+  for (var k = 0; k < whole.length; k++) {
+    if (k > 0 && (whole.length - k) % 3 == 0) grouped.write('.');
+    grouped.write(whole[k]);
+  }
+  final frac = rest.isEmpty || rest.first == '0' ? '' : ',${rest.first}';
+  return '${n < 0 ? '-' : ''}$grouped$frac';
+}
+
+/// A number as it is typed here or as a program writes it: `1.234,5`, `1234,5`, `2.5`,
+/// `-3`, `1e6`. A point is a point between thousands only where it stands as one
+/// (`1.234`, `12.345.678,9`); null where the text is no number.
+double? numberOf(String text) {
+  final t = text.trim();
+  if (RegExp(r'^[-+]?\d{1,3}(\.\d{3})+(,\d+)?$').hasMatch(t)) return double.tryParse(t.replaceAll('.', '').replaceFirst(',', '.'));
+  if (RegExp(r'^[-+]?\d*,\d+$').hasMatch(t)) return double.tryParse(t.replaceFirst(',', '.'));
+  if (RegExp(r'^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$').hasMatch(t)) return double.tryParse(t);
+  return null;
+}
+
+/// A date (`2026-01-31`) or a date and time (`2026-01-31 12:30:00`) as written here:
+/// `31.01.2026`, `31.01.2026 12:30:00`; any other text as it is.
+String dateShown(String v) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(.*)$').firstMatch(v);
+  return m == null ? v : '${m[3]}.${m[2]}.${m[1]}${m[4]!.replaceFirst('T', ' ')}';
+}
+
+/// A date as typed here (`31.1.2026`), as the engine reads it (`2026-01-31`), with the
+/// time after it if one is typed; null where it is none.
+String? dateOf(String text) {
+  final m = RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})(\s+.*)?$').firstMatch(text.trim());
+  if (m == null) return null;
+  return '${m[3]}-${m[2]!.padLeft(2, '0')}-${m[1]!.padLeft(2, '0')}${m[4] ?? ''}';
 }
 
 /// A value of a column of the type `type` as it is shown. A list and a struct come as
 /// JSON and are shown as what they hold: `a · b · c`, `menge 1 · preis 1.5`.
 String shownAs(Object? v, Object? type) {
   const nested = ['List', 'Array', 'Struct'];
+  if (v is String && (typeParts(type).$1 == 'Date' || typeParts(type).$1 == 'Datetime')) return dateShown(v);
+  // A decimal comes as its text (`1234.50`): with its places, as written here.
+  if (v is String && typeParts(type).$1 == 'Decimal' && RegExp(r'^-?\d+(\.\d+)?$').hasMatch(v)) {
+    final [whole, ...frac] = v.split('.');
+    final n = int.parse(whole);
+    return '${n == 0 && whole.startsWith('-') ? '-' : ''}${germanNumber(n)}${frac.isEmpty ? '' : ',${frac.first}'}';
+  }
   if (v is! String || !nested.contains(typeParts(type).$1)) return shown(v);
   const inside = _inside;
   // A list of structs is a table: how many rows it has, then the rows.
@@ -148,10 +197,13 @@ String _inside(Object? x) => switch (x) {
 Object? typed(String text, [String? dtype]) {
   final t = text.trim();
   if (t.isEmpty) return null;
-  if (const ['Date', 'Datetime', 'Time', 'Duration'].contains(dtype)) return t;
+  if (const ['Date', 'Datetime'].contains(dtype)) return dateOf(t) ?? t;
+  if (const ['Time', 'Duration'].contains(dtype)) return t;
   final truth = RegExp(r'^(true|false|wahr|falsch)$', caseSensitive: false);
   if (truth.hasMatch(t) && (dtype == null || dtype.isEmpty || dtype == 'Null' || dtype == 'Boolean')) return RegExp(r'^(true|wahr)$', caseSensitive: false).hasMatch(t);
-  final n = dtype == 'String' ? null : double.tryParse(t.replaceFirst(',', '.'));
+  // (A date typed into a column without a type yet is a date.)
+  if ((dtype == null || dtype.isEmpty || dtype == 'Null') && dateOf(t) != null) return dateOf(t);
+  final n = dtype == 'String' ? null : numberOf(t);
   if (n == null || n.isNaN) return text;
   return n == n.roundToDouble() && n.abs() < 1e15 ? n.round() : n;
 }
@@ -197,39 +249,32 @@ String progress(int polars, int all, {String rest = ''}) => all == 0
 
 /// What the engine says went wrong (it says it in English, for agents too), as a person
 /// reads it here; what is not known stays as it is said.
+/// A refusal of the engine taken apart (see crates/xl-engine/src/said.rs): its id, its
+/// arguments, its English text; null for a text without a known id. (A text may stand
+/// after the name of an error of another language: `ValueError: …`.)
+(String, List<String>, String)? refusalOf(String text) {
+  final m = RegExp(r'(?:^|: )([a-z0-9_]+)\((.*?)\): (.*)$', dotAll: true).firstMatch(text);
+  if (m == null || !W.refusals.containsKey(m[1])) return null;
+  return (m[1]!, m[2]!.isEmpty ? <String>[] : m[2]!.split('|'), m[3]!);
+}
+
 String plainly(Object error) {
+  if (refusalOf('$error') case (final id, final args, _)) return W.refusals[id]!(args);
   const moments = {'date and time': 'Datum mit Uhrzeit (31.1.2026 12:30 oder 2026-01-31 12:30)', 'date': 'Datum (31.1.2026 oder 2026-01-31)', 'time of day': 'Uhrzeit (12:30 oder 12:30:15)', 'duration': 'Dauer (1d 2h 3m 4s)'};
   final text = '$error'.replaceFirst(RegExp(r'^cannot write [^:]+: '), '');
-  if (RegExp(r'^changed meanwhile(?: by (.+?))?: ').firstMatch(text) case final m?) {
-    return 'Nicht geändert: ${m[1] == null ? 'Jemand anderes' : m[1] == 'Agent' ? 'Der Agent' : m[1]} hat inzwischen etwas geändert. Die Anzeige ist jetzt auf dem neuen Stand; bitte die Änderung noch einmal machen.';
-  }
-  if (text.startsWith('this folder is open in another tab of the browser')) {
-    return 'Nicht geändert: Dieser Ordner ist in einem anderen Reiter des Browsers offen und wird dort geändert. Hier lässt er sich nur ansehen; ändern Sie ihn im anderen Reiter.';
-  }
-  if (RegExp(r'held by (.+?) for (\d+) s').firstMatch(text) case final m?) {
-    return 'Nicht geändert: ${m[1] == 'another program' ? 'Ein anderes Programm' : m[1]} arbeitet gerade an diesen Daten (seit ${m[2]} s). Bitte gleich noch einmal versuchen.';
-  }
   if (RegExp(r'^(.+?): (.*) is no (date and time|date|time of day|duration) \(').firstMatch(text) case final m?) {
     return '${m[1]}: »${m[2]}« ist kein${m[3] == 'date' || m[3] == 'date and time' ? '' : 'e'} ${moments[m[3]]}. Nichts wurde geändert.';
   }
   if (RegExp(r'^(.*?)(pl\.\w+|the method \S+) is not read here(.*)$', dotAll: true).firstMatch(text) case final m?) {
     return '${m[1]}${m[2]!.replaceFirst('the method ', 'Die Methode ')} wird hier nicht gelesen${m[3]!.replaceFirst('; did you mean', '; gemeint vielleicht')}';
   }
-  return text;
+  // What the engine says in English and the app has no words for yet: as it is, marked.
+  final english = RegExp(r'\b(the|is|not|no|of|cannot|has|be|for|with|are|was)\b').allMatches(text).length >= 2 && !RegExp(r'[äöüÄÖÜß»]').hasMatch(text);
+  return english ? '${W.technicalNote} $text' : text;
 }
 
 /// Why a file's data was not taken, in the words of the app.
-String refusal(String error) {
-  final m = RegExp(r'^(.+) is not built like this data \((.*)\)$').firstMatch(error);
-  if (m == null) return plainly(error);
-  final why = m[2]!.split('; ').map((w) {
-    final lacks = RegExp(r'^"(.+)": the file has no column (.+)$').firstMatch(w);
-    if (lacks != null) return 'für »${lacks[1]}« fehlt ihr die Spalte ${lacks[2]!.replaceAllMapped(RegExp(r'"([^"]+)"'), (x) => '»${x[1]}«')}';
-    final none = RegExp(r'^"(.+)": no table').firstMatch(w);
-    return none == null ? w : 'keine ihrer Tabellen hat die Spalten von »${none[1]}«';
-  });
-  return '${m[1]} ist nicht gebaut wie die Daten hier: ${why.join('; ')}. Nichts wurde geändert.';
-}
+String refusal(String error) => plainly(error);
 
 /// The text of a column's filter as the server takes it: `leer`, an operator with a
 /// value, or text the column is to contain; several joined by `und` hold together
@@ -244,7 +289,12 @@ Json filterOf(String column, String text) {
   if (RegExp(r'^(leer|empty)$', caseSensitive: false).hasMatch(t)) return {'column': column, 'op': 'empty'};
   if (RegExp(r'^(nicht leer|not empty)$', caseSensitive: false).hasMatch(t)) return {'column': column, 'op': 'not empty'};
   final m = RegExp(r'^(<=|>=|!=|=|<|>)\s*(.*)$').firstMatch(t);
-  return m != null ? {'column': column, 'op': m[1], 'value': m[2]} : {'column': column, 'op': 'contains', 'value': t};
+  // A number or a date as written here, as the server reads it.
+  String plain(String v) => switch (numberOf(v)) {
+    final n? => n == n.roundToDouble() && n.abs() < 1e15 ? '${n.round()}' : '$n',
+    null => dateOf(v) ?? v,
+  };
+  return m != null ? {'column': column, 'op': m[1], 'value': plain(m[2]!)} : {'column': column, 'op': 'contains', 'value': t};
 }
 
 /// The letters of a column: 0 is A.
@@ -353,8 +403,8 @@ String filterExpr(String text, List<String> columns) {
     final column = 'pl.col(${_quoted(name)})';
     if (RegExp(r'^(leer|empty)$', caseSensitive: false).hasMatch(value) && (op == '==' || op == '!=')) {
       parts.add('$column.${op == '==' ? 'is_null' : 'is_not_null'}()');
-    } else if (double.tryParse(value.replaceFirst(',', '.')) != null) {
-      parts.add('$column $op ${value.replaceFirst(',', '.')}');
+    } else if (numberOf(value) case final n?) {
+      parts.add('$column $op ${n == n.roundToDouble() && n.abs() < 1e15 ? n.round() : n}');
     } else if (RegExp(r'^(true|false|wahr|falsch)$', caseSensitive: false).hasMatch(value)) {
       parts.add('$column $op ${RegExp(r'^(true|wahr)$', caseSensitive: false).hasMatch(value) ? 'True' : 'False'}');
     } else {

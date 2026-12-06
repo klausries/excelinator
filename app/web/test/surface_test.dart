@@ -48,7 +48,7 @@ void main() {
     expect(the('#sheets .tab.on').textContent, 'Sales', reason: 'the tables are tabs at the foot');
     expect((has('.tabs button'), has('header .ribbon')), (false, false), reason: 'one sheet: no levels to choose from, the head is one line');
     expect([for (final th in all('#grid thead tr:first-child th span')) th.textContent], ['item', 'qty', 'price', 'ƒ amount', '+']);
-    expect((cell(0, 1).textContent, cell(0, 3).textContent), ('1', '2.38'));
+    expect((cell(0, 1).textContent, cell(0, 3).textContent), ('1', '2,38'));
     // What became of the workbook stands above its data and stays; the way on to Polars
     // stands in the head, and a switch there says where one is.
     expect(textOf('#status'), 'model.xlsx ist geöffnet.');
@@ -68,7 +68,7 @@ void main() {
     twice(cell(0, 1));
     await until(() => has('#grid td input.edit'), what: 'the field');
     typeIn(the('#grid td input.edit'), '7');
-    await until(() => cell(0, 3).textContent == '16.66', what: 'the amount anew');
+    await until(() => cell(0, 3).textContent == '16,66', what: 'the amount anew');
     expect(cell(0, 1).textContent, '7');
     expect(has('#grid td input.edit'), isFalse);
     // (As in Excel, what needs the workbook is calculated along.)
@@ -100,7 +100,7 @@ void main() {
   test('undo takes the change back', () async {
     press(the('header button[data-id="undo"]'));
     await until(() => cell(0, 1).textContent == '1', what: 'the old value');
-    expect(cell(0, 3).textContent, '2.38');
+    expect(cell(0, 3).textContent, '2,38');
   });
 
   test('the workbook level is a sheet with a name box, ƒx and the sheets as tabs at the foot', () async {
@@ -122,7 +122,7 @@ void main() {
     press(cell(1, 1));
     await until(() => textOf('.formula > b') == 'B2');
     typeIn(the('.formula input'), '3');
-    await until(() => cell(1, 3).textContent == '7.14', what: 'the formula reckoned anew');
+    await until(() => cell(1, 3).textContent == '7.14', what: 'the formula reckoned anew (the sheet as the workbook formats it)');
 
     press(the('#sheets .tab', 'Model'));
     await until(() => the('#sheets .tab.on').textContent == 'Model', what: 'the other sheet');
@@ -174,7 +174,7 @@ void main() {
     expect((the('#grid td input.edit') as web.HTMLInputElement).value, '5');
     typeIn(the('#grid td input.edit'), '50');
     await until(() => cell(1, 1).textContent == '50', what: 'the value taken');
-    await until(() => cell(1, 3).textContent != '4.76', what: 'the amount reckoned anew');
+    await until(() => cell(1, 3).textContent != '4,76', what: 'the amount reckoned anew');
     // F2 on a calculated cell shows its formula; Escape leaves it.
     key('ArrowRight');
     key('ArrowRight');
@@ -234,7 +234,7 @@ void main() {
     typeIn(the('#grid td input.edit'), '= n*2');
     await until(() => cell(2, 2).textContent == '4', what: 'the column calculated');
     box.scrollTop = 4900.0 * 24;
-    await until(() => has('#grid td[data-at="4905,2"]', '9810'), what: 'the formula on the last rows');
+    await until(() => has('#grid td[data-at="4905,2"]', '9.810'), what: 'the formula on the last rows');
   });
 
   test('columns have the width given them and stay in sight; Ctrl+D fills down', () async {
@@ -389,7 +389,7 @@ void main() {
     await until(() => has('#grid th[data-col="preis"]'), what: 'the new column');
     expect(textOf('#grid th[data-col="preis"] small'), 'noch ohne Typ');
     // Values typed into the table and into the row below it.
-    for (final (at, text) in [((0, 0), 'Schraube'), ((0, 1), '4'), ((0, 2), '2.5'), ((1, 0), 'Mutter')]) {
+    for (final (at, text) in [((0, 0), 'Schraube'), ((0, 1), '4'), ((0, 2), '2,5'), ((1, 0), 'Mutter')]) {
       twice(cell(at.$1, at.$2));
       await until(() => has('#grid td input.edit'), what: 'the field');
       typeIn(the('#grid td input.edit'), text);
@@ -597,7 +597,7 @@ void main() {
     final copied = web.DataTransfer()..setData('text/plain', 'stadt\teinwohner\nKiel\t247,5\nBonn\t330\n');
     web.document.body!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
     await until(() => has('#grid th[data-col="einwohner"]'), what: 'the table pasted');
-    expect((cell(0, 0).textContent, cell(0, 1).textContent, cell(1, 1).textContent), ('Kiel', '247.5', '330'));
+    expect((cell(0, 0).textContent, cell(0, 1).textContent, cell(1, 1).textContent), ('Kiel', '247,5', '330'));
   });
 
   test('the gallery: every kind of part is drawn with its words, in a window as low as a chat gives it', () async {

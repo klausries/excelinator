@@ -44,10 +44,10 @@ pub const FUNCTIONS: &[&str] = &[
 /// can write it as it is.
 fn free_name(b: &dyn Backend, dir: &Path, name: &str) -> Result<(), String> {
     if store::noted_files(b, dir).unwrap_or_default().iter().any(|(_, n)| n["region"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(name))) || file(dir, name).exists() {
-        return Err(format!("there is a table {name:?} already"));
+        return Err(crate::said::said("table_exists", &[name], format!("there is a table {name:?} already")));
     }
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') || name.starts_with(|c: char| c.is_ascii_digit()) {
-        return Err(format!("{name:?} cannot be the name of a table: letters, digits and _, not a digit first (formulas write it as it is)"));
+        return Err(crate::said::said("table_name", &[name], format!("{name:?} cannot be the name of a table: letters, digits and _, not a digit first (formulas write it as it is)")));
     }
     Ok(())
 }
@@ -236,7 +236,7 @@ fn translated(b: &dyn Backend, items: &[(J, Frame)], all: bool, table: &str, col
         let area = Area { sheet: s, first_row: 0, first_col: 0, last_row: rows.len().max(1) as u32, last_col: columns.len() as u32 - 1 };
         regions.push(Region { name: name.to_string(), kind: RegionKind::Table, area, has_header: true, header_rows: 1, source: "excel table", columns, cells: Vec::new() });
     }
-    let home = home.ok_or_else(|| format!("no table named {table:?}; the tables are {:?}", items.iter().filter_map(|(n, _)| n["region"].as_str()).collect::<Vec<_>>()))?;
+    let home = home.ok_or_else(|| crate::said::said("no_table", &[table], format!("no table named {table:?}; the tables are {:?}", items.iter().filter_map(|(n, _)| n["region"].as_str()).collect::<Vec<_>>())))?;
     let sheet = regions[home].area.sheet;
     // Names of the own table that read as addresses of cells are those names.
     let is_table = regions[home].kind == RegionKind::Table;
@@ -245,7 +245,7 @@ fn translated(b: &dyn Backend, items: &[(J, Frame)], all: bool, table: &str, col
     // What still reads a cell by its address would read a cell of the small workbook laid
     // out here, which is another cell than the one meant: no plan.
     if let Some(at) = by_address(formula) {
-        return Err(format!("reads cells by address ({at}): data has no cells, only columns and named values"));
+        return Err(crate::said::said("by_address", &[&at], format!("reads cells by address ({at}): data has no cells, only columns and named values")));
     }
     // A formula of one row of a column: in that row only, as a row that is not as its column is.
     if let Some(r) = row {
@@ -566,7 +566,7 @@ pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String>
 /// is calculated in the directory is calculated anew.
 pub fn set_formula(b: &dyn Backend, dir: &Path, table: &str, column: &str, formula: Option<&str>) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
-    let at = files.iter().position(|(_, n)| n["region"] == table).ok_or_else(|| format!("no table named {table:?}; the tables are {:?}", files.iter().filter_map(|(_, n)| n["region"].as_str()).collect::<Vec<_>>()))?;
+    let at = files.iter().position(|(_, n)| n["region"] == table).ok_or_else(|| crate::said::said("no_table", &[table], format!("no table named {table:?}; the tables are {:?}", files.iter().filter_map(|(_, n)| n["region"].as_str()).collect::<Vec<_>>())))?;
     not_derived(&files[at].1, table, Some(column))?;
     let mut frame = store::read_parquet(b, &files[at].0)?;
     match formula.map(|f| f.trim().trim_start_matches('=').trim()) {
@@ -596,7 +596,7 @@ pub fn set_formula(b: &dyn Backend, dir: &Path, table: &str, column: &str, formu
             }
         }
         None => {
-            let dtype = frame.column(column).ok_or_else(|| format!("{table:?} has no column {column:?}"))?.data.type_name();
+            let dtype = frame.column(column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?.data.type_name();
             noted(&mut files[at].1, json!({ "name": column, "dtype": dtype }), None);
         }
     }
@@ -717,7 +717,7 @@ fn readers(files: &[(PathBuf, J)], table: &str, column: Option<&str>) -> Vec<(St
 }
 
 fn table_at(files: &[(PathBuf, J)], table: &str) -> Result<usize, String> {
-    files.iter().position(|(_, n)| n["region"] == table).ok_or_else(|| format!("no table named {table:?}; the tables are {:?}", files.iter().filter_map(|(_, n)| n["region"].as_str()).collect::<Vec<_>>()))
+    files.iter().position(|(_, n)| n["region"] == table).ok_or_else(|| crate::said::said("no_table", &[table], format!("no table named {table:?}; the tables are {:?}", files.iter().filter_map(|(_, n)| n["region"].as_str()).collect::<Vec<_>>())))
 }
 
 /// A new column of data in a table, empty: `dtype` is `Int64`, `Float64`, `String`,
@@ -752,7 +752,7 @@ pub fn set_type(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
     not_derived(&files[at].1, table, Some(column))?;
-    let entry = files[at].1["columns"].as_array_mut().into_iter().flatten().find(|c| c["name"] == column).ok_or_else(|| format!("{table:?} has no column {column:?}"))?;
+    let entry = files[at].1["columns"].as_array_mut().into_iter().flatten().find(|c| c["name"] == column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?;
     if entry["expr"].is_string() {
         return Err(format!("{table}[{column}] is a Polars expression: its type is what the expression gives (a cast in it gives another)"));
     }
@@ -796,7 +796,7 @@ pub fn drop_column(b: &dyn Backend, dir: &Path, table: &str, column: &str) -> Re
     let before = frame.columns.len();
     frame.columns.retain(|c| c.name != column);
     if frame.columns.len() == before {
-        return Err(format!("{table:?} has no column {column:?}"));
+        return Err(crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")));
     }
     if frame.columns.is_empty() {
         return Err(format!("{column:?} is the last column of {table:?}: a table keeps at least one"));
@@ -815,7 +815,7 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
     if to.trim().is_empty() || frame.column(to).is_some() {
         return Err(format!("{table:?} has a column {to:?} already, or the name is empty"));
     }
-    frame.columns.iter_mut().find(|c| c.name == column).ok_or_else(|| format!("{table:?} has no column {column:?}"))?.name = to.to_string();
+    frame.columns.iter_mut().find(|c| c.name == column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?.name = to.to_string();
     for c in files[at].1["columns"].as_array_mut().into_iter().flatten().filter(|c| c["name"] == column) {
         c["name"] = json!(to);
     }
@@ -913,7 +913,7 @@ pub fn move_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, at: u
     let k = table_at(&files, table)?;
     not_derived(&files[k].1, table, None)?;
     let mut frame = store::read_parquet(b, &files[k].0)?;
-    let from = frame.columns.iter().position(|c| c.name == column).ok_or_else(|| format!("{table:?} has no column {column:?}"))?;
+    let from = frame.columns.iter().position(|c| c.name == column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?;
     let moved = frame.columns.remove(from);
     frame.columns.insert(at.min(frame.columns.len()), moved);
     // The note names the columns in the order of the table.

@@ -80,6 +80,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("rename_table", Class::Change, "rename_table", "rename_table"),
     ("derive", Class::Change, "derive_table", "derive"),
     ("words", Class::Other, "app_call", "- the names of functions: app_call"),
+    ("codes", Class::Other, "app_call", "- the ids of refusals, for a program that translates them"),
     ("set_type", Class::Change, "app_call", "set_type"),
     ("rename_column", Class::Change, "rename_column", "rename_column"),
     ("drop_column", Class::Change, "drop_column", "drop_column"),
@@ -134,7 +135,7 @@ fn recalculated(r: &crate::engine::plans::Recalculation) -> J {
 /// need: with a workbook, the workbook says what the tables are.
 fn alone(dir: &Path) -> Result<(), String> {
     match store::paths(dir).1.exists() {
-        true => Err("this data has its workbook, which says what its tables and columns are: change them there (the workbook level), or let the data go on without the workbook (detach)".into()),
+        true => Err(xl_engine::said::said("has_workbook", &[], "this data has its workbook, which says what its tables and columns are: change them there (the workbook level), or let the data go on without the workbook (detach)")),
         false => Ok(()),
     }
 }
@@ -408,7 +409,7 @@ fn refresh(cfg: &Config, dir: &Path, file: &str, then: Option<&str>) -> Result<J
     let bytes = std::fs::read(cfg.place(file)?).map_err(|e| format!("cannot read {file}: {e}"))?;
     let mut found: Vec<(String, crate::engine::data::Frame)> = Vec::new();
     if [".csv", ".tsv"].iter().any(|x| file.to_ascii_lowercase().ends_with(x)) {
-        let text = String::from_utf8(bytes).map_err(|_| format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)"))?;
+        let text = String::from_utf8(bytes).map_err(|_| xl_engine::said::said("not_utf8", &[file], format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)")))?;
         found.push((String::new(), xl_engine::tables::from_csv(&text).map_err(|why| format!("{file}: {why}"))?));
     } else {
         let wb = xl_compat::read_any(bytes.clone()).map_err(|e| format!("{file}: {e}"))?;
@@ -451,7 +452,7 @@ fn refresh(cfg: &Config, dir: &Path, file: &str, then: Option<&str>) -> Result<J
             Some(m) => format!("{}: the file has no column {}", r["name"], m.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(", ")),
             None => format!("{}: no table of the file has its columns", r["name"]),
         }).collect();
-        return Err(format!("{file} is not built like this data ({})", why.join("; ")));
+        return Err(xl_engine::said::said("not_alike", &[file, &why.join("; ")], format!("{file} is not built like this data ({})", why.join("; "))));
     }
     let mut out = follow(dir, then.or(Some("run")))?;
     if out.is_null() {
@@ -531,7 +532,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let file = text_arg(args, "file")?;
             let (from, dir) = (cfg.place(file)?, cfg.place(&format!("{file}.store"))?);
             let bytes = std::fs::read(&from).map_err(|e| format!("cannot read {file}: {e}"))?;
-            let text = String::from_utf8(bytes).map_err(|_| format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)"))?;
+            let text = String::from_utf8(bytes).map_err(|_| xl_engine::said::said("not_utf8", &[file], format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)")))?;
             let frame = xl_engine::tables::from_csv(&text).map_err(|why| format!("{file}: {why}"))?;
             // The name of the file as a name formulas can write.
             let stem = file.rsplit_once('.').map_or(file, |x| x.0);
@@ -737,6 +738,8 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         // What formulas are written with, for an editor that proposes it.
         "words" => Ok(json!({ "excel": xl_engine::tables::FUNCTIONS, "polars": crate::engine::backend().words() })),
+        // The ids of refusals, with their arguments: what the app has a text of its own for.
+        "codes" => Ok(json!({ "codes": xl_engine::said::IDS.iter().map(|(id, args)| json!({ "id": id, "args": args })).collect::<Vec<_>>() })),
         "set_type" => {
             let (dir, region, name, dtype) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "dtype")?);
             alone(&dir)?;

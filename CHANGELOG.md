@@ -2,6 +2,13 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Refusals of the engine carry an id with their arguments in front of the English text
+  (`no_column(Sales|qty): …`, see `xl_engine::said`); the app says them in German by the
+  id, the server lists the ids (`codes`), and a test holds that each has German words.
+  What has none yet is shown behind »Technischer Hinweis:«.
+- Numbers as Excel shows them here: a decimal comma and points between thousands,
+  WAHR/FALSCH, dates as 31.01.2026; typed, pasted and filtered in the same form, copied
+  so that Excel pastes them as numbers. A test reads every form back as the value it was.
 - The words of the app are those of Excel: a formula »rechnet sofort« or »rechnet über die
   Excel-Mappe« (calm while the workbook is current, a warning only while values wait for
   it), types are Text, Zahl, Zahl (ganz), Wahr/Falsch, Datum (as Polars names them, in the

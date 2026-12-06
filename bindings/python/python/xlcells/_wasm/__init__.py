@@ -148,7 +148,7 @@ def _hold(folder, alone, on):
         if time.monotonic() - start > patience:
             os.close(fd)
             try:
-                with open(path, encoding="utf-8") as f:
+                with open(os.path.join(folder, ".undo", ".holder"), encoding="utf-8") as f:
                     who, _, since = f.read().partition("\t")
             except OSError:
                 who, since = "", ""

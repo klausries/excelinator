@@ -372,7 +372,10 @@ extension _Data on App {
     /// enum it is one of its values, or it is said which there are.
     Object? entered(Json c, String text) {
       final choices = choicesOf(typeOf(c));
-      if (choices == null || text.trim().isEmpty) return typed(text, c['dtype'] as String?);
+      // A decimal is kept as its text, with a point: `2,50` typed here is `2.50`.
+      final t = text.trim();
+      if ('${c['polars'] ?? ''}'.startsWith('Decimal') && t.contains(',') && numberOf(t) != null) return t.replaceAll('.', '').replaceFirst(',', '.');
+      if (choices == null || t.isEmpty) return typed(text, c['dtype'] as String?);
       return chosen(text, choices) ?? (throw '»${text.trim()}« ist keiner der Werte von ${c['name']}: ${choices.join(', ')}. (Weitere Werte: im Menü der Spalte unter Typ.)');
     }
     Json newRow([Json values = const {}]) => {if (stack) 'sheet': members.last['sheet'], ...values};
@@ -461,7 +464,9 @@ extension _Data on App {
       // what is typed into it is its formula.
       final calc = logic && except == null && !(stack && name == 'sheet');
       final item = cells ? row['name'] as String : name;
-      final raw = calc ? '= ${meta['logic']}' : (value == null ? '' : '$value');
+      // What a cell holds, to type over: as it is written here (a number with its comma, a
+      // date as 31.01.2026), so that what is read back is the value again.
+      final raw = calc ? '= ${meta['logic']}' : (value == null ? '' : value is num ? germanNumber(value) : value is bool ? shown(value) : value is String && RegExp(r'^(Date|Decimal)').hasMatch('${typeOf(meta)}') ? shownAs(value, typeOf(meta)) : '$value');
       if (tried != null && name == draft!.name && tried.containsKey(number)) {
         return Cell(shown(tried[number]), number: tried[number] is num, ground: Ground.preview, tip: 'Vorschau: Das ergäbe die Formel, die gerade getippt wird', tap: () => pick(item, except));
       }
@@ -809,7 +814,8 @@ extension _Data on App {
             : () {
                 final (r0, r1, c0, c1) = nav!.range;
                 return [
-                  for (var r = r0; r <= r1 && r < total; r++) [for (var k = c0; k <= c1 && k < n; k++) '${_row(r)?.$1[columns[k]['name']] ?? ''}'].join('\t'),
+                  // As Excel writes cells here, so that they are pasted there as the values they are.
+                  for (var r = r0; r <= r1 && r < total; r++) [for (var k = c0; k <= c1 && k < n; k++) switch (_row(r)?.$1[columns[k]['name']]) { final num v => germanNumber(v), final bool v => shown(v), null => '', final v => shownAs(v, typeOf(columns[k])) }].join('\t'),
                 ].join('\n');
               },
         paste: nav == null || !plain || stack

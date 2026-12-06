@@ -52,7 +52,7 @@ pub static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 pub fn hold(dir: &Path, alone: bool, on: bool) -> Result<bool, String> {
     if cfg!(feature = "polars") {
         if alone && on && READ_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("this folder is open in another tab of the browser, which changes it: here it can only be read".into());
+            return Err(xl_engine::said::said("other_tab", &[], "this folder is open in another tab of the browser, which changes it: here it can only be read"));
         }
         return Ok(false);
     }

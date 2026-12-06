@@ -143,7 +143,7 @@ void main() {
     expect(app.screen.grid.cell(0, 1).raw, '= n*2');
     expect(app.screen.grid.cell(999, 1).text, '');
     await app.settled;
-    expect(app.screen.grid.cell(999, 1).text, '1998');
+    expect(app.screen.grid.cell(999, 1).text, '1.998');
   });
 
   test('columns of Polars types and columns that are Polars expressions, in the app', () async {
@@ -161,9 +161,9 @@ void main() {
     expect(app.screen.grid.cols.where((c) => !c.fresh).map((c) => c.tip!.split('\n').last).toList(), ['In Polars: Int16', 'In Polars: Decimal(8, 2)', 'In Polars: List(String)'], reason: 'the type as Polars names it, one step deeper');
     // Typed as a person types: a number, a decimal, a list.
     await after(() => app.screen.grid.cell(0, 0).edit!('7'));
-    await after(() => app.screen.grid.cell(0, 1).edit!('2.50'));
+    await after(() => app.screen.grid.cell(0, 1).edit!('2,50'));
     await after(() => app.screen.grid.cell(0, 2).edit!('["a", "b"]'));
-    expect([for (var k = 0; k < 3; k++) app.screen.grid.cell(0, k).text], ['7', '2.50', 'a · b']);
+    expect([for (var k = 0; k < 3; k++) app.screen.grid.cell(0, k).text], ['7', '2,50', 'a · b']);
     expect(app.screen.grid.cell(0, 2).raw, '["a","b"]');
     // What is none of the type is refused, with the reason.
     await after(() => app.screen.grid.cell(0, 0).edit!('99999'));
@@ -173,7 +173,7 @@ void main() {
     // A Polars expression typed into the formula line, and into a cell of a new column.
     host.answers.add('total = pl.col("n") * pl.col("price")');
     await after(() => app.screen.act(W.addColumn).run!());
-    expect(app.screen.grid.cell(0, 3).text, '17.50');
+    expect(app.screen.grid.cell(0, 3).text, '17,50');
     expect(app.screen.grid.cell(0, 3).raw, '= pl.col("n") * pl.col("price")');
     await after(() => app.screen.grid.cell(0, 3).edit!('pl.col("tags").list.len()'));
     expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
@@ -218,10 +218,10 @@ void main() {
     expect([grid().cell(0, 0).text, grid().cell(1, 0).text], ['Süd', 'Nord']);
     // A date as it is written here; what is none is said and is not lost as an empty cell.
     await after(() => grid().cell(0, 1).edit!('5.1.2026'));
-    expect(grid().cell(0, 1).text, '2026-01-05');
+    expect(grid().cell(0, 1).text, '05.01.2026');
     await after(() => grid().cell(0, 1).edit!('bald'));
     expect((app.messages.last.error, app.messages.last.text), (true, 'due: »bald« ist kein Datum (31.1.2026 oder 2026-01-31). Nichts wurde geändert.'));
-    expect(grid().cell(0, 1).text, '2026-01-05');
+    expect(grid().cell(0, 1).text, '05.01.2026');
     // A struct shows its fields, and its fields become columns to filter and calculate with.
     await after(() => grid().cell(0, 2).edit!('{"a": 3, "tags": ["x", "y"]}'));
     expect((grid().cols[2].type, grid().cols[2].tip, grid().cell(0, 2).text), ('Felder · 2', 'Daten · Felder: a (Zahl (ganz)), tags (Liste von Text)\nIn Polars: Struct(a: Int64, tags: List(String))', 'a 3 · tags [x, y]'));
@@ -297,7 +297,7 @@ void main() {
     nav.key(GridKey.down, more: true);
     nav.key(GridKey.right, more: true);
     expect(app.screen.grid.copied!(), '1\t2\n2\t2');
-    expect(app.screen.words, contains('Summe 7 · Mittel 1.75 · Anzahl 4'));
+    expect(app.screen.words, contains('Summe 7 · Mittel 1,75 · Anzahl 4'));
     // A block of values from Excel: into the data, not over what is calculated.
     nav.press(1, 1);
     await after(() => app.screen.grid.paste!('20\t3\t999\r\n30\t3\t999\r\n'));
@@ -373,7 +373,7 @@ void main() {
     // A value typed into a cell of the column to be makes a column for it, a date one of dates.
     await after(() => app.screen.grid.cell(0, 2).edit!('2026-03-01'));
     expect(app.screen.grid.names, ['spalte1', 'menge', 'spalte3']);
-    expect((app.screen.grid.cols[2].type, app.screen.grid.cell(0, 2).text), ('Datum', '2026-03-01'));
+    expect((app.screen.grid.cols[2].type, app.screen.grid.cell(0, 2).text), ('Datum', '01.03.2026'));
     // A value typed into the row below the table is a new row.
     await after(() => app.screen.grid.cell(1, 0).edit!('Mutter'));
     expect(app.screen.grid.column('spalte1'), ['Schraube', 'Mutter']);
@@ -436,7 +436,7 @@ void main() {
     expect(app.screen.grid.menu!(4, -1), isEmpty, reason: 'the row to be has nothing to offer yet');
     // A calculated column is data again, with the values it had.
     await after(() => app.screen.grid.cols.last.rename!('doppelt = n*2'));
-    expect(app.screen.grid.ofColumn('n', 'Typ').menu.map((a) => a.label), contains('Datum (Date)'));
+    expect(app.screen.grid.ofColumn('n', 'Typ').menu.map((a) => a.label), contains('Datum'));
     await after(() => app.screen.grid.ofColumn('doppelt', 'In Daten umwandeln').run!());
     expect((app.screen.grid.cols[2].calc, app.screen.grid.at(0, 'doppelt').text), (false, '4'));
 
@@ -476,7 +476,7 @@ void main() {
     await after(() => app.screen.grid.cols.last.rename!('note'));
     expect(app.hasBook, isFalse);
     expect(app.screen.grid.names, ['item', 'qty', 'price', 'amount', 'note']);
-    expect(app.screen.grid.column('amount'), ['2.38', '4.76', '99', '9.52'], reason: 'it calculates as before');
+    expect(app.screen.grid.column('amount'), ['2,38', '4,76', '99', '9,52'], reason: 'it calculates as before');
     // A row is added with the workbook as without: that needs no leave.
     await after(() => app.screen.act(W.undo).run!());
     await after(() => app.screen.act(W.undo).run!());
@@ -554,7 +554,7 @@ void main() {
 
     // A value taken another way, named anew by its head, and one taken out.
     await after(() => pick(app.screen.grid.ofColumn('price', 'Zusammenfassen als').menu, 'Mittel').run!());
-    expect(app.screen.grid.column('price'), ['2', '2.5', '5']);
+    expect(app.screen.grid.column('price'), ['2', '2,5', '5']);
     expect(pick(app.screen.grid.ofColumn('price', 'Zusammenfassen als').menu, 'Mittel').on, isTrue);
     await after(() => app.screen.grid.cols[3].rename!('umsatz'));
     await after(() => app.screen.grid.ofColumn('qty', 'Aus der Auswertung nehmen').run!());
@@ -645,7 +645,7 @@ void main() {
     await after(() => landing.paste('region\tmenge\tpreis\nnord\t2\t1,5\nsüd\t3\t2,5\nnord\t5\t1,5\n'));
     expect((app.place.store, app.place.item), ('Eingefügt', 'Tabelle1'));
     expect(app.screen.grid.names, ['region', 'menge', 'preis']);
-    expect(app.screen.grid.column('preis'), ['1.5', '2.5', '1.5']);
+    expect(app.screen.grid.column('preis'), ['1,5', '2,5', '1,5']);
 
     // The field for commands: what fits the words typed is proposed, and done when taken.
     Entry field() => app.screen.head.whereType<Entry>().single;
@@ -664,7 +664,7 @@ void main() {
     expect(app.screen.grid.column('region'), ['süd']);
     await after(() => app.screen.grid.cols[0].filter!.done!(''));
     await after(() => field().done!('betrag = menge*preis'));
-    expect(app.screen.grid.column('betrag'), ['3', '7.5', '7.5']);
+    expect(app.screen.grid.column('betrag'), ['3', '7,5', '7,5']);
     expect(offered('formeln'), contains('Formeln'));
     expect(offered('csv'), ['CSV']);
     await after(() => field().done!('nichts davon'));
@@ -702,7 +702,7 @@ void main() {
     final before = app.screen.formula.put!.n;
     app.screen.act(W.discard).run!();
     expect((app.draft, app.screen.formula.put!.text, app.screen.formula.put!.n > before), (null, '= menge*preis', true));
-    expect(app.screen.grid.column('betrag'), ['3', '7.5', '7.5']);
+    expect(app.screen.grid.column('betrag'), ['3', '7,5', '7,5']);
     app.screen.formula.typing!('= menge*preis*2', 15);
     await tried();
     await after(() => app.screen.act(W.take).run!());
@@ -721,7 +721,7 @@ void main() {
     expect(app.screen.grid.column('menge'), ['2', '5']);
     expect((value('nord').on, value('süd').note), (true, '1'), reason: 'the values of the column stay to choose from');
     await after(() => app.screen.grid.cols[1].pick!());
-    expect(app.screen.side.whereType<Words>().map((w) => w.text), contains('von 2 bis 5 · Mittel 3.5'));
+    expect(app.screen.side.whereType<Words>().map((w) => w.text), contains('von 2 bis 5 · Mittel 3,5'));
     await after(() => app.screen.grid.cols[0].pick!());
     await after(() => value('nord').run!());
     expect(app.screen.grid.count, 3);
@@ -878,8 +878,8 @@ void main() {
     expect(grid.names, ['item', 'qty', 'price', 'amount']);
     expect(grid.cols[3].calc, isTrue);
     expect(grid.cols[3].tip, contains('ROUND([@qty]*[@price]'));
-    expect(grid.column('amount'), ['2.38', '4.76', '99', '9.52']);
-    expect(grid.foot.map((c) => c.text), ['', '10', '8', '115.66', '']);
+    expect(grid.column('amount'), ['2,38', '4,76', '99', '9,52']);
+    expect(grid.foot.map((c) => c.text), ['', '10', '8', '115,66', '']);
     expect(app.screen.words, contains('4 Zeilen'));
     expect(app.screen.foot.map((a) => '${a.label} ${a.note}'), ['Sales Tabelle', 'Model Einzelwerte', '+ null'], reason: 'the tables are tabs at the foot, as Excel has its sheets');
   });
@@ -895,17 +895,17 @@ void main() {
     expect(grid.at(2, 'amount').ground, Ground.own, reason: 'a fixed value in a calculated column');
     expect(grid.at(2, 'amount').edit, isNotNull);
     await after(() => grid.at(0, 'qty').edit!('10'));
-    expect(app.screen.grid.at(0, 'amount').text, '23.8');
+    expect(app.screen.grid.at(0, 'amount').text, '23,8');
     // As in Excel everything is calculated at once: what needs the workbook too.
     expect(app.screen.messages.last.text, startsWith('Mappe gerechnet'));
     expect(app.screen.words, isNot(contains('Mappe nicht aktuell')));
     // The single cells that read the table follow.
     await after(() => app.screen.act('Model').run!());
-    expect(app.screen.grid.column('value'), ['0.19', '137.08', '']);
+    expect(app.screen.grid.column('value'), ['0,19', '137,08', '']);
     expect(app.screen.grid.at(1, 'value').raw, startsWith('= '), reason: 'a calculated single value shows its formula to type in');
     await after(() => app.screen.act(W.undo).run!());
     expect(app.screen.messages.last.text, 'Zurückgenommen: Zeilen von Sales');
-    expect(app.screen.grid.column('value'), ['0.19', '115.66', '']);
+    expect(app.screen.grid.column('value'), ['0,19', '115,66', '']);
     expect(app.screen.act(W.undo).tip, 'Zurücknehmen: Mappe rechnen', reason: 'what is left is the run that opened the store');
   });
 
@@ -958,7 +958,7 @@ void main() {
     expect(app.screen.grid.count, 5);
     await after(() => app.screen.grid.at(4, 'qty').edit!('2'));
     await after(() => app.screen.grid.at(4, 'price').edit!('5'));
-    expect(app.screen.grid.at(4, 'amount').text, '11.9');
+    expect(app.screen.grid.at(4, 'amount').text, '11,9');
     expect(app.screen.has('rows.drop'), isFalse);
     await after(() => app.screen.grid.head(1).pick!());
     expect(app.screen.grid.head(1).picked, isTrue);
@@ -1028,7 +1028,7 @@ void main() {
     expect(app.screen.sheet.cell(1, 1)!.picked, isTrue);
     expect(app.screen.words, contains('B2'));
     await after(() => app.screen.formula.done!('7'));
-    expect(app.screen.sheet.cell(1, 3)!.text, '16.66');
+    expect(app.screen.sheet.cell(1, 3)!.text, '16.66', reason: 'the sheet as the workbook formats it (stage 17)');
     await after(() => app.screen.sheet.cell(1, 3)!.tap!());
     expect(app.screen.formula.value, startsWith('=ROUND('));
   });
@@ -1056,7 +1056,7 @@ void main() {
     await after(() => app.screen.act(W.takeFrom('model.new.xlsx')).run!());
     expect(host.asked.last, startsWith('Daten aus model.new.xlsx übernehmen? Sales: 4 → 4 Zeilen. Die Zeilen der Datei ersetzen die Daten hier; Formeln, Namen und alles andere'));
     expect(app.messages.last.text, 'Daten aus model.new.xlsx übernommen. Sales: 4 → 4 Zeilen.');
-    expect((app.screen.grid.column('qty').first, app.screen.grid.column('amount').first), ('10', '23.8'));
+    expect((app.screen.grid.column('qty').first, app.screen.grid.column('amount').first), ('10', '23,8'));
     await after(() => app.screen.act(W.history).run!());
     expect(app.screen.side.whereType<Act>().toList()[1].label, 'Daten aus model.new.xlsx');
     // Not taken, when the person says no.
@@ -1078,6 +1078,23 @@ void main() {
     await after(() => app.screen.act(W.refresh).run!());
     expect(host.asked.last, startsWith('Daten aus model.xlsx übernehmen? Sales: 4 → 4 Zeilen.'));
     expect((app.place.store, app.screen.grid.column('qty').first), ('model.xlsx.store', '10'));
+  });
+
+  test('every refusal the server has an id for has words of the app, with its arguments', () async {
+    final codes = list((await app.backend.call('codes'))['codes']);
+    expect(codes, isNotEmpty);
+    for (final c in codes) {
+      final id = c['id'] as String, args = [for (final a in c['args'] as List) '$a'];
+      expect(W.refusals.containsKey(id), isTrue, reason: 'no words for the refusal $id');
+      final said = W.refusals[id]!([for (final a in args) '<$a>']);
+      expect(W.technical.hasMatch(said) || said.contains(W.technicalNote), isFalse, reason: said);
+      expect(plainly('$id(${[for (final a in args) '<$a>'].join('|')}): the English words'), said, reason: 'taken apart by its id');
+    }
+    // As a server says it: an id with arguments, and the English after it.
+    expect(plainly('no_column(Sales|qty): "Sales" has no column "qty"'), '»Sales« hat keine Spalte »qty«.');
+    expect(plainly('ValueError: held(Anna|3): held by Anna for 3 s: try again in a moment'), startsWith('Nicht geändert: Anna arbeitet gerade'));
+    // What has no words yet is said as it is, marked.
+    expect(plainly('the frobnicator is not ready for this'), '${W.technicalNote} the frobnicator is not ready for this');
   });
 
   test('what the app says to a person of Excel has no word of the technique beneath (T8)', () async {
@@ -1132,7 +1149,7 @@ void main() {
     }
     await after(() => app.go(Place(app.place.store, Level.book)));
     look();
-    final technical = [for (final t in said) if (W.technical.hasMatch(t)) t];
+    final technical = [for (final t in said) if (W.technical.hasMatch(t) || t.startsWith(W.technicalNote)) t];
     expect(technical, isEmpty, reason: 'words of the technique on the screens of a person of Excel');
   });
 
@@ -1182,7 +1199,7 @@ void main() {
     expect(typed('wahr'), true);
     expect(typed(' '), isNull);
     expect(shown(2.0), '2');
-    expect(shown(1 / 3), '0.333333');
+    expect(shown(1 / 3), '0,333333');
     expect(colName(27), 'AB');
     expect(rangeOf('B2:AB10'), (1, 1, 9, 27));
   });
@@ -1216,7 +1233,7 @@ void moreTests() {
     expect(grid.at(0, 'sheet').edit, isNull, reason: 'the sheet of a row is where it lies');
     expect(app.screen.has(W.parquet), isFalse, reason: 'a stack has no file of its own');
     // A value of the second sheet, through the stack.
-    await after(() => grid.at(3, 'Volume plan').edit!('2.5'));
+    await after(() => grid.at(3, 'Volume plan').edit!('2,5'));
     expect(app.screen.grid.at(3, 'difference').text, '10');
     // A row more goes to the last sheet.
     await after(() => app.screen.act(W.addRow).run!());
@@ -1274,11 +1291,11 @@ void moreTests() {
     expect(app.screen.has(W.book), isFalse);
     // Changed and calculated again, as in a store.
     await after(() => app.screen.grid.at(0, 'qty').edit!('10'));
-    expect(app.screen.grid.at(0, 'amount').text, '23.8');
+    expect(app.screen.grid.at(0, 'amount').text, '23,8');
     await after(() => app.screen.grid.at(0, 'amount').tap!());
     // A formula too: written with names, translated for the data alone.
     await after(() => app.screen.formula.done!('= qty*price*100'));
-    expect(app.screen.grid.at(0, 'amount').text, '2000');
+    expect(app.screen.grid.at(0, 'amount').text, '2.000');
     await after(() => app.screen.act(W.formulas).run!());
     expect(app.screen.words, contains('Diese Daten haben keine Mappe: Die Daten mit ihren Formeln sind das Dokument.'));
     app.close();
@@ -1301,7 +1318,7 @@ class TestChat {
     return (method, params) async {
       final client = HttpClient();
       final request = await client.postUrl(server.base.resolve('mcp/local'));
-      request.write(jsonEncode({'jsonrpc': '2.0', 'id': ++id, 'method': method, 'params': params}));
+      request.write(jsonEncode({'jsonrpc': '2,0', 'id': ++id, 'method': method, 'params': params}));
       final answer = jsonDecode(await utf8.decodeStream(await request.close())) as Json;
       client.close();
       return answer;
@@ -1312,7 +1329,7 @@ class TestChat {
     said.add('${m['method']}');
     if (m['method'] == 'ui/initialize') {
       backend.receive({
-        'jsonrpc': '2.0',
+        'jsonrpc': '2,0',
         'id': m['id'],
         'result': {
           'protocolVersion': '2026-01-26',
@@ -1352,12 +1369,12 @@ void chatTests() {
     await chat.backend.connect();
     expect(chat.backend.context['theme'], 'dark');
     expect(chat.said, ['ui/initialize', 'ui/notifications/initialized']);
-    chat.backend.receive({'jsonrpc': '2.0', 'method': 'ui/notifications/tool-input', 'params': {'arguments': {'store': 'model.xlsx.store', 'level': 'data', 'item': 'Sales'}}});
+    chat.backend.receive({'jsonrpc': '2,0', 'method': 'ui/notifications/tool-input', 'params': {'arguments': {'store': 'model.xlsx.store', 'level': 'data', 'item': 'Sales'}}});
     await app.settled;
-    expect(app.screen.grid.column('amount'), ['2.38', '4.76', '99', '9.52']);
+    expect(app.screen.grid.column('amount'), ['2,38', '4,76', '99', '9,52']);
     app.screen.grid.at(0, 'qty').edit!('10');
     await app.settled;
-    expect(app.screen.grid.at(0, 'amount').text, '23.8');
+    expect(app.screen.grid.at(0, 'amount').text, '23,8');
     expect(app.screen.messages.last.text, startsWith('Mappe gerechnet'));
     // What fails at the server is said in the app.
     app.go(const Place('model.xlsx.store', Level.data, 'Nothing'));
@@ -1379,16 +1396,16 @@ void chatTests() {
     final app = App(chat.backend, TestHost());
     chat.backend.onInput = (a) => app.go(Place(a['store'] as String?));
     await chat.backend.connect();
-    chat.backend.receive({'jsonrpc': '2.0', 'method': 'ui/notifications/tool-input', 'params': {'arguments': {'store': store}}});
+    chat.backend.receive({'jsonrpc': '2,0', 'method': 'ui/notifications/tool-input', 'params': {'arguments': {'store': store}}});
     await app.settled;
     expect(app.place, Place(store, Level.data, 'Sales'));
-    expect(app.screen.grid.column('amount'), ['2.38', '4.76', '99', '9.52']);
+    expect(app.screen.grid.column('amount'), ['2,38', '4,76', '99', '9,52']);
     final pick = app.screen.head.whereType<Pick>().single;
     expect(pick.value, store);
     expect(pick.options, [(store, 'model.xlsx')]);
     app.screen.grid.at(0, 'qty').edit!('10');
     await app.settled;
-    expect(app.screen.grid.at(0, 'amount').text, '23.8');
+    expect(app.screen.grid.at(0, 'amount').text, '23,8');
     // There is no workspace to choose from: the agent opens workbooks.
     app.screen.act(W.start).run!();
     await app.settled;

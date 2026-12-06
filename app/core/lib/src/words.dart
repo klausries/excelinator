@@ -100,4 +100,39 @@ abstract final class W {
 
   /// The controls that lead one step deeper and may name the technique.
   static const deeper = {'as.polars', 'parquet'};
+
+  /// Refusals of the engine by their id (see crates/xl-engine/src/said.rs), in words of
+  /// the app: the arguments are those the id has there. A test holds that every id the
+  /// server knows has one.
+  static final refusals = <String, String Function(List<String>)>{
+    'changed_meanwhile': (a) => 'Nicht geändert: ${who(a.first)} hat inzwischen etwas geändert. Die Anzeige ist jetzt auf dem neuen Stand; bitte die Änderung noch einmal machen.',
+    'held': (a) => 'Nicht geändert: ${a.first == 'another program' ? 'Ein anderes Programm' : who(a.first)} arbeitet gerade an diesen Daten (seit ${a[1]} s). Bitte gleich noch einmal versuchen.',
+    'not_writable': (a) => 'Nicht geändert: In diesen Ordner lässt sich nicht schreiben (${a.first}).',
+    'other_tab': (a) => 'Nicht geändert: Dieser Ordner ist in einem anderen Reiter des Browsers offen und wird dort geändert. Hier lässt er sich nur ansehen; ändern Sie ihn im anderen Reiter.',
+    'has_workbook': (a) => 'Das geht nur ohne die Mappe: Welche Tabellen und Spalten es gibt, bestimmt die Mappe. In der Mappe ändern, oder »Ohne Mappe weiter …«.',
+    'no_table': (a) => 'Es gibt keine Tabelle »${a.first}«.',
+    'no_column': (a) => '»${a.first}« hat keine Spalte »${a[1]}«.',
+    'table_exists': (a) => 'Es gibt schon eine Tabelle »${a.first}«.',
+    'table_name': (a) => '»${a.first}« kann kein Name einer Tabelle sein: Buchstaben, Ziffern und _, vorn keine Ziffer (Formeln schreiben ihn so).',
+    'not_alike': (a) => '${a.first} ist nicht gebaut wie die Daten hier: ${notAlike(a[1])}. Nichts wurde geändert.',
+    'not_utf8': (a) => '${a.first} ist nicht als UTF-8 gespeichert: in Excel als »CSV UTF-8« speichern.',
+    'by_address': (a) => 'Die Formel liest Zellen nach ihrer Adresse (${a.first}): Daten haben keine Zellen, nur Spalten und benannte Werte.',
+    'regions_change': (a) => 'Nicht geändert: Mit diesen Daten wäre die Mappe anders gebaut (eine Tabelle stieße an das, was neben oder unter ihr steht). Die Tabelle anders lang machen oder in der Mappe Platz schaffen.',
+    'damaged_step': (a) => 'Der Stand vor »${a.first}« lässt sich nicht zurückholen: Ein anderes Programm hat in die Dateien geschrieben.',
+  };
+
+  /// Who did something, as said here.
+  static String who(String by) => by.isEmpty ? 'Jemand anderes' : by == 'Agent' ? 'Der Agent' : by;
+
+  /// Why a file is not built like the data (what the engine says, `"Sales": the file has
+  /// no column "price"`), in words of the app.
+  static String notAlike(String why) => why.split('; ').map((w) {
+    final lacks = RegExp(r'^"(.+)": the file has no column (.+)$').firstMatch(w);
+    if (lacks != null) return 'für »${lacks[1]}« fehlt ihr die Spalte ${lacks[2]!.replaceAllMapped(RegExp(r'"([^"]+)"'), (x) => '»${x[1]}«')}';
+    final none = RegExp(r'^"(.+)": no table').firstMatch(w);
+    return none == null ? w : 'keine ihrer Tabellen hat die Spalten von »${none[1]}«';
+  }).join('; ');
+
+  /// What stands before a text of the engine that has no words of the app yet.
+  static const technicalNote = 'Technischer Hinweis:';
 }

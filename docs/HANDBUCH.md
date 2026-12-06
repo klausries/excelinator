@@ -201,6 +201,17 @@ Meldung über der Seite, und nur der letzte. Beides wird Screenreadern angesagt 
 tragen dort ihre Rollen). Die Farben haben in beiden Schemata den Kontrast, den WCAG 2.1 AA verlangt; ein Test
 rechnet das für die Farbliste nach.
 
+**Wenn etwas nicht geht.** Der Rechenkern lehnt in Englisch ab (Agenten lesen es) und stellt den häufigen Ablehnungen
+eine feste Kennung mit ihren Angaben voran, etwa `no_column(Sales|qty): "Sales" has no column "qty"`. Die App sagt
+danach auf Deutsch, was los ist (»»Sales« hat keine Spalte »qty«.«); für jede Kennung, die der Server kennt (Aufruf
+`codes`), verlangt ein Test eine deutsche Fassung. Was noch keine hat, steht hinter »Technischer Hinweis:«.
+
+**Zahlen wie in Excel.** Zahlen stehen mit Komma und Punkten zwischen den Tausendern (`1.234,5`), Wahrheitswerte als
+WAHR und FALSCH, Datumsangaben als `31.01.2026`. Getippt wird ebenso: `1.234,5`, `1234,5` und `2.5` sind Zahlen (ein
+Punkt trennt Tausender nur, wo er so steht: `1.234` ist eintausendzweihundertvierunddreißig), `31.1.2026` ist ein Datum,
+im Filter `> 1.000` und `< 31.01.2026` ebenso. Kopiert wird in derselben Form, sodass Excel die Werte als Zahlen einfügt.
+Das Blatt der Mappe zeigt die Zellen, wie die Mappe sie formatiert.
+
 **Was sofort rechnet.** Wie weit eine Mappe ohne Excel rechnet, sagt überall derselbe Satz: »3 von 4 Formeln rechnen
 sofort (75 %); eine rechnet über die Excel-Mappe«. Er steht in der Zeile über den Daten, über der Liste unter
 »Formeln« und über dem Programm. Eine Formel trägt entsprechend »rechnet sofort« (das Ergebnis ist dasselbe wie in
