@@ -12,7 +12,8 @@
 #   T2   notes_check: DIFFERENT = 0, workbooks not fewer than before
 #   T2b  golden: different = 0 (the tests assert it), counts recorded
 #   T3   notes_check: the share calculated from the notes not lower than before
-#   T4   big_time: not more than 10 % slower than before, values the same
+#   T4   big_time: not more than 10 % slower than before, values the same; run 500 000
+#        rows <= 50 s, 100 000 <= 9 s, server <= 5 GB (since stage 20)
 #   T6   shape_check: no more "NOT"/"OTHER" lines than before
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")/.." || exit 1
@@ -61,6 +62,9 @@ fi
 if [ "$what" = all ] || [ "$what" = big ]; then
   cargo build --profile quick -p xl-mcp --bin xl-mcp --example big_time || exit 1
   ./target/quick/examples/big_time 100000 500000 --tsv out/measure/big.tsv 2>out/measure/big.txt || { echo "T4: values not as the workbook (out/measure/big.txt)" >&2; status=1; }
+  # Fixed limits since stage 20 (on the machine the figures are kept for): a run of
+  # 500 000 rows at most 50 s, of 100 000 at most 9 s; the server at most 5 GB.
+  awk -F'\t' '($1=="500000" && $2=="run_s" && $3>50) || ($1=="100000" && $2=="run_s" && $3>9) || ($1=="500000" && $2=="server_peak_mb" && $3>5000) {print "T4: " $1 " rows " $2 " " $3 " over its limit"; bad=1} END {exit bad}' out/measure/big.tsv >&2 || status=1
   compare out/measure/big.tsv "measure/big_time-$machine.tsv"
 fi
 exit $status

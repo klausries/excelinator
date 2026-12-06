@@ -374,7 +374,7 @@ fn seen(items: &[(J, Frame)], reads: &J) -> String {
     format!("{:016x}", h.finish())
 }
 
-fn hash_data(h: &mut impl std::hash::Hasher, data: &Data) {
+pub(crate) fn hash_data(h: &mut impl std::hash::Hasher, data: &Data) {
     use std::hash::Hash;
     match data {
         Data::Null(n) => n.hash(h),

@@ -17,24 +17,10 @@ use crate::engine::{store, tables, view};
 
 const VIEWS: &str = "views.json";
 
-type Held = (PathBuf, std::time::SystemTime, Arc<Workbook>);
-/// The workbooks read last (a few: several people may look at several stores).
-static BOOKS: Mutex<Vec<Held>> = Mutex::new(Vec::new());
-
-/// The workbook of a store, read once for as long as its file stays as it is.
+/// The workbook of a store, read once for as long as its file stays as it is (the
+/// engine keeps the last few, and what `run` wrote).
 fn workbook(dir: &Path) -> Result<Arc<Workbook>, String> {
-    let path = store::paths(dir).1;
-    let time = std::fs::metadata(&path).and_then(|m| m.modified()).map_err(|_| "this is data alone, without a workbook: what shows or changes the workbook cannot be done here".to_string())?;
-    if let Some((_, _, wb)) = BOOKS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, t, _)| *p == path && *t == time) {
-        return Ok(wb.clone());
-    }
-    // (Read without holding the others: another call may read another meanwhile.)
-    let wb = Arc::new(store::read_workbook(dir)?.0);
-    let mut held = BOOKS.lock().unwrap_or_else(|e| e.into_inner());
-    held.retain(|(p, _, _)| *p != path);
-    held.insert(0, (path, time, wb.clone()));
-    held.truncate(4);
-    Ok(wb)
+    store::workbook_of(dir)
 }
 
 /// Who looked at which store lately, and when (in this program, while it runs).

@@ -490,7 +490,7 @@ fn stack_named(dir: &Path, name: &str) -> Option<crate::stack::Stack> {
 /// Write a store: the workbook, a Parquet file with its note for each region, the notes
 /// once more, the model. `was`: the files as they were read before (region, note, frame
 /// as the file holds it); one that would be written as it is stays the file it is.
-fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Region], was: &[(String, Option<J>, Frame)]) -> Result<Vec<(String, usize)>, String> {
+fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Region], was: &[(String, Option<J>, u64)]) -> Result<Vec<(String, usize)>, String> {
     io(fs::create_dir_all(dir.join("data")), "cannot make", &dir.join("data"))?;
     let path = dir.join(WORKBOOK);
     io(put(&path, bytes), "cannot write", &path)?;
@@ -521,7 +521,7 @@ fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Regio
     for ((r, note), (_, df)) in found.iter().zip(&notes).zip(&items) {
         let path = dir.join(file_name(&r.name));
         // What is as it was stays the file it was (the states kept for undo share it).
-        let same = was.iter().any(|(name, n, f)| *name == r.name && n.as_ref() == Some(note) && f == df) && path.exists();
+        let same = was.iter().any(|(name, n, f)| *name == r.name && n.as_ref() == Some(note) && *f == frame_mark(df)) && path.exists();
         if !same {
             write_parquet(b, &path, df, Some(note))?;
         }
@@ -551,6 +551,67 @@ pub fn read_model(dir: &Path) -> Result<J, String> {
     let path = dir.join(MODEL);
     let text = io(fs::read_to_string(&path), "cannot read", &path)?;
     serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))
+}
+
+/// The workbooks read last, by their file and the time it was written: a workbook is
+/// read once while its file stays as it is (a large one takes seconds), and what `run`
+/// wrote is kept as it wrote it.
+type Read = (PathBuf, std::time::SystemTime, std::sync::Arc<Workbook>);
+static READ: std::sync::Mutex<Vec<Read>> = std::sync::Mutex::new(Vec::new());
+
+fn time_of(path: &Path) -> Option<std::time::SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The workbook of a store, shared (read once while its file stays as it is).
+pub fn workbook_of(dir: &Path) -> Result<std::sync::Arc<Workbook>, String> {
+    let path = dir.join(WORKBOOK);
+    let time = time_of(&path).ok_or_else(|| "this is data alone, without a workbook: what shows or changes the workbook cannot be done here".to_string())?;
+    if let Some((_, _, wb)) = READ.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, t, _)| *p == path && *t == time) {
+        return Ok(wb.clone());
+    }
+    let wb = std::sync::Arc::new(read_workbook(dir)?.0);
+    keep_read(path, time, wb.clone());
+    Ok(wb)
+}
+
+fn keep_read(path: PathBuf, time: std::time::SystemTime, wb: std::sync::Arc<Workbook>) {
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    read.retain(|(p, _, _)| *p != path);
+    read.insert(0, (path, time, wb));
+    read.truncate(4);
+}
+
+/// The workbook of a store to change, and the bytes of its file: the one read before if
+/// the file is as it was then (taken out, not copied, where nothing else holds it).
+fn workbook_to_change(dir: &Path) -> Result<(Workbook, Vec<u8>), String> {
+    let path = dir.join(WORKBOOK);
+    let bytes = io(fs::read(&path), "cannot read", &path)?;
+    let time = time_of(&path);
+    let held = {
+        let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+        let at = read.iter().position(|(p, t, _)| *p == path && Some(*t) == time);
+        at.map(|k| read.remove(k).2)
+    };
+    let wb = match held {
+        Some(wb) => std::sync::Arc::try_unwrap(wb).unwrap_or_else(|shared| (*shared).clone()),
+        None => xl_cells::read_bytes(bytes.clone()).map_err(|e| format!("{}: {e}", path.display()))?,
+    };
+    Ok((wb, bytes))
+}
+
+/// A mark of the values of a frame (to tell whether a table is as it was without
+/// holding a copy of it).
+fn frame_mark(df: &Frame) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    df.height.hash(&mut h);
+    for c in &df.columns {
+        c.name.hash(&mut h);
+        std::mem::discriminant(&c.data).hash(&mut h);
+        crate::tables::hash_data(&mut h, &c.data);
+    }
+    h.finish()
 }
 
 /// The workbook of a store and the bytes of its file.
@@ -1507,7 +1568,7 @@ impl Steps {
 fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Result<RunReport, String> {
     let mut steps = Steps::new("run");
     let wanted = read_model(dir)?;
-    let (mut wb, bytes) = read_workbook(dir)?;
+    let (mut wb, bytes) = workbook_to_change(dir)?;
     steps.mark("read the workbook");
     let mut report = RunReport::default();
     // 1. Logic the model states differently from the workbook.
@@ -1538,12 +1599,14 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     // 2. The data: what is not calculated, from the Parquet files.
     let mut items = Vec::new();
     let mut was = Vec::new();
-    for region in regions_like(&wb, &tables) {
+    // (The regions as found above, unless logic was set into the workbook since.)
+    let regions = if report.logic_changed.is_empty() { found } else { regions_like(&wb, &tables) };
+    for region in regions {
         let path = dir.join(file_name(&region.name));
         if path.exists() {
             let df = read_parquet(b, &path)?;
             let note = b.read_note(&path).ok().flatten().and_then(|n| serde_json::from_str::<J>(&n).ok());
-            was.push((region.name.clone(), note, df.clone()));
+            was.push((region.name.clone(), note, frame_mark(&df)));
             let df = if region.kind == RegionKind::Cells { wide(df).map_err(|why| format!("{}: {why}", region.name))? } else { df };
             items.push((region, df));
         }
@@ -1600,6 +1663,13 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     steps.mark("write the workbook");
     report.regions = save(b, dir, &done, &out, &after, &was)?;
     steps.mark("save data, notes and lifted plans");
+    // What was written is what the next reading of the workbook gets.
+    // (In the order of a workbook read from its file: what reads it next sees the same.)
+    if let Some(time) = time_of(&dir.join(WORKBOOK)) {
+        let mut done = done;
+        done.cells.in_order();
+        keep_read(dir.join(WORKBOOK), time, std::sync::Arc::new(done));
+    }
     // What is no region any more (after cells were typed into) leaves no file behind.
     for gone in &report.regions_gone {
         let _ = fs::remove_file(dir.join(file_name(gone)));

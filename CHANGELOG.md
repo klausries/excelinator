@@ -2,6 +2,11 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Large workbooks: the engine keeps the workbook it read, and what `run` wrote, for the
+  next reading (a few, while the file stays as it is); the regions are found once where
+  no logic was set; the tables of before are compared by a mark, not held as copies.
+  `run` of 500 000 rows 48.8 s (was 60.9), of 100 000 8.4 s (was 10.6); T4 holds these as
+  fixed limits (≤ 50 s, ≤ 9 s, server ≤ 5 GB).
 - Reading without waiting: the server answers several calls at a time (`XL_THREADS`);
   readings go beside readings, a change has the store alone, and a reading during a long
   change gets the last whole state at once (`.undo/.busy`; a page during a run of 100 000

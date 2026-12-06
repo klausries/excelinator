@@ -196,6 +196,19 @@ impl Cells {
         each!(sheet, row, col, kind, num, text, formula, style, float_text, array_ref, rich, iso);
     }
 
+    /// The cells in (sheet, row, col) order, each place once (the last written wins): as a
+    /// workbook read from its file has them.
+    pub fn in_order(&mut self) {
+        let order = self.sorted_unique();
+        macro_rules! each {
+            ($($field:ident),*) => {$({
+                let old = std::mem::take(&mut self.$field);
+                self.$field = order.iter().map(|&i| old[i].clone()).collect();
+            })*};
+        }
+        each!(sheet, row, col, kind, num, text, formula, style, float_text, array_ref, rich, iso);
+    }
+
     /// Indices in (sheet, row, col) order. Of cells written to the same place the last one wins.
     pub fn sorted_unique(&self) -> Vec<usize> {
         let mut idx: Vec<usize> = (0..self.len()).collect();
