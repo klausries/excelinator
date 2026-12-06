@@ -18,19 +18,45 @@ use crate::engine::{store, tables, view};
 const VIEWS: &str = "views.json";
 
 type Held = (PathBuf, std::time::SystemTime, Arc<Workbook>);
-static BOOK: Mutex<Option<Held>> = Mutex::new(None);
+/// The workbooks read last (a few: several people may look at several stores).
+static BOOKS: Mutex<Vec<Held>> = Mutex::new(Vec::new());
 
 /// The workbook of a store, read once for as long as its file stays as it is.
 fn workbook(dir: &Path) -> Result<Arc<Workbook>, String> {
     let path = store::paths(dir).1;
     let time = std::fs::metadata(&path).and_then(|m| m.modified()).map_err(|_| "this is data alone, without a workbook: what shows or changes the workbook cannot be done here".to_string())?;
-    let mut held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, _, wb)) = held.as_ref().filter(|(p, t, _)| *p == path && *t == time) {
+    if let Some((_, _, wb)) = BOOKS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, t, _)| *p == path && *t == time) {
         return Ok(wb.clone());
     }
+    // (Read without holding the others: another call may read another meanwhile.)
     let wb = Arc::new(store::read_workbook(dir)?.0);
-    *held = Some((path, time, wb.clone()));
+    let mut held = BOOKS.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(p, _, _)| *p != path);
+    held.insert(0, (path, time, wb.clone()));
+    held.truncate(4);
     Ok(wb)
+}
+
+/// Who looked at which store lately, and when (in this program, while it runs).
+static HERE: Mutex<Vec<(PathBuf, String, std::time::Instant)>> = Mutex::new(Vec::new());
+
+/// How long one counts as here after one last looked (`XL_HERE_SECONDS`, else 20).
+fn here_for() -> std::time::Duration {
+    std::time::Duration::from_secs(std::env::var("XL_HERE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20))
+}
+
+/// `by` is at the store now; who is there (the last to look first).
+fn here(dir: &Path, by: Option<&str>) -> J {
+    let now = std::time::Instant::now();
+    let mut all = HERE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(by) = by.filter(|b| !b.is_empty()) {
+        all.retain(|(d, n, _)| !(d == dir && n == by));
+        all.push((dir.to_path_buf(), by.to_string(), now));
+    }
+    all.retain(|(_, _, t)| now.duration_since(*t) < here_for());
+    let mut there: Vec<&(PathBuf, String, std::time::Instant)> = all.iter().filter(|(d, _, _)| d == dir).collect();
+    there.sort_by_key(|(_, _, t)| std::cmp::Reverse(*t));
+    json!(there.iter().map(|(_, n, t)| json!({ "name": n, "ago": now.duration_since(*t).as_secs() })).collect::<Vec<_>>())
 }
 
 /// A change of a store: the state before it is kept (for `undo`) and comes back if the
@@ -608,6 +634,28 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             }
         }
     }
+    // Where a store is: the version of now, read without waiting (its file is replaced
+    // whole).
+    if op == "state" {
+        return act(cfg, op, args);
+    }
+    // A reading while another call changes the store reads the last whole state instead of
+    // waiting for the change (which may take long: a large workbook calculating).
+    if access == store::Access::Read {
+        if let Some(dir) = args["store"].as_str().and_then(|s| cfg.place(s).ok()) {
+            if store::held_alone(&dir) {
+                if let Some((state, version)) = store::underway(&dir) {
+                    let mut at = args.clone();
+                    at["store"] = json!(state.to_string_lossy());
+                    let mut out = act(&cfg.on_paths(), op, &at)?;
+                    if out.get("version").is_some() {
+                        out["version"] = json!(version);
+                    }
+                    return Ok(out);
+                }
+            }
+        }
+    }
     held(cfg, args, &store::user(), access, || act(cfg, op, args))
 }
 
@@ -725,7 +773,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 Some("redo") => last["what"].as_str().map(|w| format!("redo of {w}")),
                 _ => last["what"].as_str().map(str::to_string),
             };
-            Ok(json!({ "version": store::version(&dir), "what": what, "by": last["by"], "at": last["at"], "kind": last["kind"] }))
+            Ok(json!({ "version": store::version(&dir), "what": what, "by": last["by"], "at": last["at"], "kind": last["kind"], "here": here(&dir, args["by"].as_str()) }))
         }
         "step" => {
             let (dir, back) = (dir()?, args["back"].as_u64().unwrap_or(1) as usize);

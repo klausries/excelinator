@@ -704,6 +704,7 @@ class _GridState extends State<Grid> {
   @override
   Component build(BuildContext context) {
     final g = component.grid, nav = g.nav;
+    g.editing?.call(editing != null);
     final (r0, r1, c0, c1) = nav?.range ?? (-1, -1, -1, -1);
     final many = nav != null && (r1 > r0 || c1 > c0);
     // Of a long table only the rows in sight are on the page, some more above and

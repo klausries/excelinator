@@ -111,6 +111,12 @@ class App {
   String? beside;
   Json? card;
 
+  /// Who else looked at the store shown lately (the server says it, where it can).
+  List<String> here = const [];
+
+  /// Whether a cell of the grid is being typed into (the surface says it).
+  bool _cellTyping = false;
+
   /// What the values of the side's column are searched for.
   String cardSearch = '';
 
@@ -281,12 +287,18 @@ class App {
   /// Shows the store as it is, if it was changed elsewhere, and says by whom.
   Future<void> look() async {
     final store = place.store, seen = info?['version'];
-    if (store == null || seen == null || busy > 0 || draft != null) return;
+    if (store == null || seen == null || busy > 0 || draft != null || _cellTyping) return;
     final Json now;
     try {
-      now = await backend.call('state', {'store': store});
+      now = await backend.call('state', {'store': store, 'by': ?me});
     } catch (_) {
       return;
+    }
+    // Who else is at the store now (said in the head when someone is).
+    final others = [for (final h in list(now['here'])) if (h['name'] != me) '${h['name']}'];
+    if (others.join(',') != here.join(',')) {
+      here = others;
+      _changed();
     }
     if (now['version'] == seen || place.store != store || info?['version'] != seen || busy > 0) return;
     _do(() async {

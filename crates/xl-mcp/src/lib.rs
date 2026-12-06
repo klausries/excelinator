@@ -86,6 +86,12 @@ pub(crate) fn plain_name(name: &str) -> Result<&str, String> {
 }
 
 impl Config {
+    /// The same server, on paths of the machine (no workspace): what reads a state kept
+    /// in the history of a store of the workspace (see `api::call`).
+    pub(crate) fn on_paths(&self) -> Config {
+        Config { workspace: None, files_url: self.files_url.clone(), log: None, web_dir: self.web_dir.clone() }
+    }
+
     /// The place a file or store argument names.
     pub(crate) fn place(&self, arg: &str) -> Result<PathBuf, String> {
         match &self.workspace {

@@ -70,6 +70,10 @@ void main() {
     await ben.settled;
     await app.look();
     expect(app.screen.grid.column('menge'), ['20', '30', '40']);
+    // Each sees in the head that the other is here too.
+    expect(app.screen.words, contains('Auch hier: Ben'));
+    await ben.look();
+    expect(ben.screen.words, contains('Auch hier: Anna'));
 
     // The history: who and when.
     await after(() => app.screen.act(W.history).run!());

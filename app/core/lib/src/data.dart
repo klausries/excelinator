@@ -887,6 +887,7 @@ extension _Data on App {
                 if (sets.isEmpty) return say('Nichts auszufüllen: Die gewählten Spalten sind berechnet.', error: true);
                 _do(() => _patch({'set': sets}, (r) => '${sets.length} Zellen ausgefüllt. ${outcome(r)}'));
               },
+        editing: (on) => _cellTyping = on,
         copied: nav == null
             ? null
             : () {

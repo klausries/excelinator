@@ -1171,3 +1171,61 @@ fn the_history_holds_who_did_what_versions_come_back_and_its_room_has_a_limit() 
     }
     assert!(app.call("tables", json!({ "store": s }))["kept"].as_u64().unwrap() <= 400_000);
 }
+
+#[test]
+fn many_read_while_some_write_nothing_is_lost_nothing_half_and_who_is_here_is_seen() {
+    let dir = std::env::temp_dir().join(format!("xl-app-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = App::at(dir, &[("XL_HERE_SECONDS", "2")]);
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": s }));
+    let call = |op: &str, args: J| -> J {
+        let (status, body) = http(&app.addr, "POST", &format!("/api/local/{op}"), args.to_string().as_bytes());
+        assert_eq!(status, 200, "{op}: {}", String::from_utf8_lossy(&body));
+        serde_json::from_slice(&body).unwrap()
+    };
+    // Two write, eight read at the same time: every row read is whole (its amount is what
+    // its quantity makes), and no change of either is lost.
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let writers: Vec<_> = [(0, 1), (1, 101)]
+            .into_iter()
+            .map(|(row, from)| {
+                let (call, s) = (&call, &s);
+                scope.spawn(move || {
+                    for v in from..from + 15 {
+                        call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": row, "column": "qty", "value": v }] } }));
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..8 {
+            let (call, s, done) = (&call, &s, &done);
+            scope.spawn(move || {
+                let mut reads = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) || reads == 0 {
+                    for r in call("rows", json!({ "store": s, "region": "Orders" }))["rows"].as_array().unwrap() {
+                        assert_eq!(r["amount"].as_f64(), Some(r["qty"].as_f64().unwrap() * r["price"].as_f64().unwrap()), "a row half changed: {r}");
+                    }
+                    reads += 1;
+                }
+            });
+        }
+        for w in writers {
+            w.join().unwrap();
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let qty: Vec<J> = app.column(&s, "Orders", "qty");
+    assert_eq!((qty[0].clone(), qty[1].clone()), (json!(15), json!(115)));
+
+    // Who is here: two names at the same store see each other; one alone sees itself; who
+    // looks no more is gone after a while.
+    let here = |by: &str| -> Vec<String> { call("state", json!({ "store": s, "by": by }))["here"].as_array().unwrap().iter().map(|h| h["name"].as_str().unwrap().to_string()).collect() };
+    assert_eq!(here("Anna"), ["Anna"]);
+    assert_eq!(here("Ben"), ["Ben", "Anna"]);
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert_eq!(here("Ben"), ["Ben"]);
+}

@@ -2,6 +2,12 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Reading without waiting: the server answers several calls at a time (`XL_THREADS`);
+  readings go beside readings, a change has the store alone, and a reading during a long
+  change gets the last whole state at once (`.undo/.busy`; a page during a run of 100 000
+  rows: 0.01 s). Who else is at the store is said (`state` gives `here`; »Auch hier:
+  Ben« in the head). The app shows no change of others while a cell is typed into, and
+  looks after each tool result in a conversation. Workbooks read are a small map.
 - A history that holds: a journal (`.undo/journal`, only added to) says what was done,
   undone, redone, restored or taken in from outside, by whom and when; `state` and the
   app read it. Versions under a name (`mark`, `versions`, `restore`; tools

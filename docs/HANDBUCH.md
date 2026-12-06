@@ -316,7 +316,14 @@ Meldung »Von Anna geändert: …«. Wer etwas ändert, bevor seine Anzeige den 
 So trifft eine Eingabe nie eine Zeile, die inzwischen eine andere ist. An einem Server für mehrere (`--http`) fragt
 die Seite einmal nach dem Namen und merkt ihn sich im Browser; sonst gilt der Name des Benutzers am Rechner, bei den
 Werkzeugen eines Agenten »Agent«. Der Name ist eine Angabe, kein Nachweis: Wer die Adresse des Servers kennt, kann
-jeden Namen nennen.
+jeden Namen nennen. Wer sonst gerade an denselben Daten ist, steht im Kopf (»Auch hier: Ben«; nach 20 Sekunden ohne
+Blick ist er weg, `XL_HERE_SECONDS`); das gilt an einem Server, nicht über mehrere Programme an einem Ordner. Der
+Server beantwortet mehrere Aufrufe zugleich (`XL_THREADS`, Vorgabe 8): Lesen geht neben Lesen, eine Änderung
+wartet, bis sie den Speicher allein hat. Läuft eine lange Änderung (die Mappe rechnet), bekommt, wer liest, sofort
+den letzten ganzen Stand (100.000 Zeilen: 0,01 s statt 10 s Warten). Solange eine Zelle bearbeitet wird, zeigt die
+App keine fremde Änderung an; was dann eingetippt wird, wird wie oben abgewiesen, wenn sich inzwischen etwas getan
+hat. Im Gespräch sieht die Seite nach jedem Werkzeugaufruf des Agenten nach. Der Server auf dem WebAssembly-Modul
+antwortet einem Aufruf nach dem anderen.
 
 Die Dateien und Daten des Arbeitsordners; »öffnen« legt den Speicher `<Datei>.store` an und rechnet ihn
 einmal. »Mappe hinzufügen« lädt eine Datei in den Arbeitsordner. Oben wählt man den Daten; im Browser hat jede

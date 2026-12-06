@@ -157,6 +157,9 @@ void _inChat() {
   }
 
   chat.onContext = fit;
+  // In a conversation it is mostly the agent that changes the data: after each answer of a
+  // tool the page looks whether the store is another now.
+  chat.onResult = () => app.look();
   // The call that showed the app says where it starts.
   chat.onInput = (a) => app.go(Place(a['store'] as String?, Level.values.where((l) => l.name == a['level']).firstOrNull ?? Level.data, a['item'] as String?));
   runApp(Surface(app, host));

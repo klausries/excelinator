@@ -1,3 +1,4 @@
 # Tests that cannot run on one of the ways, with the reason (build plan, section 2).
 # A line here is added only with a line in the commit message that says why.
 # way	test	reason
+wasm	big_time page_while_run	the server on the WebAssembly module (tools/xl-mcp-wasm) answers one call after the other: a page waits for a run there; measured for the built server

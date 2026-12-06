@@ -18,6 +18,9 @@ class ChatBackend extends Backend {
   void Function(Json arguments)? onInput;
   void Function()? onContext;
 
+  /// A tool of the conversation answered (mostly the agent changed something then).
+  void Function()? onResult;
+
   var _id = 0;
   final _open = <int, Completer<Json>>{};
 
@@ -56,6 +59,8 @@ class ChatBackend extends Backend {
       }
     } else if (m['method'] == 'ui/notifications/tool-input') {
       onInput?.call((params['arguments'] as Map?)?.cast() ?? {});
+    } else if (m['method'] == 'ui/notifications/tool-result') {
+      onResult?.call();
     } else if (m['method'] == 'ui/notifications/host-context-changed') {
       context = {...context, ...params};
       onContext?.call();

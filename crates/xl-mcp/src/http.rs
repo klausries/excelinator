@@ -204,16 +204,26 @@ pub(crate) fn serve(cfg: &Config, addr: &str, token: &str) -> Result<(), String>
         let mut out = std::io::stdout().lock();
         let _ = writeln!(out, "{}", banner(&server.server_addr().to_string(), token)).and_then(|_| out.flush());
     }
-    for mut request in server.incoming_requests() {
-        let mut body = Vec::new();
-        let _ = request.as_reader().take(MAX_UPLOAD + 1).read_to_end(&mut body);
-        let said = |name: &str| request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());
-        let reply = handle(cfg, token, request.method().as_str(), request.url(), &said, &body);
-        let mut response = Response::from_data(reply.body).with_status_code(reply.status);
-        for (k, v) in &reply.headers {
-            response.add_header(Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("a valid header"));
+    // Some calls at a time (`XL_THREADS`, else 8): what reads a store goes along beside
+    // other readings, what changes it waits for the store alone (the locks of the store
+    // say which: see `store::guarded`).
+    let threads = std::env::var("XL_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(8usize).max(1);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Ok(mut request) = server.recv() {
+                    let mut body = Vec::new();
+                    let _ = request.as_reader().take(MAX_UPLOAD + 1).read_to_end(&mut body);
+                    let said = |name: &str| request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());
+                    let reply = handle(cfg, token, request.method().as_str(), request.url(), &said, &body);
+                    let mut response = Response::from_data(reply.body).with_status_code(reply.status);
+                    for (k, v) in &reply.headers {
+                        response.add_header(Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("a valid header"));
+                    }
+                    let _ = request.respond(response);
+                }
+            });
         }
-        let _ = request.respond(response);
-    }
+    });
     Ok(())
 }

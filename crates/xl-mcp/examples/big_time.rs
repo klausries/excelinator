@@ -158,6 +158,16 @@ fn one(program: &str, rows: usize, per_row: bool) -> Vec<(String, String)> {
     timed("run", &mut || http(&addr, "run", &json!({ "store": s })));
     let from_workbook = sums(&addr, s);
     timed("page", &mut || http(&addr, "rows", &json!({ "store": s, "region": "Sales", "offset": rows / 2, "limit": 100 })));
+    // Another person pages while one runs the workbook: the page comes from the last whole
+    // state at once, not after the run.
+    http(&addr, "patch", &json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 4, "column": "qty", "value": 98 }] } }));
+    let running = {
+        let (addr, s) = (addr.clone(), s.to_string());
+        std::thread::spawn(move || http(&addr, "run", &json!({ "store": s })))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    timed("page_while_run", &mut || http(&addr, "rows", &json!({ "store": s, "region": "Sales", "offset": rows / 3, "limit": 100 })));
+    let _ = running.join();
     stop.store(true, Ordering::Relaxed);
     let _ = watch.join();
     out.push(("server_peak_mb".into(), format!("{}", peak.load(Ordering::Relaxed) / 1_000_000)));

@@ -868,9 +868,38 @@ pub fn guarded<T>(dir: &Path, access: Access, by: &str, seen: Option<u64>, f: im
 /// was). Call it inside [`guarded`].
 pub fn step<T>(dir: &Path, what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     remember(dir, what)?;
-    f().inspect_err(|_| {
+    // While it is under way, what reads the store may read the state before it (see
+    // [`underway`]): a whole state, the last one done.
+    let busy = dir.join(UNDO).join(BUSY);
+    let _ = fs::write(&busy, undo_steps(dir).last().map_or(String::new(), |n| n.to_string()));
+    let out = f().inspect_err(|_| {
         let _ = roll_back(dir);
-    })
+    });
+    let _ = fs::remove_file(&busy);
+    out
+}
+
+const BUSY: &str = ".busy";
+
+/// While a change of the store is under way (by another call, which holds the store
+/// alone): the state before it, kept for undo, to read instead of waiting (it is the last
+/// whole state); and the version that state was.
+pub fn underway(dir: &Path) -> Option<(PathBuf, u64)> {
+    let n = fs::read_to_string(dir.join(UNDO).join(BUSY)).ok()?;
+    let state = dir.join(UNDO).join(n.trim());
+    (!n.trim().is_empty() && state.is_dir()).then(|| (state, version(dir).saturating_sub(1)))
+}
+
+/// Whether a reading of the store would have to wait: another call holds it alone.
+pub fn held_alone(dir: &Path) -> bool {
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(dir.join(UNDO).join(".lock")) else { return false };
+    match file.try_lock_shared() {
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
+        Err(_) => true,
+    }
 }
 
 /// [`guarded`] and [`step`] together: the change of a store by `by`, refused if the

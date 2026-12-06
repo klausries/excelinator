@@ -51,6 +51,7 @@ extension _Frame on App {
       if (find('book') case final a?) a,
       if (place.level == Level.model || place.level == Level.program) Words(place.level == Level.model ? 'Formeln im Überblick' : 'Als Python-Programm auf Polars', Tone.strong),
       const Gap(),
+      if (here.isNotEmpty) Words('Auch hier: ${here.join(', ')}', Tone.soft, 'Sieht sich diese Daten gerade auch an; was sie ändern, erscheint hier'),
       Words(W.saved, Tone.soft, 'Jede Änderung ist sofort gespeichert.${hasBook ? ' Die Datei ${place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '')} bleibt, wie sie war.' : ''}'),
       if (written != null) Act(written!.$1, () => host.deliver(written!.$2), link: true, tip: 'Die Excel-Datei, die eben geschrieben wurde'),
       if (stale) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Die Daten wurden geändert. Werte, die nur die Mappe rechnet, sind noch auf dem Stand davor (im Raster kursiv).'),
@@ -104,6 +105,7 @@ extension _Frame on App {
       if (info != null && (place.level == Level.model || place.level == Level.program)) Words(place.level == Level.model ? 'Formeln im Überblick' : 'Als Python-Programm auf Polars', Tone.strong),
       const Gap(),
       // Every change is kept at once: said once, where one looks for it.
+      if (info != null && here.isNotEmpty) Words('Auch hier: ${here.join(', ')}', Tone.soft, 'Sieht sich diese Daten gerade auch an; was sie ändern, erscheint hier'),
       if (info != null)
         Words(W.saved, Tone.soft, 'Jede Änderung ist sofort gespeichert.${hasBook ? ' Die Datei ${place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '')} bleibt, wie sie war.' : ''}${written == null ? '' : ' Als Excel-Datei gespeichert: ${written!.$1}, ${App.when(written!.$3.millisecondsSinceEpoch ~/ 1000)}.'}'),
       if (info != null && written != null) Act(written!.$1, () => host.deliver(written!.$2), link: true, tip: 'Die Excel-Datei, die eben geschrieben wurde'),
