@@ -52,6 +52,14 @@ extension _Data on App {
     return k < page.$1.length ? (page.$1[k], page.$2[k]) : null;
   }
 
+  /// Shows only the rows for which the filter `text` of the column `name` holds (within a
+  /// change already under way).
+  Future<void> _filterTo(String name, String text) async {
+    view.filter[name] = text;
+    await _loadRows();
+    _changed();
+  }
+
   /// Reads the rows anew after the view changed.
   void _review(void Function() change) => _do(() async {
     change();
@@ -575,6 +583,34 @@ extension _Data on App {
           Act(W.sortUp, id: 'sort.up', () => sort(name, false), on: s != null && s['desc'] != true),
           Act(W.sortDown, id: 'sort.down', () => sort(name, true), on: s?['desc'] == true),
           if (s != null) Act(W.unsort, id: 'unsort', () => sort(name, null)),
+          // Filtered as Excel does: values to tick, numbers above or below, periods of dates.
+          if (!cells) ...[
+            Act.line,
+            Act(W.filterValues, id: 'filter.values', () => _do(() async {
+              pick(name);
+              beside = 'card';
+              await _loadCard();
+            }), tip: 'Neben den Daten die Werte der Spalte mit ihrer Anzahl: ankreuzen, was gezeigt wird'),
+            if (const ['Int64', 'Float64'].contains(c['dtype'])) ...[
+              Act(W.greaterThan, id: 'greater.than', () => _do(() async {
+                final v = await host.ask('Nur Zeilen, in denen $name größer ist als:');
+                if (v != null && v.trim().isNotEmpty) await _filterTo(name, '> ${v.trim()}');
+              })),
+              Act(W.lessThan, id: 'less.than', () => _do(() async {
+                final v = await host.ask('Nur Zeilen, in denen $name kleiner ist als:');
+                if (v != null && v.trim().isNotEmpty) await _filterTo(name, '< ${v.trim()}');
+              })),
+              Act(W.between, id: 'between', () => _do(() async {
+                final v = await host.ask('Nur Zeilen, in denen $name zwischen zwei Zahlen liegt (beide eingeschlossen), z. B. 10 und 20:');
+                final m = v == null ? null : RegExp(r'^\s*(\S+)\s+(?:und|bis|-)\s+(\S+)\s*$').firstMatch(v);
+                if (m != null) await _filterTo(name, '>= ${m[1]} und <= ${m[2]}');
+              })),
+            ],
+            if (const ['Date', 'Datetime'].contains(c['dtype']))
+              for (final (words, text) in const [(W.thisMonth, 'dieser Monat'), (W.lastMonth, 'letzter Monat'), (W.thisYear, 'dieses Jahr')])
+                Act(words, () => _review(() => view.filter[name] = text), on: view.filter[name] == text),
+            if (view.filter.containsKey(name)) Act(W.unfilter, id: 'unfilter', () => _review(() => view.filter.remove(name))),
+          ],
           Act(frozen == k + 1 ? 'Fixierung lösen' : 'Bis hier fixieren', () => _do(() => layout({'frozen': frozen == k + 1 ? 0 : k + 1})), tip: 'Die Spalten bis zu dieser bleiben beim seitlichen Rollen stehen'),
           if (real && !(made && group.isNotEmpty))
             Act(W.groupBy(name), id: 'group.by', () => _do(() => _deriveNew('${t['name']}_nach_$name', {
@@ -698,7 +734,9 @@ extension _Data on App {
         Words(t['name'] as String, Tone.strong),
         Words('${kindOf(t['kind'])}${'${t['sheet'] ?? ''}'.isEmpty ? '' : ' · ${t['sheet']}${'${t['ref'] ?? ''}'.isEmpty ? '' : '!${t['ref']}'}'}', Tone.soft, made ? 'Ergibt sich aus anderen Tabellen und folgt ihnen; ihre Zeilen ändert man dort' : null),
         Entry(view.search, (text) => _review(() => view.search = text), hint: 'Suchen …'),
-        Words(total == all ? counted(all, 'Zeile', 'Zeilen') : '$total von ${counted(all, 'Zeile', 'Zeilen')}', Tone.soft),
+        Words(total == all ? counted(all, 'Zeile', 'Zeilen') : '$total von ${counted(all, 'Zeile', 'Zeilen')}', total == all ? Tone.soft : Tone.strong),
+        // The filters at work, each to be taken away.
+        for (final e in view.filter.entries) Act('${e.key}: ${e.value} ×', () => _review(() => view.filter.remove(e.key)), tip: 'Diesen Filter aufheben'),
         if (_pickedSum(columns) case final String sum) Words(sum, Tone.soft, 'Die gewählten Zellen'),
         const Gap(),
         if (plain)

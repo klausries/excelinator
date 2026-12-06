@@ -2,6 +2,11 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Filtered and sorted as in Excel, from the menu of a head: values ticked beside the data
+  (with their counts and a search), above, below or between numbers, this month, last
+  month, this year; »12 von 480 Zeilen« above the data and each filter a mark that takes
+  it away. Views take `in` (one of some values; `null` for rows without one); typed,
+  `= a; b; leer`.
 - To someone who has only Excel: data without a workbook is saved as an Excel file of
   its own (»Als Excel-Datei speichern …«, `export`, `export_workbook`,
   `Store.to_excel`): a sheet with an Excel table for each table, single values as rows

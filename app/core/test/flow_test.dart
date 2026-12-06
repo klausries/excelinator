@@ -964,6 +964,42 @@ void main() {
     expect(app.screen.words, isNot(contains('Mappe nicht aktuell')));
   });
 
+  test('filtered and sorted as in Excel: values ticked, a number above, a period, each filter a mark to take away', () async {
+    await open();
+    final grid = () => app.screen.grid;
+    expect(app.screen.words, contains('4 Zeilen'));
+    // Two values ticked beside the data, from the menu of the column.
+    await after(() => grid().ofColumn('item', W.filterValues).run!());
+    expect(app.beside, 'card');
+    await after(() => app.screen.act('item0').run!());
+    await after(() => app.screen.act('item2').run!());
+    expect(grid().column('item'), ['item0', 'item2']);
+    expect(app.screen.words, contains('2 von 4 Zeilen'));
+    expect(app.screen.has('item: = item0; item2 ×'), isTrue);
+    // A number above: both hold.
+    host.answers.add('1');
+    await after(() => grid().ofColumn('qty', W.greaterThan).run!());
+    expect(grid().column('item'), ['item2']);
+    expect(app.screen.words, contains('1 von 4 Zeilen'));
+    // Sorted, and a mark taken away: the other filter stays.
+    await after(() => app.screen.act('item: = item0; item2 ×').run!());
+    await after(() => grid().ofColumn('qty', W.sortDown).run!());
+    expect(grid().column('qty'), ['4', '3', '2']);
+    expect(app.screen.words, contains('3 von 4 Zeilen'));
+    // Between two numbers; taken away from the menu of the column.
+    host.answers.add('2 und 3');
+    await after(() => grid().ofColumn('qty', W.between).run!());
+    expect(grid().column('qty'), ['3', '2']);
+    await after(() => grid().ofColumn('qty', W.unfilter).run!());
+    expect(app.screen.words, contains('4 Zeilen'));
+    // Periods of dates and values of a list, as the server is given them.
+    expect(filtersOf('d', 'dieser Monat', DateTime(2026, 12, 6)), [
+      {'column': 'd', 'op': '>=', 'value': '2026-12-01'},
+      {'column': 'd', 'op': '<', 'value': '2027-01-01'},
+    ]);
+    expect(filterOf('n', '= 1.000; 2,5; leer'), {'column': 'n', 'op': 'in', 'value': ['1000', '2.5', null]});
+  });
+
   test('rows are filtered, sorted, searched, added and deleted', () async {
     await open();
     await after(() => app.screen.grid.cols[1].filter!.done!('>= 3'));

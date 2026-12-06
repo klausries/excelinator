@@ -153,7 +153,8 @@ pub fn frame_from_rows(rows: &J, like: &Frame) -> Result<Frame, String> {
 /// The rows of a view of a frame, in the view's order. A view is
 /// `{"filter": [{"column": "qty", "op": ">", "value": 2}], "search": "nor", "sort": [{"column": "qty", "desc": true}]}`.
 /// Every filter must hold: `=`, `!=`, `<`, `<=`, `>`, `>=` (numbers as numbers, anything
-/// else as text, without regard to case), `contains`, `empty`, `not empty`. `search` is a
+/// else as text, without regard to case), `contains`, `empty`, `not empty`, `in` (`value` a
+/// list: the row's value is one of them, `null` in it for rows without one). `search` is a
 /// text some column of the row contains. Rows without a value come last when sorted.
 pub fn rows(df: &Frame, view: &J) -> Result<Vec<usize>, String> {
     let column = |name: &J| {
@@ -172,7 +173,17 @@ pub fn rows(df: &Frame, view: &J) -> Result<Vec<usize>, String> {
             J::Null => String::new(),
             other => other.to_string(),
         };
+        let listed: Vec<J> = f["value"].as_array().cloned().unwrap_or_default();
         let holds: Box<dyn Fn(usize) -> bool> = match op {
+            "in" => Box::new(|k| {
+                let (n, t) = (numbers[k], lower(data, k).filter(|t| !t.is_empty()));
+                listed.iter().any(|v| match v {
+                    J::Null => t.is_none(),
+                    J::Number(x) => n.is_some_and(|n| Some(n) == x.as_f64()),
+                    J::String(s) => t.as_deref() == Some(s.to_lowercase().as_str()) || n.is_some_and(|n| s.trim().parse::<f64>().ok() == Some(n)),
+                    other => t.as_deref() == Some(other.to_string().as_str()),
+                })
+            }),
             "empty" => Box::new(|k| lower(data, k).is_none_or(|t| t.is_empty())),
             "not empty" => Box::new(|k| lower(data, k).is_some_and(|t| !t.is_empty())),
             "contains" => Box::new(|k| lower(data, k).is_some_and(|t| t.contains(&text))),
@@ -191,7 +202,7 @@ pub fn rows(df: &Frame, view: &J) -> Result<Vec<usize>, String> {
                     (Some(o), _) => o.is_ge(),
                 }
             }),
-            other => return Err(format!("no filter {other:?}; there are =, !=, <, <=, >, >=, contains, empty, not empty")),
+            other => return Err(format!("no filter {other:?}; there are =, !=, <, <=, >, >=, contains, empty, not empty, in")),
         };
         keep.retain(|&k| holds(k));
     }
@@ -413,6 +424,8 @@ mod tests {
     #[test]
     fn a_view_filters_and_sorts_and_a_patch_changes_rows() {
         let df = crate::frame![("item", vec!["b", "a", "c", "d"]), ("qty", vec![2i64, 1, 3, 4]), ("price", vec![2.5, 1.0, 2.5, 9.0])].unwrap();
+        // One of some values (and the rows without one).
+        assert_eq!(rows(&df, &json!({"filter": [{"column": "item", "op": "in", "value": ["B", "x"]}]})).unwrap().len(), rows(&df, &json!({"filter": [{"column": "item", "op": "=", "value": "b"}]})).unwrap().len());
         let view = json!({"filter": [{"column": "qty", "op": "<", "value": 4}], "sort": [{"column": "price", "desc": true}, {"column": "item"}]});
         assert_eq!(rows(&df, &view).unwrap(), vec![0, 2, 1]);
         assert_eq!(rows(&df, &json!({"search": "D"})).unwrap(), vec![3]);

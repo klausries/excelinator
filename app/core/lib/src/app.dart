@@ -110,6 +110,9 @@ class App {
   String? beside;
   Json? card;
 
+  /// What the values of the side's column are searched for.
+  String cardSearch = '';
+
   /// The change looked at in the history (1: the last one), and what it did (see the
   /// server's `step`).
   int? back;

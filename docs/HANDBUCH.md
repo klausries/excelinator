@@ -358,8 +358,14 @@ wie die Blätter in Excel.
 - Ein Klick auf eine Spalte oder Zelle zeigt in der Zeile über dem Raster ihre Logik, was sie liest (als Verweis auf
   die andere Tabelle) und ob sie die Mappe braucht. Eine dort eingetragene Formel ist ihre neue Logik (wird geprüft
   und von der Mappe gerechnet).
-- Unter jedem Spaltenkopf steht ein Filter: Text (»enthält«), oder `=`, `!=`, `<`, `<=`, `>`, `>=` mit einem Wert, oder
-  `leer`. Sortiert wird über das Menü des Spaltenkopfs. »Suchen« findet in allen Spalten.
+- Filtern wie in Excel über das Menü des Spaltenkopfs: »Nach Werten filtern …« zeigt neben den Daten die Werte der
+  Spalte mit ihrer Anzahl (mit »Werte suchen …« ab sieben Werten); ein Klick kreuzt einen Wert an oder ab, »Alle«
+  hebt den Filter auf. Zahlen: »Größer als …«, »Kleiner als …«, »Zwischen …« (`10 und 20`, beide eingeschlossen);
+  Datumsspalten: »Dieser Monat«, »Letzter Monat«, »Dieses Jahr«. Über den Daten steht »12 von 480 Zeilen« und je
+  Filter eine Marke (`region: = nord; süd ×`); ein Klick darauf hebt ihn auf.
+- Unter jedem Spaltenkopf steht dazu ein Filter zum Tippen: Text (»enthält«), oder `=`, `!=`, `<`, `<=`, `>`, `>=` mit
+  einem Wert, `= a; b; leer` (einer dieser Werte), `leer`, Bedingungen mit `und` verbunden, `dieser Monat` und die
+  anderen Zeiträume. Sortiert wird über das Menü des Spaltenkopfs. »Suchen« findet in allen Spalten.
   Die Fußzeile summiert die Zahlenspalten des Ansichts.
 - Unter »Mehr« in der Leiste der Tabelle steht, was man seltener braucht: »Ersetzen …«, »Ansicht merken«
   (speichert Filter und Sortierung unter einem Namen; links unter »Ansichten«, sobald es welche gibt), »Als

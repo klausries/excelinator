@@ -279,13 +279,51 @@ String refusal(String error) => plainly(error);
 /// The text of a column's filter as the server takes it: `leer`, an operator with a
 /// value, or text the column is to contain; several joined by `und` hold together
 /// (`>= 2 und < 5`).
-List<Json> filtersOf(String column, String text) => [
+List<Json> filtersOf(String column, String text, [DateTime? now]) => [
   for (final part in text.split(RegExp(r'\s+(?:und|and)\s+', caseSensitive: false)))
-    if (part.trim().isNotEmpty) filterOf(column, part),
+    if (part.trim().isNotEmpty) ..._period(column, part.trim(), now ?? DateTime.now()) ?? [filterOf(column, part)],
 ];
+
+/// The dates of a period said in words (`dieser Monat`, `letzter Monat`, `dieses Jahr`,
+/// `letztes Jahr`): from its first day to before the first day after it.
+List<Json>? _period(String column, String text, DateTime now) {
+  String day(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  final (from, to) = switch (text.toLowerCase()) {
+    'dieser monat' => (DateTime(now.year, now.month), DateTime(now.year, now.month + 1)),
+    'letzter monat' => (DateTime(now.year, now.month - 1), DateTime(now.year, now.month)),
+    'dieses jahr' => (DateTime(now.year), DateTime(now.year + 1)),
+    'letztes jahr' => (DateTime(now.year - 1), DateTime(now.year)),
+    _ => (null, null),
+  };
+  if (from == null || to == null) return null;
+  return [
+    {'column': column, 'op': '>=', 'value': day(from)},
+    {'column': column, 'op': '<', 'value': day(to)},
+  ];
+}
+
+/// The values a filter of the form `= a; b; leer` lets through (null for rows without
+/// one); null if it is not of that form.
+List<String?>? oneOf(String text) {
+  final t = text.trim();
+  if (!t.startsWith('=')) return null;
+  final parts = [for (final p in t.substring(1).split(';')) p.trim()];
+  if (parts.length < 2 && !RegExp(r'^leer$', caseSensitive: false).hasMatch(parts.first)) return null;
+  return [for (final p in parts) if (p.isNotEmpty) RegExp(r'^leer$', caseSensitive: false).hasMatch(p) ? null : p];
+}
+
+/// The filter text for some values (see [oneOf]): `= a` for one, `= a; b` for more.
+String oneOfText(List<String?> values) => values.length == 1 && values.first == null ? 'leer' : '= ${[for (final v in values) v ?? 'leer'].join('; ')}';
 
 Json filterOf(String column, String text) {
   final t = text.trim();
+  if (oneOf(t) case final values?) {
+    String? plain(String? v) => v == null ? null : switch (numberOf(v)) {
+      final n? => n == n.roundToDouble() && n.abs() < 1e15 ? '${n.round()}' : '$n',
+      null => dateOf(v) ?? v,
+    };
+    return {'column': column, 'op': 'in', 'value': [for (final v in values) plain(v)]};
+  }
   if (RegExp(r'^(leer|empty)$', caseSensitive: false).hasMatch(t)) return {'column': column, 'op': 'empty'};
   if (RegExp(r'^(nicht leer|not empty)$', caseSensitive: false).hasMatch(t)) return {'column': column, 'op': 'not empty'};
   final m = RegExp(r'^(<=|>=|!=|=|<|>)\s*(.*)$').firstMatch(t);

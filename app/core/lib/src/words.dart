@@ -44,6 +44,14 @@ abstract final class W {
   static const sortDown = 'Absteigend sortieren';
   static const unsort = 'Sortierung aufheben';
   static const unfilter = 'Filter aufheben';
+  static const filterValues = 'Nach Werten filtern …';
+  static const greaterThan = 'Größer als …';
+  static const lessThan = 'Kleiner als …';
+  static const between = 'Zwischen …';
+  static const thisMonth = 'Dieser Monat';
+  static const lastMonth = 'Letzter Monat';
+  static const thisYear = 'Dieses Jahr';
+  static const allValues = 'Alle';
   static const ungroup = 'Gruppierung aufheben';
   static const toData = 'In Daten umwandeln';
   static const left = 'Nach links';

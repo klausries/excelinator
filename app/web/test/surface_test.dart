@@ -97,6 +97,34 @@ void main() {
     await until(() => all('#grid tbody tr:not(.fresh)').length == 4, what: 'all rows');
   });
 
+  test('filtered as in Excel: values ticked beside the data, a number above from the menu of a head, marks to take away', () async {
+    void menuAt(web.HTMLElement e) => e.dispatchEvent(web.MouseEvent('contextmenu', web.MouseEventInit(bubbles: true, cancelable: true, clientX: 200, clientY: 200)));
+    int rows() => all('#grid tbody tr:not(.fresh)').length;
+    menuAt(the('#grid th[data-col="item"]'));
+    await until(() => has('.menu button[data-id="filter.values"]'), what: 'the menu of the head');
+    press(the('.menu button[data-id="filter.values"]'));
+    await until(() => has('#side a.item', 'item2'), what: 'the values beside the data');
+    press(the('#side a.item', 'item0'));
+    await until(() => rows() == 1, what: 'one value ticked');
+    press(the('#side a.item', 'item2'));
+    await until(() => rows() == 2, what: 'two values ticked');
+    expect(has('.bar', '2 von 4 Zeilen'), isTrue);
+    menuAt(the('#grid th[data-col="qty"]'));
+    await until(() => has('.menu button[data-id="greater.than"]'), what: 'the menu of qty');
+    press(the('.menu button[data-id="greater.than"]'));
+    await until(() => has('.dialog input'), what: 'the question');
+    typeIn(the('.dialog input'), '5');
+    await until(() => rows() == 1 && cell(0, 0).textContent == 'item0', what: 'above 5 among the two');
+    // Each filter is a mark above the data: taken away, the rows come back.
+    press(the('button', 'qty: > 5 ×'));
+    await until(() => rows() == 2, what: 'one mark taken away');
+    press(the('button', 'item: = item0; item2 ×'));
+    await until(() => rows() == 4, what: 'all rows');
+    expect(has('.bar', '4 Zeilen'), isTrue);
+    press(the('header button[data-id="card"]'));
+    await until(() => !has('#side .item'), what: 'the side closed');
+  });
+
   test('undo takes the change back', () async {
     press(the('header button[data-id="undo"]'));
     await until(() => cell(0, 1).textContent == '1', what: 'the old value');

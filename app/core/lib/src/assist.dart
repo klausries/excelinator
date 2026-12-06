@@ -238,7 +238,8 @@ extension Assist on App {
     }
     final others = RowView.of(view.saved)..filter.remove(name);
     try {
-      card = await backend.call('profile', {'store': place.store, 'region': place.item, 'column': name, 'view': others.spec});
+      if (card?['column'] != name) cardSearch = '';
+      card = await backend.call('profile', {'store': place.store, 'region': place.item, 'column': name, 'view': others.spec, 'most': 50});
     } catch (_) {
       card = null;
     }
@@ -250,15 +251,31 @@ extension Assist on App {
       return const [Words('Spalte', Tone.heading), Words('Eine Spalte anklicken: hier steht, was sie enthält. Ein Klick auf einen Wert zeigt nur seine Zeilen.', Tone.hint)];
     }
     final now = (view.filter[name] ?? '').trim();
-    Act value(String label, String filter, num n, num most) => Act(
-      label,
-      () => _review(() => now == filter ? view.filter.remove(name) : view.filter[name] = filter),
-      link: true,
-      note: '$n',
-      share: most == 0 ? 0 : n / most,
-      on: now == filter,
-      tip: now == filter ? 'Wieder alle Zeilen zeigen' : 'Nur diese Zeilen zeigen',
-    );
+    // The values ticked: those of `= a; b`, or the one of `= a` (`leer`: the rows without one).
+    final ticked = oneOf(now) ?? (now.toLowerCase() == 'leer' ? [null] : now.startsWith('=') && !now.startsWith('==') ? [now.substring(1).trim()] : null);
+    String? keyOf(String filter) => filter == 'leer' ? null : filter.substring(1).trim();
+    Act value(String label, String filter, num n, num most) {
+      // A value of the list is ticked and unticked; a range of numbers stands for itself.
+      final single = filter == 'leer' || (filter.startsWith('= ') && !filter.contains(' und '));
+      final on = single ? (ticked?.contains(keyOf(filter)) ?? false) : now == filter;
+      return Act(
+        label,
+        () => _review(() {
+          if (!single) {
+            now == filter ? view.filter.remove(name) : view.filter[name] = filter;
+            return;
+          }
+          final next = [...?ticked];
+          on ? next.remove(keyOf(filter)) : next.add(keyOf(filter));
+          next.isEmpty ? view.filter.remove(name) : view.filter[name] = oneOfText(next);
+        }),
+        link: true,
+        note: '$n',
+        share: most == 0 ? 0 : n / most,
+        on: on,
+        tip: on ? 'Abwählen' : 'Dazunehmen: auch diese Zeilen zeigen',
+      );
+    }
     final top = list(c['top']), bins = list(c['bins']);
     final most = [...top, ...bins].fold<num>(0, (m, x) => (x['n'] as num) > m ? x['n'] as num : m);
     final empty = c['empty'] as int, distinct = c['distinct'] as int;
@@ -271,14 +288,20 @@ extension Assist on App {
         ..clear()
         ..addAll([for (final v in choices) {'value': v, 'n': had[v] ?? 0}]);
     }
+    // Searched among the values: those that hold what is typed.
+    final q = cardSearch.trim().toLowerCase();
+    if (q.isNotEmpty) top.retainWhere((v) => '${v['value']}'.toLowerCase().contains(q));
+    final shownTop = q.isEmpty ? top.take(12).toList() : top;
     return [
       Words(name, Tone.heading),
       if (typeWords(type).isNotEmpty) Words(typeWords(type), Tone.soft),
+      if (top.length > 6 || q.isNotEmpty) Entry(cardSearch, (text) => _review(() => cardSearch = text), hint: 'Werte suchen …'),
+      if (ticked != null) Act(W.allValues, id: 'all.values', () => _review(() => view.filter.remove(name)), tip: 'Alle Werte zeigen'),
       Words('${c['count']} Werte · $distinct verschiedene${empty == 0 ? '' : ' · $empty leer'}', Tone.soft),
       if (c['kind'] == 'number' && c['min'] != null) Words('von ${shown(c['min'])} bis ${shown(c['max'])} · Mittel ${shown(c['mean'])}', Tone.soft),
-      for (final v in top) value(c['kind'] == 'number' ? shown(num.tryParse('${v['value']}') ?? v['value']) : shownAs(v['value'], type), '= ${switch (num.tryParse('${v['value']}')) { final n? when c['kind'] == 'number' => germanNumber(n), _ => v['value'] }}', v['n'] as num, most),
+      for (final v in shownTop) value(c['kind'] == 'number' ? shown(num.tryParse('${v['value']}') ?? v['value']) : shownAs(v['value'], type), '= ${switch (num.tryParse('${v['value']}')) { final n? when c['kind'] == 'number' => germanNumber(n), _ => v['value'] }}', v['n'] as num, most),
       for (final (k, b) in bins.indexed) value('${shown(b['from'])} – ${shown(b['to'])}', '>= ${germanNumber(b['from'] as num)} und ${k == bins.length - 1 ? '<=' : '<'} ${germanNumber(b['to'] as num)}', b['n'] as num, most),
-      if (bins.isEmpty && distinct > top.where((v) => v['n'] != 0).length) Words('… und ${distinct - top.where((v) => v['n'] != 0).length} weitere', Tone.soft),
+      if (bins.isEmpty && q.isEmpty && distinct > shownTop.where((v) => v['n'] != 0).length) Words('… und ${distinct - shownTop.where((v) => v['n'] != 0).length} weitere (suchen)', Tone.soft),
       if (empty > 0) value('leer', 'leer', empty, most),
       if (now.isNotEmpty) Act(W.unfilter, id: 'unfilter', () => _review(() => view.filter.remove(name))),
     ];
