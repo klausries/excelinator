@@ -210,13 +210,15 @@ fn changes_are_taken_back_and_done_again_and_kept_states_share_their_files() {
     assert_eq!(numbers(&dir, "A", "n"), vec![1.0, 2.0, 3.0]);
     assert!(undo(&dir).unwrap().is_none());
 
-    // A kept state holds the files that did not change as the same files, not as copies.
+    // A kept state holds the files that did not change as the same files (or, where the
+    // file system has them, as clones that share their blocks: macOS), not as copies.
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         change("again", 5);
         let kept = dir.join(".undo").join("0");
-        assert_eq!(std::fs::metadata(dir.join("B.parquet")).unwrap().ino(), std::fs::metadata(kept.join("B.parquet")).unwrap().ino(), "the table that did not change is one file");
+        let same = std::fs::metadata(dir.join("B.parquet")).unwrap().ino() == std::fs::metadata(kept.join("B.parquet")).unwrap().ino();
+        assert!(same || (cfg!(target_os = "macos") && std::fs::read(dir.join("B.parquet")).unwrap() == std::fs::read(kept.join("B.parquet")).unwrap()), "the table that did not change is one file, or a clone of it");
         assert_ne!(std::fs::metadata(dir.join("A.parquet")).unwrap().ino(), std::fs::metadata(kept.join("A.parquet")).unwrap().ino(), "the changed one is a new file");
         assert_eq!(Polars::default().read_parquet(&kept.join("A.parquet")).unwrap().column("n").unwrap().data.numbers()[0], Some(1.0), "and the state kept has what it had");
     }

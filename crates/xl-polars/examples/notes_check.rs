@@ -63,7 +63,7 @@ fn one(path: &Path, k: usize) -> Option<Count> {
     let bytes = std::fs::read(path).ok()?;
     let xls = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xls"));
     let wb: Workbook = if xls { xl_xls::read_bytes(&bytes).ok()? } else { xl_cells::read_bytes(bytes.clone()).ok()? };
-    if wb.cells.len() > 20_000 || wb.externals.iter().any(|e| !e.cells.is_empty() || !e.names.is_empty()) {
+    if wb.cells.len() > max_cells() || wb.externals.iter().any(|e| !e.cells.is_empty() || !e.names.is_empty()) {
         return None;
     }
     let dir = std::env::temp_dir().join(format!("xl-notes-check-{}-{k}", std::process::id()));
@@ -227,6 +227,11 @@ fn one(path: &Path, k: usize) -> Option<Count> {
     }
 }
 
+/// Workbooks with more cells are left out (`MAX_CELLS`, 20 000 by default).
+fn max_cells() -> usize {
+    std::env::var("MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut chosen = Vec::new();
@@ -288,5 +293,29 @@ fn main() {
     println!("notes: {} bytes beside {} bytes of Parquet files", t.note_bytes, t.data_bytes);
     for e in t.examples.iter().take(std::env::var("EXAMPLES").ok().and_then(|v| v.parse().ok()).unwrap_or(12)) {
         println!("      {e}");
+    }
+    // `TSV=FILE`: the counts as lines of key and number, for measure/ (tools/measure.sh).
+    if let Ok(file) = std::env::var("TSV") {
+        let mut out = format!("# notes_check {}  (MAX_CELLS={})\n", args.join(" "), max_cells());
+        for (k, v) in [
+            ("workbooks", t.workbooks),
+            ("left_out", t.left_out),
+            ("cells", t.cells),
+            ("exception_cells", t.exception_cells),
+            ("done", t.done),
+            ("same", t.same),
+            ("different", t.differ),
+            ("stale_same", t.stale_same),
+            ("stale_different", t.stale_differ),
+            ("no_reference", t.no_reference),
+            ("kept", t.cells - t.done),
+            ("from_kept", t.from_kept),
+        ] {
+            out += &format!("{k}\t{v}\n");
+        }
+        for (why, n) in &kept {
+            out += &format!("why\t{n}\t{}\n", why.replace(['\t', '\n'], " "));
+        }
+        std::fs::write(&file, out).expect("TSV file");
     }
 }

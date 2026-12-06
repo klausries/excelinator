@@ -48,7 +48,12 @@ impl App {
         let dir = std::env::temp_dir().join(format!("xl-app-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let mut child = Command::new(program()).args(["--app", dir.to_str().unwrap(), "--port", "0"]).stdout(Stdio::piped()).spawn().unwrap();
+        App::at(dir, &[])
+    }
+
+    /// A server on a folder that is there (another server may work on it too).
+    fn at(dir: std::path::PathBuf, env: &[(&str, &str)]) -> App {
+        let mut child = Command::new(program()).args(["--app", dir.to_str().unwrap(), "--port", "0"]).envs(env.iter().copied()).stdout(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
         App { child, addr: line.trim().strip_prefix("listening on http://").expect("the address").to_string(), dir }
@@ -266,11 +271,24 @@ fn data_goes_on_without_its_workbook_and_new_tables_are_made() {
     let (status, why) = app.ask("add_column", json!({ "store": s, "region": "Orders", "name": "note", "dtype": "String" }));
     assert!(status == 400 && why["error"].as_str().unwrap().contains("detach"), "{why}");
 
+    // What that would do is said before it is done, and nothing is changed by asking.
+    let would = app.call("detach_preview", json!({ "store": s }));
+    assert_eq!(app.call("tables", json!({ "store": s }))["workbook"], true);
+
     // The workbook leaves; the formulas stay, written with names.
     let done = app.call("detach", json!({ "store": s }));
+    assert_eq!(would, done["recalculate"]);
     assert_eq!(done["recalculate"]["kept"].as_array().unwrap().iter().filter(|k| k["name"] != "Stamp").count(), 0, "{done}");
     let tables = app.call("tables", json!({ "store": s }));
     assert_eq!(tables["workbook"], false);
+    // The data is still found: among the stores, and at the workbook it came from.
+    let ws = app.call("workspace", json!({}));
+    assert!(ws["stores"].as_array().unwrap().contains(&json!({ "name": s, "workbook": false })), "{ws}");
+    assert!(ws["files"].as_array().unwrap().contains(&json!({ "name": "report.xlsx", "store": s })), "{ws}");
+    // (A folder that only has data in it, as a program has, is none of them.)
+    std::fs::create_dir_all(app.dir.join("report-port/data")).unwrap();
+    std::fs::copy(app.dir.join(s).join("data/Orders.parquet"), app.dir.join("report-port/data/Orders.parquet")).unwrap();
+    assert!(!app.call("workspace", json!({}))["stores"].as_array().unwrap().iter().any(|d| d["name"] == "report-port"));
     let orders = tables["tables"].as_array().unwrap().iter().find(|t| t["name"] == "Orders").unwrap().clone();
     assert_eq!(orders["columns"][3]["logic"], "[@qty]*[@price]*Factor");
     assert_eq!(app.column(s, "Orders", "amount"), vec![json!(2), json!(4), json!(6)]);
@@ -425,4 +443,462 @@ fn pasted_cells_are_a_table_with_previews_profiles_and_a_history_to_look_at() {
     assert_eq!((app.rows(s, "Verkauf").as_array().unwrap().len(), app.rows(s, "Verkauf")[0]["menge"].clone()), (43, json!(2)));
     app.call("redo", json!({ "store": s, "steps": 2 }));
     assert_eq!(app.rows(s, "Verkauf").as_array().unwrap().len(), 42);
+}
+
+#[test]
+fn several_work_on_the_same_data_and_the_history_says_who_and_when() {
+    let dir = std::env::temp_dir().join(format!("xl-app-several-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let call = |op: &str, args: J| xl_mcp::app_call(&dir, op, &args.to_string()).map(|a| serde_json::from_str::<J>(&a).unwrap());
+    let s = "Team";
+    call("new_table", json!({ "store": s, "name": "Liste", "text": "wer\tzahl\na\t1\nb\t2\nc\t3\n", "by": "Anna" })).unwrap();
+    let seen = call("tables", json!({ "store": s })).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    assert_eq!(seen["steps"][0]["by"], "Anna");
+    assert!(seen["steps"][0]["at"].as_u64().is_some_and(|at| at <= now && at + 60 > now), "{seen}");
+
+    // Ben takes the first row away; what Anna still sees as row 2 is another row by now:
+    // her change is refused and says who was there, and goes through once she has looked.
+    call("patch", json!({ "store": s, "region": "Liste", "patch": { "delete": [0] }, "by": "Ben", "seen": seen["version"] })).unwrap();
+    let set = |seen: &J| call("patch", json!({ "store": s, "region": "Liste", "patch": { "set": [{ "row": 2, "column": "zahl", "value": 30 }] }, "by": "Anna", "seen": seen }));
+    assert_eq!(set(&seen["version"]).unwrap_err(), "changed meanwhile by Ben: rows of Liste");
+    let state = call("state", json!({ "store": s })).unwrap();
+    assert_eq!((state["by"].clone(), state["what"].clone()), (json!("Ben"), json!("rows of Liste")));
+    assert!(state["version"].as_u64() > seen["version"].as_u64());
+    let seen = call("tables", json!({ "store": s })).unwrap();
+    assert_eq!(seen["version"], state["version"]);
+    let set = |row: u64| call("patch", json!({ "store": s, "region": "Liste", "patch": { "set": [{ "row": row, "column": "zahl", "value": 30 }] }, "by": "Anna", "seen": seen["version"] }));
+    assert_eq!(set(1).unwrap()["rows"], 2);
+    let steps = call("tables", json!({ "store": s })).unwrap()["steps"].clone();
+    assert_eq!(steps.as_array().unwrap().iter().map(|s| s["by"].as_str().unwrap()).collect::<Vec<_>>(), ["Anna", "Ben", "Anna"]);
+    // Undone and done again, a change is whose it was.
+    call("undo", json!({ "store": s, "by": "Ben" })).unwrap();
+    assert_eq!(call("state", json!({ "store": s })).unwrap()["by"], "Ben");
+    call("redo", json!({ "store": s, "by": "Ben" })).unwrap();
+    assert_eq!(call("state", json!({ "store": s })).unwrap()["by"], "Ben");
+
+    // Four at once, ten rows each: every row arrives (a change reads the table, changes
+    // it and writes it; one at a time).
+    std::thread::scope(|scope| {
+        for who in 0..4 {
+            let dir = &dir;
+            scope.spawn(move || {
+                for k in 0..10 {
+                    let args = json!({ "store": s, "region": "Liste", "patch": { "insert": { "rows": [{ "wer": format!("t{who}"), "zahl": k }] } }, "then": "nothing" });
+                    xl_mcp::app_call(dir, "patch", &args.to_string()).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(call("rows", json!({ "store": s, "region": "Liste", "limit": 100 })).unwrap()["rows"].as_array().unwrap().len(), 42);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_data_of_a_new_file_built_alike_comes_into_what_the_store_has_become() {
+    let app = App::start("refresh");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let store = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = store.as_str();
+    app.call("run", json!({ "store": s }));
+    // What was done here since: another factor, another formula.
+    app.call("patch", json!({ "store": s, "region": "Rates", "patch": { "set": [{ "name": "Factor", "value": 2 }] }, "then": "run" }));
+    app.call("set_logic", json!({ "store": s, "region": "Orders", "name": "amount", "logic": "=[@qty]*[@price]*Factor+1" }));
+    assert_eq!(app.column(s, "Orders", "amount"), vec![json!(5), json!(9), json!(13)]);
+
+    // Next month's file: built alike, four orders, the factor as it ever was.
+    let mut next = Workbook::default();
+    sheet(&mut next, "Report", &["Orders", "item | qty | price | amount", "k | 5 | 1 | =B3*C3*Rates!$B$1", "l | 6 | 1 | =B4*C4*Rates!$B$1", "m | 7 | 1 | =B5*C5*Rates!$B$1", "n | 8 | 1 | =B6*C6*Rates!$B$1", "Total | - | - | =SUM(D3:D6)"]);
+    sheet(&mut next, "Rates", &["Factor | 1", "Gross | =Report!D7*2", "Stamp | =NOW()"]);
+    std::fs::write(app.dir.join("report-02.xlsx"), xl_cells::write_bytes(&next).unwrap()).unwrap();
+
+    // What it would do is seen first; the store stays as it is.
+    let seen = app.call("refresh_preview", json!({ "store": s, "file": "report-02.xlsx" }));
+    assert_eq!(seen["tables"], json!([{ "name": "Orders", "found": true, "before": 3, "after": 4, "more": [] }]));
+    assert_eq!(app.column(s, "Orders", "item"), vec![json!("a"), json!("b"), json!("c")]);
+    // Then it is done: the rows are the file's, factor and formula are the store's.
+    let done = app.call("refresh", json!({ "store": s, "file": "report-02.xlsx" }));
+    assert_eq!(done["tables"][0]["after"], 4);
+    assert_eq!(app.column(s, "Orders", "item"), vec![json!("k"), json!("l"), json!("m"), json!("n")]);
+    assert_eq!(app.column(s, "Orders", "amount"), vec![json!(11), json!(13), json!(15), json!(17)]);
+    assert_eq!(app.value(s, "Rates", "Factor"), json!(2));
+    assert_eq!(app.value(s, "Orders totals", "Total"), json!(56));
+    assert_eq!(app.call("tables", json!({ "store": s }))["undo"][0], "data from report-02.xlsx");
+    // The workbook that goes back to Excel has the new rows in the old build.
+    let file = app.call("export", json!({ "store": s }))["file"].as_str().unwrap().to_string();
+    let wb = xl_compat::read_any(std::fs::read(app.dir.join(file)).unwrap()).unwrap();
+    assert_eq!((cell(&wb, "Report", "A6"), cell(&wb, "Report", "D6"), cell(&wb, "Report", "D7")), ("n".to_string(), "17 =B6*C6*'Rates'!$B$1+1".to_string(), "56 =SUM(D3:D6)".to_string()));
+    app.call("undo", json!({ "store": s }));
+    assert_eq!(app.column(s, "Orders", "item"), vec![json!("a"), json!("b"), json!("c")]);
+
+    // Data that went on without its workbook takes a CSV file with its columns; a file
+    // that lacks one is refused, with the column named, and nothing changes.
+    app.call("detach", json!({ "store": s }));
+    std::fs::write(app.dir.join("march.csv"), "item;qty;price;note\nx;2;3;new\ny;4;5;\n").unwrap();
+    let done = app.call("refresh", json!({ "store": s, "file": "march.csv" }));
+    assert_eq!(done["tables"], json!([{ "name": "Orders", "found": true, "before": 3, "after": 2, "more": ["note"] }]));
+    assert_eq!(app.column(s, "Orders", "amount"), vec![json!(13), json!(41)]);
+    std::fs::write(app.dir.join("short.csv"), "item;qty\nx;2\n").unwrap();
+    let (status, why) = app.ask("refresh", json!({ "store": s, "file": "short.csv" }));
+    assert_eq!((status, why["error"].as_str().unwrap()), (400, "short.csv is not built like this data (\"Orders\": the file has no column \"price\")"));
+    assert_eq!(app.column(s, "Orders", "item"), vec![json!("x"), json!("y")]);
+}
+
+#[test]
+fn what_looks_something_up_calculates_from_the_data_as_long_as_it_agrees_with_the_workbook() {
+    let app = App::start("lookup");
+    let mut wb = Workbook::default();
+    sheet(
+        &mut wb,
+        "Sales",
+        &[
+            "product | region | units | list | amount",
+            "basic | north | 2 | =VLOOKUP(A2,Prices!$A$2:$B$3,2,FALSE) | =C2*D2",
+            "pro | south | 3 | =VLOOKUP(A3,Prices!$A$2:$B$3,2,FALSE) | =C3*D3",
+            "basic | north | 5 | =VLOOKUP(A4,Prices!$A$2:$B$3,2,FALSE) | =C4*D4",
+        ],
+    );
+    sheet(&mut wb, "Prices", &["product | list", "basic | 10", "pro | 40"]);
+    sheet(&mut wb, "Model", &["North | =SUMIF(Sales!B2:B4,\"north\",Sales!E2:E4)", "Best | =INDEX(Sales!A2:A4,MATCH(MAX(Sales!E2:E4),Sales!E2:E4,0))", "Stamp | =NOW()"]);
+    std::fs::write(app.dir.join("sales.xlsx"), xl_cells::write_bytes(&wb).unwrap()).unwrap();
+    let store = app.call("open", json!({ "file": "sales.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = store.as_str();
+    let states = |app: &App| -> Vec<(String, String)> {
+        let t = app.call("tables", json!({ "store": s }));
+        let all = t["tables"].as_array().unwrap().iter().flat_map(|t| t["columns"].as_array().unwrap().clone());
+        all.filter(|c| c["logic"].is_string()).map(|c| (c["name"].as_str().unwrap().to_string(), c["state"].as_str().unwrap().to_string())).collect()
+    };
+    // The file was never calculated: there is nothing yet to agree with.
+    assert!(states(&app).iter().any(|(n, state)| n == "list" && state == "kept"), "{:?}", states(&app));
+    app.call("run", json!({ "store": s }));
+    // Once the workbook has calculated, all but the moment of now is worked out from the data.
+    let calculated = |n: &str| (n.to_string(), "calculated".to_string());
+    assert_eq!(states(&app), vec![calculated("list"), calculated("amount"), calculated("North"), calculated("Best"), ("Stamp".to_string(), "kept".to_string())]);
+    assert_eq!((app.value(s, "Model", "North"), app.value(s, "Model", "Best")), (json!(70), json!("pro")));
+
+    // A change of the data, and of the table looked up in: everything follows at once …
+    let patch = json!({ "set": [{ "row": 0, "column": "product", "value": "pro" }, { "row": 1, "column": "region", "value": "north" }], "insert": { "rows": [{ "product": "basic", "region": "north", "units": 100 }] } });
+    let done = app.call("patch", json!({ "store": s, "region": "Sales", "patch": patch }));
+    assert_eq!(done["then"]["recalculate"]["kept"].as_array().unwrap().len(), 1, "{done}");
+    app.call("patch", json!({ "store": s, "region": "Prices", "patch": { "set": [{ "row": 1, "column": "list", "value": 50 }] } }));
+    let now = |app: &App| (app.column(s, "Sales", "list"), app.column(s, "Sales", "amount"), app.value(s, "Model", "North"), app.value(s, "Model", "Best"));
+    let quick = now(&app);
+    assert_eq!(quick, (vec![json!(50), json!(50), json!(10), json!(10)], vec![json!(100), json!(150), json!(50), json!(1000)], json!(1300), json!("basic")));
+    // … and is what the workbook itself works out.
+    app.call("run", json!({ "store": s }));
+    assert_eq!(now(&app), quick);
+    assert_eq!(states(&app).iter().filter(|(_, state)| state == "kept").count(), 1);
+    // A key that Excel reads as a pattern is not what the plan holds for: the column is not
+    // calculated then, and why is said (the workbook's own calculation says the same).
+    let done = app.call("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 0, "column": "product", "value": "b*" }] } }));
+    let kept = done["then"]["recalculate"]["kept"].as_array().unwrap();
+    assert!(kept.iter().any(|k| k["name"] == "list" && k["why"].as_str().unwrap().starts_with("wildcard in a lookup key (row 1")), "{done}");
+    let ran = app.call("run", json!({ "store": s }));
+    assert!(ran["run"]["uncomputed"].as_array().unwrap().iter().any(|u| u["cell"] == "Sales!D2" && u["why"].as_str().unwrap().contains("wildcard")), "{ran}");
+}
+
+
+/// The Python of the repository's environment, with xlcells (`uv sync`), if it is there.
+fn python() -> Option<std::path::PathBuf> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.venv/bin/python");
+    p.exists().then_some(p)
+}
+
+#[test]
+fn every_change_goes_through_one_door_whoever_makes_it() {
+    let one = App::start("door");
+    std::fs::write(one.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = one.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+    one.call("run", json!({ "store": s }));
+
+    // Two server programs on one folder: a change of the one is seen by the other, and a
+    // change on an old state is refused there.
+    let two = App::at(one.dir.clone(), &[("XL_LOCK_WAIT", "1")]);
+    let seen = two.call("tables", json!({ "store": s }))["version"].clone();
+    one.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 7 }] }, "by": "Anna" }));
+    let (status, why) = two.ask("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 8 }] }, "by": "Ben", "seen": seen }));
+    assert_eq!((status, why["error"].as_str().unwrap()), (400, "changed meanwhile by Anna: rows of Orders"));
+    assert_eq!(two.column(s, "Orders", "qty"), vec![json!(7), json!(2), json!(3)]);
+
+    // Every call that changes the store, refused alike on an old state (before it reads
+    // its arguments).
+    let old = two.call("tables", json!({ "store": s }))["version"].as_u64().unwrap() - 1;
+    let changing = ["patch", "recalculate", "run", "set_logic", "rename", "add_sheet", "new_table", "add_column", "move_column", "rename_table", "derive", "set_type", "rename_column", "drop_column", "drop_table", "detach", "refresh", "undo", "redo", "set_cells", "replace", "save_view"];
+    for op in changing {
+        let (status, why) = two.ask(op, json!({ "store": s, "seen": old }));
+        assert!(status == 400 && why["error"].as_str().unwrap().starts_with("changed meanwhile"), "{op}: {why}");
+    }
+
+    // Another program holds the store (as the Python package and the server do: a lock
+    // of the operating system on .undo/.lock): a change waits, and says who holds it.
+    let lock = std::fs::OpenOptions::new().read(true).write(true).open(one.dir.join(s).join(".undo/.lock")).unwrap();
+    lock.lock().unwrap();
+    std::fs::write(one.dir.join(s).join(".undo/.lock"), "Tester\t0").unwrap();
+    let (status, why) = two.ask("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 9 }] } }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("held by Tester for "), "{why}");
+    lock.unlock().unwrap();
+    drop(lock);
+
+    // A change that fails leaves nothing behind: no step, nothing to redo, the version.
+    let before = two.call("tables", json!({ "store": s }));
+    let (status, _) = two.ask("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "nope", "value": 1 }] } }));
+    assert_eq!(status, 400);
+    let after = two.call("tables", json!({ "store": s }));
+    assert_eq!((&after["version"], &after["undo"], &after["redo"]), (&before["version"], &before["undo"], &before["redo"]));
+
+    // Opening the file again is a change of its own: the history stays, and it can be
+    // taken back.
+    let n = after["undo"].as_array().unwrap().len();
+    two.call("open", json!({ "file": "report.xlsx", "by": "Ben" }));
+    let again = two.call("tables", json!({ "store": s }));
+    assert_eq!(again["undo"][0], "open report.xlsx");
+    assert_eq!(again["undo"].as_array().unwrap().len(), n + 1);
+    assert_eq!(again["steps"][0]["by"], "Ben");
+    assert_eq!(two.column(s, "Orders", "qty"), vec![json!(1), json!(2), json!(3)]);
+    two.call("undo", json!({ "store": s }));
+    assert_eq!(two.column(s, "Orders", "qty"), vec![json!(7), json!(2), json!(3)]);
+
+    // The Python package on the same folder goes through the same door: its change is
+    // signed, waits for the lock, and is refused on an old state.
+    let Some(py) = python() else { return };
+    let script = r#"
+import sys, xlcells.openpyxl as xo
+a = xo.open_store(sys.argv[1]); b = xo.open_store(sys.argv[1])
+a.patch("Orders", set=[{"row": 1, "column": "qty", "value": 20}])
+try:
+    b.patch("Orders", set=[{"row": 1, "column": "qty", "value": 21}])
+    print("not refused")
+except Exception as e:
+    print("refused:", e)
+b.reload().patch("Orders", set=[{"row": 2, "column": "qty", "value": 30}])
+print("done")
+"#;
+    for engine in ["", "wasm"] {
+        let out = Command::new(&py).args(["-c", script, one.dir.join(s).to_str().unwrap()]).env("XLCELLS_ENGINE", engine).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("refused: changed meanwhile") && said.contains("done"), "{engine}: {said} {}", String::from_utf8_lossy(&out.stderr));
+        let t = two.call("tables", json!({ "store": s }));
+        assert!(t["steps"][0]["by"].as_str().unwrap().ends_with("(Python)"), "{engine}: {}", t["steps"]);
+        assert_eq!(two.column(s, "Orders", "qty"), vec![json!(7), json!(20), json!(30)]);
+        two.call("undo", json!({ "store": s, "steps": 2 }));
+    }
+}
+
+#[test]
+fn a_reading_changes_nothing_and_a_folder_that_cannot_be_written_is_read() {
+    let app = App::start("reading");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+    app.call("run", json!({ "store": s }));
+    let listing = |dir: &std::path::Path| -> Vec<(String, u64)> {
+        let mut out = Vec::new();
+        for e in walk(dir) {
+            let m = std::fs::metadata(&e).unwrap();
+            out.push((e.strip_prefix(dir).unwrap().to_string_lossy().into_owned(), m.len()));
+        }
+        out.sort();
+        out
+    };
+    let store = app.dir.join(s);
+    let before = listing(&store);
+    for (op, args) in [
+        ("tables", json!({ "store": s })),
+        ("rows", json!({ "store": s, "region": "Orders" })),
+        ("profile", json!({ "store": s, "region": "Orders", "column": "qty" })),
+        ("state", json!({ "store": s })),
+        ("step", json!({ "store": s })),
+        ("sheets", json!({ "store": s })),
+        ("cells", json!({ "store": s, "sheet": "Report" })),
+    ] {
+        app.call(op, args);
+    }
+    assert_eq!(listing(&store), before, "a reading changed the store");
+    // A folder that cannot be written: read without a lock; a change is refused.
+    let lock = store.join(".undo/.lock");
+    let _ = std::fs::remove_file(&lock);
+    set_writable(&store, false);
+    let rows = app.ask("rows", json!({ "store": s, "region": "Orders" }));
+    let changed = app.ask("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 5 }] } }));
+    set_writable(&store, true);
+    assert_eq!(rows.0, 200, "{}", rows.1);
+    assert_eq!(changed.0, 400, "{}", changed.1);
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Every folder of a store writable or not (its files stay as they are).
+fn set_writable(dir: &std::path::Path, yes: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut dirs = vec![dir.to_path_buf()];
+    dirs.extend(walk(dir).iter().filter_map(|p| p.parent().map(|p| p.to_path_buf())));
+    dirs.sort();
+    dirs.dedup();
+    for d in dirs {
+        let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(if yes { 0o755 } else { 0o555 }));
+    }
+}
+
+#[test]
+fn what_another_program_writes_into_the_files_in_place_does_not_go_unnoticed() {
+    // A program that writes a file of the data in place (not beside it, then in its
+    // place): where the file system keeps copies of its own (clones), undo brings back
+    // what was there; where it keeps only links, undo says it cannot.
+    for clone in [true, false] {
+        let env: &[(&str, &str)] = if clone { &[] } else { &[("XL_NO_CLONE", "1")] };
+        let dir = std::env::temp_dir().join(format!("xl-app-inplace-{clone}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = App::at(dir.clone(), env);
+        app.call("new_table", json!({ "store": "D", "name": "T", "text": "a\tb\n1\t2\n3\t4\n" }));
+        app.call("new_table", json!({ "store": "D", "name": "U", "text": "c\n5\n6\n" }));
+        // A change of T: the file of U is kept with it as it is (shared, or a clone).
+        app.call("patch", json!({ "store": "D", "region": "T", "patch": { "set": [{ "row": 0, "column": "a", "value": 10 }] } }));
+        let file = walk(&dir.join("D")).into_iter().find(|p| p.file_name().is_some_and(|n| n == "U.parquet") && !p.to_string_lossy().contains(".undo")).unwrap();
+        // In place: the same file, opened for writing.
+        let bytes = std::fs::read(&file).unwrap();
+        let mut f = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        use std::io::Write;
+        f.write_all(&bytes).unwrap();
+        f.write_all(b"  ").unwrap();
+        drop(f);
+        let (status, answer) = app.ask("undo", json!({ "store": "D" }));
+        // (Clones are made by the program itself on macOS; the WebAssembly module links.)
+        match clone && cfg!(target_os = "macos") && std::env::var_os("XL_MCP").is_none() {
+            true => assert_eq!((status, app.column("D", "T", "a"), app.column("D", "U", "c")), (200, vec![json!(1), json!(3)], vec![json!(5), json!(6)]), "{answer}"),
+            false => assert!(status == 400 && answer["error"].as_str().unwrap().contains("another program wrote into the files"), "{answer}"),
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_folder_of_data_is_checked_against_its_format() {
+    let app = App::start("format");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": &s }));
+    app.call("new_table", json!({ "store": "Alone", "name": "T", "text": "a\tb\n1\t2\n" }));
+    app.call("set_logic", json!({ "store": "Alone", "region": "T", "name": "c", "logic": "a+b" }));
+    // (The program itself: a server on the WebAssembly module has no such command.)
+    let check = |dir: &std::path::Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_xl-mcp")).args(["check", dir.to_str().unwrap()]).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let (ok, said) = check(&app.dir.join(&s));
+    assert!(ok && said.ends_with("format 1: yes\n"), "{said}");
+    assert!(said.contains("Orders: table, 4 columns, 3 rows; 1 calculated, 1 of them without the workbook"), "{said}");
+    assert!(said.contains("Rates: cells, 3 values"), "{said}");
+    let (ok, said) = check(&app.dir.join("Alone"));
+    assert!(ok && said.contains("T: table, 3 columns, 1 rows; 1 calculated, 1 of them without the workbook"), "{said}");
+    // A Parquet file another program put there, without a note: no table yet.
+    use xl_engine::store::Backend;
+    let b = xl_polars::Polars::default();
+    let df = b.read_parquet(&app.dir.join("Alone/T.parquet")).unwrap();
+    b.write_parquet(&app.dir.join("Alone/plain.parquet"), &df, None).unwrap();
+    let (ok, said) = check(&app.dir.join("Alone"));
+    assert!(!ok && said.contains("plain: NO NOTE") && said.ends_with("format 1: no\n"), "{said}");
+}
+
+/// Copies a folder (a store kept as a test file) to work on.
+fn copied(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copied(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+#[test]
+fn stores_written_by_an_earlier_version_are_read_and_worked_on() {
+    // tests/stores-1067b71: written by the program as it was at commit 1067b71 (a store of
+    // tests/m365/formats.xlsx, run, a value changed; and data alone with a formula).
+    // (Its tables use table references, which the workbook's calculation does not do yet.)
+    let app = App::start("old");
+    copied(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/stores-1067b71"), &app.dir);
+    let s = "formats.xlsx.store";
+    let t = app.call("tables", json!({ "store": s }));
+    let names: Vec<&str> = t["tables"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"Prices") && names.contains(&"Parameters"), "{names:?}");
+    assert_eq!(t["undo"][0], "rows of Prices", "its history is read");
+    // Worked on: a value, the workbook's calculation, undo (back to what it wrote).
+    let net = |app: &App| app.column(s, "Prices", "net");
+    let was = net(&app);
+    assert_eq!(was[1], json!(500.0));
+    app.call("patch", json!({ "store": s, "region": "Prices", "patch": { "set": [{ "row": 0, "column": "net", "value": 100 }] } }));
+    app.call("run", json!({ "store": s }));
+    assert_eq!(net(&app)[0], json!(100.0));
+    app.call("undo", json!({ "store": s, "steps": 2 }));
+    assert_eq!(net(&app), was);
+    let alone = app.call("tables", json!({ "store": "Alone" }));
+    assert_eq!(alone["tables"][0]["columns"][2]["state"], "calculated");
+    app.call("patch", json!({ "store": "Alone", "region": "T", "patch": { "set": [{ "row": 0, "column": "a", "value": 10 }] } }));
+    assert_eq!(app.column("Alone", "T", "c"), vec![json!(12), json!(7)]);
+    // And they are of the format other programs read.
+    for dir in [s, "Alone"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xl-mcp")).args(["check", app.dir.join(dir).to_str().unwrap()]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+}
+
+#[test]
+fn a_plan_takes_the_place_of_the_workbooks_values_only_where_it_gives_them() {
+    let app = App::start("honest");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+
+    // The file was never calculated: its formula cells hold nothing. Letting the workbook
+    // go now would put the plans' numbers where the workbook has none: it does not, and
+    // says why.
+    let preview = app.call("detach_preview", json!({ "store": s }));
+    let kept = preview["kept"].as_array().unwrap_or_else(|| panic!("{preview}"));
+    let amount = kept.iter().find(|k| k["name"] == "amount").unwrap_or_else(|| panic!("{preview}"));
+    assert!(amount["why"].as_str().unwrap().starts_with("its translation gives other values than the workbook (row 1: 2,"), "{amount}");
+
+    // Calculated, changed, calculated from the notes (the workbook is behind now), and
+    // let go: the workbook is calculated first, and what was right stays calculated.
+    app.call("run", json!({ "store": s }));
+    let files = |app: &App| -> Vec<(String, std::time::SystemTime)> {
+        let mut v: Vec<_> = walk(&app.dir.join(s)).into_iter().filter(|p| !p.to_string_lossy().contains(".undo")).map(|p| (p.to_string_lossy().into_owned(), std::fs::metadata(&p).unwrap().modified().unwrap())).collect();
+        v.sort();
+        v
+    };
+    // A run without a change writes nothing anew (the states kept share their files).
+    let before = files(&app);
+    for _ in 0..5 {
+        app.call("run", json!({ "store": s }));
+    }
+    assert_eq!(files(&app), before, "runs without a change wrote files anew");
+
+    app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 10 }] } }));
+    assert_eq!(app.call("tables", json!({ "store": s }))["pending"], true);
+    app.call("detach", json!({ "store": s }));
+    let t = app.call("tables", json!({ "store": s }));
+    let amount = t["tables"].as_array().unwrap().iter().find(|x| x["name"] == "Orders").unwrap()["columns"].as_array().unwrap().iter().find(|c| c["name"] == "amount").unwrap().clone();
+    assert_eq!(amount["state"], "calculated", "{amount}");
+    assert_eq!(app.column(s, "Orders", "amount"), vec![json!(20), json!(4), json!(6)]);
+
+    // Data alone: a formula that reads a cell by its address gets no plan.
+    app.call("new_table", json!({ "store": "Alone", "name": "T", "text": "a\tb\n1\t2\n" }));
+    let (status, why) = app.ask("set_logic", json!({ "store": "Alone", "region": "T", "name": "c", "logic": "C7*2" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("reads cells by address (C7)"), "{why}");
 }

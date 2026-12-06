@@ -110,7 +110,7 @@ fn a_file_of_every_type_is_taken_shown_changed_and_written_as_it_was() {
         ("array", json!("[7, 8]")),
         ("struct", json!(r#"{"n": 5, "t": "z"}"#)),
         ("bytes", json!("00ff")),
-        ("span", json!("PT1H")),
+        ("span", json!("1h")),
     ] {
         set(column, value.clone()).unwrap_or_else(|why| panic!("{column} = {value}: {why}"));
     }
@@ -128,6 +128,7 @@ fn a_file_of_every_type_is_taken_shown_changed_and_written_as_it_was() {
     assert_eq!(after.column("array").unwrap().get(1).unwrap().str_value(), "[7, 8]");
     assert_eq!(cell("struct"), "{5,\"z\"}");
     assert_eq!(after.column("bytes").unwrap().get(1).unwrap(), AnyValue::Binary(&[0, 255]));
+    assert_eq!(after.column("span").unwrap().cast(&DataType::Int64).unwrap().get(1).unwrap(), AnyValue::Int64(3_600_000_000_000));
     // What was not typed in is as it was, to the nanosecond.
     assert_eq!(after.column("stamp").unwrap().get(0).unwrap(), df.column("stamp").unwrap().get(0).unwrap());
     assert!(after.column("zoned").unwrap().equals_missing(df.column("zoned").unwrap()));

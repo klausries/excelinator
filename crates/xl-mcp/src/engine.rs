@@ -202,6 +202,10 @@ pub mod tables {
         xl_engine::tables::adopt(&*backend(), dir)
     }
 
+    pub fn foreign(dir: &Path) -> Vec<std::path::PathBuf> {
+        xl_engine::tables::foreign(&*backend(), dir)
+    }
+
     pub fn set_type(dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
         xl_engine::tables::set_type(&*backend(), dir, table, column, dtype)
     }

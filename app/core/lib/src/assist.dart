@@ -44,7 +44,7 @@ extension Assist on App {
       if (a.run != null) all.add((label, note, a.run!));
       // (What »Mehr« and »Mappe« hold is named as it is.)
       for (final m in a.menu) {
-        take(a.label == more || a.label == 'Mappe' ? before : '$label › ', m, note);
+        take(a.id == 'more' || a.id == 'book' ? before : '$label › ', m, note);
       }
     }
 
@@ -207,13 +207,14 @@ extension Assist on App {
       if (s == null)
         const Words('…', Tone.hint)
       else if (s.why != null)
-        Words('So nicht: ${s.why}', Tone.warn, s.why)
+        // (Beside the field there is room for the first sentence; the rest on pointing at it.)
+        Words('So nicht: ${brief(plainly(s.why!))}', Tone.warn, plainly(s.why!))
       else if (values == null)
         const Words('liest sich; die Werte rechnet die Mappe', Tone.hint, 'Mit ihrer Mappe rechnet die Mappe: Die Werte stehen da, wenn die Formel übernommen ist.')
       else
         Words(values.isEmpty ? 'keine Zeilen' : '${values.join(' · ')}${s.values!.length > 6 ? ' …' : ''}', Tone.mono, tip),
-      Act('✓ Übernehmen', s?.why != null ? null : () => _do(() => _setLogic(d.item, d.name, d.text)), tip: 'Enter'),
-      Act('✕ Verwerfen', () => _drop(stored), tip: 'Esc'),
+      Act(W.take, id: 'take', s?.why != null ? null : () => _do(() => _setLogic(d.item, d.name, d.text)), tip: 'Enter'),
+      Act(W.discard, id: 'discard', () => _drop(stored), tip: 'Esc'),
     ];
   }
 
@@ -261,15 +262,25 @@ extension Assist on App {
     final top = list(c['top']), bins = list(c['bins']);
     final most = [...top, ...bins].fold<num>(0, (m, x) => (x['n'] as num) > m ? x['n'] as num : m);
     final empty = c['empty'] as int, distinct = c['distinct'] as int;
+    final column = list(table?['columns']).where((x) => x['name'] == name).firstOrNull;
+    final type = column?['polars'] ?? column?['dtype'];
+    // The values of an enum stand in its order, also those no row has.
+    if (choicesOf(type) case final choices?) {
+      final had = {for (final v in top) '${v['value']}': v['n']};
+      top
+        ..clear()
+        ..addAll([for (final v in choices) {'value': v, 'n': had[v] ?? 0}]);
+    }
     return [
       Words(name, Tone.heading),
+      if (typeWords(type).isNotEmpty) Words(typeWords(type), Tone.soft),
       Words('${c['count']} Werte · $distinct verschiedene${empty == 0 ? '' : ' · $empty leer'}', Tone.soft),
       if (c['kind'] == 'number' && c['min'] != null) Words('von ${shown(c['min'])} bis ${shown(c['max'])} · Mittel ${shown(c['mean'])}', Tone.soft),
-      for (final v in top) value('${v['value']}', '= ${v['value']}', v['n'] as num, most),
+      for (final v in top) value(c['kind'] == 'number' ? shown(num.tryParse('${v['value']}') ?? v['value']) : shownAs(v['value'], type), '= ${v['value']}', v['n'] as num, most),
       for (final (k, b) in bins.indexed) value('${shown(b['from'])} – ${shown(b['to'])}', '>= ${b['from']} und ${k == bins.length - 1 ? '<=' : '<'} ${b['to']}', b['n'] as num, most),
-      if (bins.isEmpty && distinct > top.length) Words('… und ${distinct - top.length} weitere', Tone.soft),
+      if (bins.isEmpty && distinct > top.where((v) => v['n'] != 0).length) Words('… und ${distinct - top.where((v) => v['n'] != 0).length} weitere', Tone.soft),
       if (empty > 0) value('leer', 'leer', empty, most),
-      if (now.isNotEmpty) Act('Filter aufheben', () => _review(() => view.filter.remove(name))),
+      if (now.isNotEmpty) Act(W.unfilter, id: 'unfilter', () => _review(() => view.filter.remove(name))),
     ];
   }
 
@@ -294,7 +305,8 @@ extension Assist on App {
   /// The changes so far, the last first; above it what was taken back. A press on one
   /// shows what it did.
   List<Part> _historySide() {
-    final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [];
+    final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [], steps = list(info?['steps']);
+    String who(int k) => [if (steps.elementAtOrNull(k) case final s?) ...['${s['by'] ?? ''}', App.when(s['at'])]].where((t) => t.isNotEmpty).join(', ');
     return [
       const Words('Verlauf', Tone.heading),
       if (undo.isEmpty && redo.isEmpty) const Words('Noch nichts geändert. Jede Änderung steht hier und lässt sich ansehen und zurücknehmen.', Tone.hint),
@@ -306,9 +318,9 @@ extension Assist on App {
           tone: Tone.soft,
           tip: 'Zurückgenommen. Klick: bis hierher wiederholen',
         ),
-      if (undo.isNotEmpty || redo.isNotEmpty) Act('Stand von jetzt', back == null ? null : () => _do(() => _look(null)), link: true, on: back == null),
+      if (undo.isNotEmpty || redo.isNotEmpty) Act(W.stateNow, id: 'state.now', back == null ? null : () => _do(() => _look(null)), link: true, on: back == null),
       for (final (k, u) in undo.indexed)
-        Act(App.named(u), () => _do(() => _look(k + 1)), link: true, on: back == k + 1, note: '${undo.length - k}', tip: 'Zeigt den Stand nach diesem Schritt und was er geändert hat'),
+        Act(App.named(u), () => _do(() => _look(k + 1)), link: true, on: back == k + 1, note: ['${undo.length - k}', who(k)].where((t) => t.isNotEmpty).join(' · '), tip: 'Zeigt den Stand nach diesem Schritt und was er geändert hat'),
     ];
   }
 
@@ -321,7 +333,7 @@ extension Assist on App {
     return [
       if (added.isNotEmpty) '${added.length == 1 ? 'Spalte' : 'Spalten'} ${added.join(', ')} neu',
       if (removed.isNotEmpty) '${removed.length == 1 ? 'Spalte' : 'Spalten'} ${removed.join(', ')} weg',
-      if (more != 0) '${more.abs()} ${more.abs() == 1 ? 'Zeile' : 'Zeilen'} ${more > 0 ? 'mehr' : 'weniger'}',
+      if (more != 0) '${counted(more.abs(), 'Zeile', 'Zeilen')} ${more > 0 ? 'mehr' : 'weniger'}',
       if (cells > 0) '$cells ${cells == 1 ? 'Zelle' : 'Zellen'} anders',
     ].join(', ');
   }
@@ -349,12 +361,13 @@ extension Assist on App {
         Words('Schritt ${undo.length - k + 1} von ${undo.length} · nur zum Ansehen', Tone.soft),
         const Gap(),
         Act(
-          'Zu diesem Stand zurück',
+          W.backHere,
+          id: 'back.here',
           k == 1 ? null : () => _do(() => undoTo(k - 1)),
           tip: k == 1 ? 'Das ist der Stand von jetzt' : 'Nimmt zurück, was danach kam: ${k - 1} ${k == 2 ? 'Schritt' : 'Schritte'} (»Wiederholen« holt sie wieder)',
         ),
-        Act('Diesen Schritt auch zurücknehmen', () => _do(() => undoTo(k)), tip: 'Zurück zum Stand vor diesem Schritt'),
-        Act('Zum Stand von jetzt', () => _do(() => _look(null))),
+        Act(W.alsoThis, id: 'also.this', () => _do(() => undoTo(k)), tip: 'Zurück zum Stand vor diesem Schritt'),
+        Act(W.now, id: 'now', () => _do(() => _look(null))),
       ]),
       Parts(Lay.bar, [
         const Words('Geändert:', Tone.soft),
@@ -382,4 +395,4 @@ extension Assist on App {
 }
 
 /// The name of the button that holds what is needed less often.
-const more = 'Mehr';
+const more = W.more;

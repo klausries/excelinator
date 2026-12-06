@@ -67,3 +67,15 @@ Proposal? propose(String text, int cursor, Known w) {
     for (final f in w.excel) (f, '$f(', 'Funktion'),
   ], word[0]!));
 }
+
+/// Proposals in a cell that takes one of a few values: those that begin as what is typed
+/// does. A formula typed there is proposed for as anywhere (`else_`).
+Proposal? proposeChoice(String text, int cursor, List<String> choices, Proposal? Function(String, int)? else_) {
+  final t = text.trim().toLowerCase();
+  if (t.startsWith('=') || t.startsWith('pl.')) return else_?.call(text, cursor);
+  final words = [
+    for (final c in choices)
+      if (c.toLowerCase().startsWith(t) && c.toLowerCase() != t) (c, 'Wert'),
+  ].take(_most).toList();
+  return words.isEmpty ? null : Proposal(0, words);
+}

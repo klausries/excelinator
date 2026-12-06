@@ -1,0 +1,49 @@
+calculated_values_match_what_excel_stored	computed	177460
+calculated_values_match_what_excel_stored	different	0
+calculated_values_match_what_excel_stored	files	402
+calculated_values_match_what_excel_stored	formula_cells	201004
+calculated_values_match_what_excel_stored	why	1	function GENCOST
+calculated_values_match_what_excel_stored	why	1	function PUTSDEAL
+calculated_values_match_what_excel_stored	why	1	range outside a function
+calculated_values_match_what_excel_stored	why	1	reference to another workbook that is not kept in the file
+calculated_values_match_what_excel_stored	why	11	reference to deleted cells (#REF!) as an argument
+calculated_values_match_what_excel_stored	why	12480	reads a cell not computed
+calculated_values_match_what_excel_stored	why	1366	function HPVAL
+calculated_values_match_what_excel_stored	why	138	function MEDIAN
+calculated_values_match_what_excel_stored	why	139	function AVERAGEPRICES
+calculated_values_match_what_excel_stored	why	16	SUBTOTAL over hidden rows (a filter leaves them out)
+calculated_values_match_what_excel_stored	why	16	function BEGINNINGOFNEXTMONTH
+calculated_values_match_what_excel_stored	why	19	CELL about the cell last changed
+calculated_values_match_what_excel_stored	why	22	function MDURATION
+calculated_values_match_what_excel_stored	why	360	function NEXTMONTH
+calculated_values_match_what_excel_stored	why	4	function [1]!XIRR
+calculated_values_match_what_excel_stored	why	4	not settled after 64 rounds
+calculated_values_match_what_excel_stored	why	411	volatile function: the value depends on the moment or on cha
+calculated_values_match_what_excel_stored	why	418	function DAYS360
+calculated_values_match_what_excel_stored	why	533	cells of another workbook not kept in the file
+calculated_values_match_what_excel_stored	why	575	function INDGENCOST
+calculated_values_match_what_excel_stored	why	5982	the result is an error (which one the expression does not te
+calculated_values_match_what_excel_stored	why	65	circular reference
+calculated_values_match_what_excel_stored	why	66	function YIELD
+calculated_values_match_what_excel_stored	why	915	reads cells known only when evaluated
+workbooks_of_today_calculate_as_excel_stored_them	computed	120
+workbooks_of_today_calculate_as_excel_stored_them	different	0
+workbooks_of_today_calculate_as_excel_stored_them	files	23
+workbooks_of_today_calculate_as_excel_stored_them	formula_cells	448
+workbooks_of_today_calculate_as_excel_stored_them	why	1	SUBTOTAL that leaves out hidden rows
+workbooks_of_today_calculate_as_excel_stored_them	why	1	function _XLFN.UNIQUE
+workbooks_of_today_calculate_as_excel_stored_them	why	1	function _XLFN._XLWS.FILTER
+workbooks_of_today_calculate_as_excel_stored_them	why	1	function _XLFN._XLWS.SORT
+workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.IFNA
+workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.IFS
+workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.LET
+workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.RANK.EQ
+workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.SWITCH
+workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.XLOOKUP
+workbooks_of_today_calculate_as_excel_stored_them	why	14	lookup table form
+workbooks_of_today_calculate_as_excel_stored_them	why	216	table reference
+workbooks_of_today_calculate_as_excel_stored_them	why	4	function _XLFN.CONCAT
+workbooks_of_today_calculate_as_excel_stored_them	why	4	function _XLFN.MAXIFS
+workbooks_of_today_calculate_as_excel_stored_them	why	4	function _XLFN.MINIFS
+workbooks_of_today_calculate_as_excel_stored_them	why	5	function _XLFN.TEXTJOIN
+workbooks_of_today_calculate_as_excel_stored_them	why	5	rows not covered: wildcard in a lookup key

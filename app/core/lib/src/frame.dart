@@ -18,43 +18,77 @@ extension _Frame on App {
         hint: 'Datensatz …',
       ),
       _commandField(),
-      Act('Mappen …', () {
+      Act(W.start, id: 'start', () {
         home = true;
         go(const Place());
-      }),
+      }, tip: 'Alle Mappen und Datensätze des Ordners; hier kommt Neues dazu'),
       // One sheet: the data is the app, and the head is one line. What else there is of a
       // store (its formulas at a glance, the workbook it came from, the program it
       // becomes) comes when asked for, and the way back to the data stands here then.
-      if (info != null && place.level != Level.data) Act('← Daten', () => go(Place(place.store, Level.data, place.level == Level.model ? place.item : null)), tip: 'Zurück zu den Daten'),
-      if (info != null && place.level != Level.data) Words(const {Level.model: 'Formeln im Überblick', Level.book: 'Die Mappe, aus der die Daten kommen', Level.program: 'Als Programm (Python)'}[place.level]!, Tone.strong),
+      // Where one is, and the way between the two: the data worked on here, and the
+      // workbook it came from (one switch, always at the same place).
+      if (info != null && (hasBook || place.level != Level.data)) Act(W.data, id: 'data', () => go(Place(place.store, Level.data, place.level == Level.model ? place.item : null)), on: place.level == Level.data, tip: hasBook ? 'Die Tabellen der Mappe mit ihren Formeln: hier wird gearbeitet' : 'Zurück zu den Daten'),
+      if (hasBook) Act(W.book, id: 'book', () => go(Place(place.store, Level.book)), on: place.level == Level.book, tip: 'Die Blätter, wie Excel sie zeigt, mit den Tabellen darin'),
+      if (info != null && (place.level == Level.model || place.level == Level.program)) Words(place.level == Level.model ? 'Formeln im Überblick' : 'Als Python-Programm auf Polars', Tone.strong),
       const Gap(),
-      if (info?['pending'] == true) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Daten oder Logik wurden geändert; die Mappe ist noch auf dem alten Stand.'),
-      if (info?['pending'] == true) Act('Mappe rechnen', () => _do(() => _change('run', {})), tip: 'Daten und Logik in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
+      if (stale) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Die Daten wurden geändert. Werte, die nur die Mappe rechnet, sind noch auf dem Stand davor (im Raster kursiv).'),
+      if (stale) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Alles so rechnen, wie Excel es tut'),
       if (info != null)
         Act(
-          '↶ Rückgängig',
+          W.undo, id: 'undo',
           undo.isEmpty ? null : () => _do(() => _change('undo', {}, (r) => 'Zurückgenommen: ${App.named(r['undone'])}')),
           tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}',
         ),
       if (info != null)
         Act(
-          '↷ Wiederholen',
+          W.redo, id: 'redo',
           redo.isEmpty ? null : () => _do(() => _change('redo', {}, (r) => 'Wiederholt: ${App.named(r['redone'])}')),
           tip: redo.isEmpty ? 'Nichts zu wiederholen' : 'Wiederholen: ${App.named(redo.first)}',
         ),
-      if (info != null && place.level == Level.data) Act('Spalte', () => _beside('card'), on: beside == 'card', tip: 'Zeigt neben den Daten, was die gewählte Spalte enthält: ihre häufigsten Werte oder wie sie sich verteilen; ein Klick auf einen Wert filtert'),
-      if (info != null && place.level == Level.data) Act('Verlauf', () => _beside('history'), on: beside == 'history', tip: 'Zeigt neben den Daten die Änderungen bisher: jede lässt sich ansehen, und man kann zu jedem Stand zurück'),
-      if (info != null) Act('Formeln', () => go(Place(place.store, Level.model, place.level == Level.data ? place.item : null)), on: place.level == Level.model, tip: 'Alle berechneten Spalten und Zellen der Tabellen mit ihrer Logik, auf einen Blick'),
+      if (info != null && place.level == Level.data) Act(W.card, id: 'card', () => _beside('card'), on: beside == 'card', tip: 'Zeigt neben den Daten, was die gewählte Spalte enthält: ihre häufigsten Werte oder wie sie sich verteilen; ein Klick auf einen Wert filtert'),
+      if (info != null && place.level == Level.data) Act(W.history, id: 'history', () => _beside('history'), on: beside == 'history', tip: 'Zeigt neben den Daten die Änderungen bisher: jede lässt sich ansehen, und man kann zu jedem Stand zurück'),
+      // (What shows beside the data stands apart from where one goes.)
+      if (info != null) const Gap(rule: true),
+      if (info != null) Act(W.formulas, id: 'formulas', () => go(Place(place.store, Level.model, place.level == Level.data ? place.item : null)), on: place.level == Level.model, tip: 'Alle berechneten Spalten und Zellen der Tabellen mit ihrer Logik, auf einen Blick'),
+      if (hasBook) Act(W.program, id: 'program', () => go(Place(place.store, Level.program)), on: place.level == Level.program, tip: 'Die Formeln als Python-Projekt auf Polars: wie weit es ohne die Mappe rechnet, zum Mitnehmen und Weiterbauen'),
       if (hasBook)
-        Act('Mappe', null, tip: 'Die Excel-Mappe, aus der die Daten kommen: ansehen, rechnen, zurückgeben', menu: [
-          Act('Mappe ansehen', () => go(Place(place.store, Level.book)), on: place.level == Level.book, tip: 'Die Blätter, wie Excel sie zeigt, mit den Tabellen darin'),
-          Act('Mappe rechnen', () => _do(() => _change('run', {})), tip: 'Daten und Logik in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
-          Act('⇩ Zurück nach Excel', () => _do(_toExcel), tip: 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt'),
-          Act('Als Programm (Python)', () => go(Place(place.store, Level.program)), on: place.level == Level.program, tip: 'Die Mappe als Python-Projekt auf Polars, und wie weit es eigenständig ist'),
+        Act(W.excel, id: 'excel', null, tip: 'Die Mappe mit den Daten von jetzt nach Excel zurückgeben, sie rechnen oder ohne sie weiterarbeiten', menu: [
+          Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt'),
+          Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Daten und Logik in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
           Act.line,
-          Act('Ohne Mappe weiter …', () => _do(_free), tip: 'Die Daten mit ihren Formeln sind von da an das Dokument: Tabellen und Spalten lassen sich anlegen, umbenennen und löschen. Die Mappe wird nicht mehr gebraucht.'),
+          // (The file the store is from first; a folder of many files is not listed whole.)
+          for (final f in [...list(ws?['files']).where((f) => f['store'] == place.store), ...list(ws?['files']).where((f) => f['store'] != place.store && !'${f['name']}'.toLowerCase().endsWith('.parquet'))].take(6))
+            Act(W.takeFrom('${f['name']}'), id: 'take.from', () => _do(() => _refresh(place.store!, '${f['name']}')), tip: 'Die Zeilen dieser Datei anstelle der Daten hier, wenn sie gebaut ist wie diese Mappe (die Datei vom nächsten Monat): Formeln, Namen und alles, was hier geändert wurde, bleiben'),
+          Act.line,
+          Act(W.detach, id: 'detach', () => _do(_free), tip: 'Die Daten mit ihren Formeln sind von da an das Dokument: Tabellen und Spalten lassen sich anlegen, umbenennen und löschen. Die Mappe wird nicht mehr gebraucht.'),
         ]),
     ];
+  }
+
+  /// Takes the data of a file built like the store's into the store, after saying what
+  /// that does.
+  Future<void> _refresh(String store, String file) async {
+    String told(Json r) => [
+      for (final t in list(r['tables']))
+        if (t['after'] != null) '${t['name']}: ${t['before']} → ${t['after']} Zeilen',
+    ].join(', ');
+    try {
+      final would = await _api('refresh_preview', {'store': store, 'file': file});
+      final rest = [for (final t in list(would['tables'])) if (t['after'] == null) '»${t['name']}«'];
+      final more = [for (final t in list(would['tables'])) for (final c in (t['more'] as List?) ?? const []) '»$c«'];
+      final question = 'Daten aus $file übernehmen? ${told(would)}. Die Zeilen der Datei ersetzen die Daten hier; Formeln, Namen und alles andere, was hier geändert wurde, bleiben.'
+          '${rest.isEmpty ? '' : ' Unverändert ${rest.length == 1 ? 'bleibt' : 'bleiben'} ${rest.join(', ')} (in der Datei nicht gefunden).'}'
+          '${more.isEmpty ? '' : ' Nicht übernommen ${more.length == 1 ? 'wird die Spalte' : 'werden die Spalten'} ${more.join(', ')}, die es hier nicht gibt.'}'
+          ' »Rückgängig« holt den Stand von jetzt wieder.';
+      if (!await host.confirm(question)) return;
+      final r = await _api('refresh', {'store': store, 'file': file, ..._seenOf(store)});
+      say('Daten aus $file übernommen. ${told(r)}.');
+    } catch (e) {
+      say(refusal('$e'), error: true);
+    }
+    home = false;
+    back = then = null;
+    await _go(place.store == store ? place : Place(store));
   }
 
   /// A name no table of the store has yet: `Tabelle1`, `Tabelle2`, …
@@ -73,6 +107,7 @@ extension _Frame on App {
     try {
       await _api('new_table', {
         'store': store,
+        ..._seenOf(store),
         'name': name,
         'columns': [
           {'name': 'spalte1', 'dtype': 'Null'},
@@ -114,14 +149,14 @@ extension _Frame on App {
           rename: real ? rename : null,
           menu: [
             if (real)
-              Act('Umbenennen …', () => _do(() async {
+              Act(W.rename, id: 'rename', () => _do(() async {
                 final to = await host.ask('Neuer Name der Tabelle $name:', initial: name);
                 if (to != null) await _renameTable(name, to);
               })),
             if (t['kind'] == 'table' || t['kind'] == 'derived')
-              Act('Auswertung daraus …', () => _do(() => _deriveNew('${name}_Auswertung', {'source': name})), tip: 'Eine neue Tabelle, die sich aus dieser ergibt und ihr folgt: gefiltert, mit einer anderen verbunden, gruppiert'),
+              Act(W.deriveFrom, id: 'derive.from', () => _do(() => _deriveNew('${name}_Auswertung', {'source': name})), tip: 'Eine neue Tabelle, die sich aus dieser ergibt und ihr folgt: gefiltert, mit einer anderen verbunden, gruppiert'),
             if (real)
-              Act('Löschen', () => _do(() async {
+              Act(W.delete, id: 'delete', () => _do(() async {
                 if (!await host.confirm('Die Tabelle $name löschen?')) return;
                 if (place.item != name) await _go(Place(place.store, place.level, name));
                 if (!await _free()) return;
@@ -170,6 +205,9 @@ extension _Frame on App {
       await _api('run', {'store': r['store']});
       home = false;
       await _go(Place(r['store'] as String));
+      // (What became of the workbook stands above its data: see `_arrival`.)
+      _closed.remove(r['store']);
+      if (hasBook) say('$name ist geöffnet.');
     }
 
     Future<void> paste(String text) async {
@@ -190,7 +228,11 @@ extension _Frame on App {
     }
 
     final upload = backend.upload;
-    final plain = list(ws!['stores']).where((s) => s['workbook'] != true).toList();
+    final stores = {for (final s in list(ws!['stores'])) s['name'] as String: s};
+    final files = list(ws!['files']);
+    // (Data that came from no file of the folder: pasted, or made here.)
+    final own = stores.keys.where((s) => !files.any((f) => f['store'] == s)).toList();
+    bool isData(String name) => RegExp(r'\.(parquet|csv|tsv)$').hasMatch(name.toLowerCase());
     return [
       Parts(Lay.page, [
         Landing(
@@ -203,35 +245,41 @@ extension _Frame on App {
                   await open(name);
                 }),
         ),
-        const Words('Mappen im Arbeitsordner', Tone.title),
-        const Words('Eine Mappe wird beim Öffnen in Tabellen (Parquet-Dateien mit ihrer Logik) überführt; die Mappe bleibt als Form erhalten, in die die Daten zurückgehen.'),
-        if (upload == null && list(ws!['files']).isEmpty) const Words('Hier gibt es keinen Arbeitsordner: Mappen öffnet der Agent im Gespräch und zeigt sie dann hier.', Tone.hint),
+        const Words('Im Arbeitsordner', Tone.title),
+        const Words('Eine Mappe wird beim Öffnen gelesen: Ihre Tabellen und Formeln stehen dann hier zum Arbeiten. Die Datei selbst bleibt, wie sie ist; »Zurück nach Excel« schreibt sie mit den Daten von dann neu.'),
+        if (upload == null && files.isEmpty) const Words('Hier gibt es keinen Arbeitsordner: Mappen öffnet der Agent im Gespräch und zeigt sie dann hier.', Tone.hint),
+        // One list of all there is, each with where it stands.
         Listing(const [], [
-          for (final f in list(ws!['files']))
-            ListRow([
-              Words(f['name'] as String),
-              if (f['store'] != null) _to('ansehen', Place(f['store'] as String)) else const Words(''),
-              Act(f['store'] != null ? 'neu überführen' : (RegExp(r'\.(parquet|csv|tsv)$').hasMatch('${f['name']}'.toLowerCase()) ? 'öffnen' : 'überführen'), () => _do(() async {
-                final name = f['name'] as String;
-                if (f['store'] == null || await host.confirm('$name neu überführen? Der vorhandene Datensatz wird ersetzt.')) await open(name);
-              })),
-            ]),
+          for (final f in files)
+            () {
+              final name = f['name'] as String, store = f['store'] as String?;
+              final book = stores[store]?['workbook'] == true;
+              return ListRow([
+                if (store != null) _to(name, Place(store), tip: 'Weiterarbeiten, wo man war') else Words(name),
+                Words(store == null ? 'noch nicht geöffnet' : book || isData(name) ? 'geöffnet' : 'geöffnet, arbeitet ohne die Mappe', Tone.soft, store == null || book || isData(name) ? null : 'Die Mappe wurde abgelöst: Die Daten mit ihren Formeln sind das Dokument'),
+                if (store == null || name.toLowerCase().endsWith('.parquet')) const Words('') else Act(W.refresh, id: 'refresh', () => _do(() => _refresh(store, name)), tip: 'Die Datei hat neue Zahlen: Ihre Zeilen kommen in die Tabellen hier. Formeln, Namen und alles, was hier geändert wurde, bleiben'),
+                Act(store == null ? W.open : W.reopen, id: store == null ? 'open' : 'reopen', () => _do(() async {
+                  if (store == null || await host.confirm('$name neu einlesen? Was hier seit dem Öffnen geändert wurde, wird durch den Inhalt der Datei ersetzt.')) await open(name);
+                }), tip: store == null ? null : 'Die Datei noch einmal lesen; was hier geändert wurde, wird ersetzt'),
+              ]);
+            }(),
+          for (final s in own) ListRow([_to(s, Place(s)), const Words('nur Daten, ohne Mappe', Tone.soft), const Words(''), const Words('')]),
         ]),
         if (upload != null)
-          Act('Mappe hinzufügen …', tip: 'Eine Excel-Mappe, eine Parquet-Datei oder eine CSV-Datei', () => _do(() async {
+          Act(W.addBook, id: 'add.book', tip: 'Eine Excel-Mappe, eine Parquet-Datei oder eine CSV-Datei', () => _do(() async {
             final file = await host.pickWorkbook();
             if (file == null) return;
             await upload(file.$1, file.$2);
             await open(file.$1);
           })),
         if (backend.openFolder case final open?)
-          Act('Ordner öffnen …', () => _do(() async {
+          Act(W.openFolder, id: 'open.folder', () => _do(() async {
             if (await open()) {
               say('Der Ordner ist der Arbeitsordner: Was sich ändert, wird dort gespeichert.');
               await _show();
             }
           }), tip: 'Einen Ordner dieses Rechners als Arbeitsordner nehmen: Mappen, Parquet- und CSV-Dateien darin öffnen, Änderungen werden dort gespeichert'),
-        Act('Neuer Datensatz …', () => _do(() async {
+        Act(W.newSet, id: 'new.set', () => _do(() async {
           final name = await host.ask('Name des neuen Datensatzes:');
           if (name == null || name.trim().isEmpty) return;
           if (await _newTable(name.trim())) {
@@ -239,11 +287,6 @@ extension _Frame on App {
             await _go(Place(name.trim()));
           }
         }), tip: 'Tabellen mit Formeln, ohne Excel-Mappe'),
-        if (plain.isNotEmpty)
-          Parts(Lay.line, [
-            const Words('Nur Daten (Parquet-Dateien mit Notizen, ohne Mappe): '),
-            for (final s in plain) _to(s['name'] as String, Place(s['name'] as String)),
-          ]),
       ]),
     ];
   }

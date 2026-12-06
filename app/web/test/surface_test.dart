@@ -42,12 +42,26 @@ void main() {
     await until(() => has('table.plain td', 'model.xlsx'), what: 'the start');
     expect(textOf('#status'), 'Bereit');
     expect(has('header .title .brand', 'excelinator'), isTrue);
-    press(the('table.plain button', 'überführen'));
+    expect(has('table.plain td', 'noch nicht geöffnet'), isTrue);
+    press(the('table.plain button[data-id="open"]'));
     await until(() => has('#grid td[data-at="0,1"]'), what: 'the table');
     expect(the('#sheets .tab.on').textContent, 'Sales', reason: 'the tables are tabs at the foot');
     expect((has('.tabs button'), has('header .ribbon')), (false, false), reason: 'one sheet: no levels to choose from, the head is one line');
     expect([for (final th in all('#grid thead tr:first-child th span')) th.textContent], ['item', 'qty', 'price', 'ƒ amount', '+']);
     expect((cell(0, 1).textContent, cell(0, 3).textContent), ('1', '2.38'));
+    // What became of the workbook stands above its data and stays; the way on to Polars
+    // stands in the head, and a switch there says where one is.
+    expect(textOf('#status'), 'model.xlsx ist geöffnet.');
+    expect(the('.bar').textContent, allOf(contains('Aus model.xlsx:'), contains('2 von 3 Formeln laufen in Polars (67 %); eine braucht die Mappe.')));
+    expect([for (final b in all('header button.on')) b.textContent], ['Daten']);
+    expect(has('header button[data-id="program"]'), isTrue);
+    // A formula says where it runs, and shows itself as Polars writes it when asked.
+    press(cell(0, 3));
+    await until(() => has('.badge', 'in Polars'), what: 'how far the formula is');
+    press(the('.formula button[data-id="as.polars"]'));
+    await until(() => has('pre', 'pl.col("qty") * pl.col("price")'), what: 'the formula as Polars writes it');
+    press(the('.formula button[data-id="as.polars"]'));
+    await until(() => !has('pre'), what: 'the line alone again');
   });
 
   test('a double click on a value puts a field in its place; Enter takes it', () async {
@@ -57,7 +71,9 @@ void main() {
     await until(() => cell(0, 3).textContent == '16.66', what: 'the amount anew');
     expect(cell(0, 1).textContent, '7');
     expect(has('#grid td input.edit'), isFalse);
-    expect(has('.badge.warn', 'Mappe nicht aktuell'), isTrue);
+    // (As in Excel, what needs the workbook is calculated along.)
+    expect(has('.badge.warn', 'Mappe nicht aktuell'), isFalse);
+    expect(textOf('#status'), startsWith('Mappe gerechnet'));
   });
 
   test('Escape leaves a value as it was', () async {
@@ -70,7 +86,7 @@ void main() {
     await until(() => !has('#grid td input.edit'), what: 'the field gone');
     await app.settled;
     expect(cell(0, 2).textContent, '2');
-    expect(the('header button', 'Rückgängig').title, contains('Zeilen von Sales'), reason: 'the last change is still the one typed before');
+    expect(the('header button[data-id="undo"]').title, contains('Zeilen von Sales'), reason: 'the last change is still the one typed before');
   });
 
   test('a filter keeps the rows that match', () async {
@@ -82,16 +98,16 @@ void main() {
   });
 
   test('undo takes the change back', () async {
-    press(the('header button', 'Rückgängig'));
+    press(the('header button[data-id="undo"]'));
     await until(() => cell(0, 1).textContent == '1', what: 'the old value');
     expect(cell(0, 3).textContent, '2.38');
   });
 
   test('the workbook level is a sheet with a name box, ƒx and the sheets as tabs at the foot', () async {
-    press(the('header button', 'Mappe'));
-    await until(() => has('.menu button', 'Mappe ansehen'), what: 'what there is of the workbook');
-    press(the('.menu button', 'Mappe ansehen'));
+    press(the('header button[data-id="book"]'));
     await until(() => has('#grid.sheet'), what: 'the sheet');
+    expect([for (final b in all('header button.on')) b.textContent], ['Mappe']);
+    expect(has('.bar .badge', 'Excel-Mappe'), isTrue);
     expect([for (final t in all('#sheets .tab')) t.textContent], ['Sales', 'Model']);
     expect(the('#sheets .tab.on').textContent, 'Sales');
     expect(has('nav .item'), isFalse, reason: 'no list at the side: the sheets are below');
@@ -113,11 +129,11 @@ void main() {
   });
 
   test('the model level renames a table through a dialog on the page', () async {
-    press(the('header button', 'Formeln'));
+    press(the('header button[data-id="formulas"]'));
     await until(() => has('h2', 'Stand der Überführung'), what: 'the model');
     press(the('#sheets .tab', 'Sales'));
-    await until(() => has('button', 'umbenennen'));
-    press(the('button', 'umbenennen'));
+    await until(() => has('button[data-id="rename.item"]'));
+    press(the('button[data-id="rename.item"]'));
     await until(() => has('.dialog input'), what: 'the dialog');
     typeIn(the('.dialog input'), 'Verkauf');
     await until(() => has('#sheets .tab', 'Verkauf'), what: 'the new name');
@@ -125,13 +141,15 @@ void main() {
   });
 
   test('a question can be declined', () async {
-    press(the('header .title button', 'Mappen'));
-    await until(() => has('table.plain button', 'neu überführen'), what: 'the start');
-    press(the('table.plain button', 'neu überführen'));
+    // (The app is done with what the test before asked of it.)
+    await app.settled;
+    press(the('header .title button[data-id="start"]'));
+    await until(() => has('table.plain button[data-id="reopen"]'), what: 'the start');
+    press(the('table.plain button[data-id="reopen"]'));
     await until(() => has('.dialog'), what: 'the question');
     press(the('.dialog button', 'Abbrechen'));
     await until(() => !has('.modal'));
-    expect(has('table.plain button', 'neu überführen'), isTrue);
+    expect(has('table.plain button[data-id="reopen"]'), isTrue);
   });
 
   test('the keys move in the grid as in Excel; typing begins a cell, F2 shows its formula', () async {
@@ -264,6 +282,85 @@ void main() {
     await until(() => cell(2, 1).textContent == 'row 1', what: 'the value filled down');
   });
 
+  test('types of Polars on the page: an enum proposes its values from the first key, a struct and a list show what they hold', () async {
+    await app.backend.call('new_table', {
+      'store': 'arten',
+      'name': 'T',
+      'columns': [
+        {'name': 'region', 'dtype': 'Enum(Nord, Süd, West)'},
+        {'name': 'pair', 'dtype': 'Struct(a: Int64, tags: List(String))'},
+      ],
+    });
+    await app.backend.call('patch', {
+      'store': 'arten',
+      'region': 'T',
+      'patch': {
+        // (A new table has one empty row.)
+        'set': [
+          {'row': 0, 'column': 'region', 'value': 'Nord'},
+          {'row': 0, 'column': 'pair', 'value': '{"a": 3, "tags": ["x", "y"]}'},
+        ],
+      },
+    });
+    app.go(const Place('arten', Level.data, 'T'));
+    await app.settled;
+    await until(() => has('#grid th[data-col="pair"]'), what: 'the table');
+    expect([the('#grid th[data-col="region"] small').textContent, the('#grid th[data-col="pair"] small').textContent], ['Enum · 3 Werte', 'Struct · 2 Felder']);
+    await until(() => cell(0, 0).textContent == 'Nord', what: 'the row');
+    expect((the('#grid th[data-col="region"]').title, cell(0, 1).textContent), ('Daten · Auswahl aus: Nord, Süd, West', 'a 3 · tags [x, y]'));
+    // A key begins the cell, and the values that begin so are there at once; Tab takes one.
+    press(cell(0, 0));
+    keyIn(the('#grid'), 'w');
+    await until(() => has('.suggest div'), what: 'the values to choose from');
+    expect([for (final d in all('.suggest div code')) d.textContent], ['West']);
+    keyIn(the('#grid td input.edit'), 'Tab');
+    keyIn(the('#grid td input.edit'), 'Enter');
+    await until(() => cell(0, 0).textContent == 'West', what: 'the value taken');
+  });
+
+  test('without a mouse: the menus of a cell and its column by key, a way out of the grid, and what is said is read out', () async {
+    app.go(const Place('arten', Level.data, 'T'));
+    await app.settled;
+    await until(() => has('#grid td[data-at="0,0"]', 'West'), what: 'the table');
+    web.Element? active() => web.document.activeElement;
+    press(cell(0, 0));
+    the('#grid').focus();
+    expect(cell(0, 0).getAttribute('aria-selected'), 'true');
+    // Shift+F10: the menu of the picked cell, with the cursor in it; the arrows go
+    // through its lines, Escape closes it and the cursor is in the grid again.
+    keyIn(the('#grid'), 'F10', shift: true);
+    await until(() => has('.menu[role="menu"]') && active()?.textContent?.startsWith('region setzen') == true, what: 'the menu of the cell with the cursor in it');
+    keyIn(active()!, 'ArrowDown');
+    expect(active()!.textContent, 'Zeile darüber einfügen');
+    keyIn(active()!, 'Escape');
+    await until(() => !has('.menu') && active() == the('#grid'), what: 'the menu closed, the cursor back');
+    // Alt+↓: the menu of its column.
+    keyIn(the('#grid'), 'ArrowDown', alt: true);
+    await until(() => active()?.textContent == 'Aufsteigend sortieren', what: 'the menu of the column');
+    keyIn(active()!, 'Escape');
+    await until(() => !has('.menu'));
+    // Tab stays in the grid, as in Excel; Escape leaves it, and F6 goes from part to part.
+    keyIn(the('#grid'), 'Escape');
+    expect(active(), the('#sheets a.tab.on'));
+    expect((the('#sheets').getAttribute('role'), the('#sheets a.tab.on').getAttribute('aria-selected')), ('tablist', 'true'));
+    keyIn(active()!, 'F6');
+    expect(active(), the('header input.command'));
+    keyIn(active()!, 'F6');
+    expect(active(), the('#grid'));
+    // What went well is said in the line at the foot (and read out); only what went
+    // wrong stands over the page.
+    keyIn(the('#grid'), 'n');
+    await until(() => has('#grid td input.edit'), what: 'the field');
+    typeIn(the('#grid td input.edit'), 'Nord');
+    await until(() => cell(0, 0).textContent == 'Nord', what: 'the value');
+    expect((the('#status').getAttribute('role'), all('.toast').length), ('status', 0));
+    twice(cell(0, 0));
+    await until(() => has('#grid td input.edit'), what: 'the field');
+    typeIn(the('#grid td input.edit'), 'Mitte');
+    await until(() => has('.toast.error', 'ist keiner der Werte von region'), what: 'what went wrong');
+    expect((all('.toast').length, the('#toasts').getAttribute('role')), (1, 'alert'));
+  });
+
   test('a table is built on the page: a column from its empty head, menus at heads and tabs, proposals for a formula', () async {
     await app.backend.call('new_table', {
       'store': 'neu',
@@ -277,7 +374,6 @@ void main() {
     await app.settled;
     await until(() => has('#grid th[data-col="menge"]'), what: 'the table');
     void menuAt(web.HTMLElement e) => e.dispatchEvent(web.MouseEvent('contextmenu', web.MouseEventInit(bubbles: true, cancelable: true, clientX: 200, clientY: 200)));
-    void keyIn(web.HTMLElement field, String key) => field.dispatchEvent(web.KeyboardEvent('keydown', web.KeyboardEventInit(key: key, bubbles: true, cancelable: true)));
     void typing(web.HTMLElement field, String text) {
       (field as web.HTMLInputElement)
         ..value = text
@@ -322,25 +418,25 @@ void main() {
 
     // The menu of a head: sorted from it; a line that opens others shows them.
     menuAt(the('#grid th[data-col="artikel"]'));
-    await until(() => has('.menu button', 'Aufsteigend sortieren'), what: 'the menu');
-    expect(has('.menu button', 'Spalte löschen'), isTrue);
-    press(the('.menu button', 'Aufsteigend sortieren'));
+    await until(() => has('.menu button[data-id="sort.up"]'), what: 'the menu');
+    expect(has('.menu button[data-id="drop.column"]'), isTrue);
+    press(the('.menu button[data-id="sort.up"]'));
     await until(() => !has('.menu') && cell(0, 0).textContent == 'Mutter', what: 'the rows sorted');
     press(the('#grid th[data-col="menge"] .more'));
-    await until(() => has('.menu button', 'Typ'), what: 'the menu from the head');
-    press(the('.menu button', 'Typ'));
+    await until(() => has('.menu button[data-id="type"]'), what: 'the menu from the head');
+    press(the('.menu button[data-id="type"]'));
     await until(() => has('.menu button', 'Ganze Zahl (Int64)'), what: 'the types');
     expect(the('.menu button.on').textContent, contains('Zahl (Float64)'));
     press(the('.menu button', 'Ganze Zahl (Int64)'));
     await until(() => textOf('#grid th[data-col="menge"] small') == 'Int64', what: 'the type');
     // A press beside a menu closes it.
     menuAt(the('#grid tbody tr th'));
-    await until(() => has('.menu button', 'Zeile darunter einfügen'), what: 'the menu of a row');
+    await until(() => has('.menu button[data-id="row.below"]'), what: 'the menu of a row');
     press(the('.menuback'));
     await until(() => !has('.menu'));
     menuAt(cell(0, 0));
-    await until(() => has('.menu button', 'Zeile verdoppeln'), what: 'the menu of a cell');
-    press(the('.menu button', 'Zeile verdoppeln'));
+    await until(() => has('.menu button[data-id="row.twice"]'), what: 'the menu of a cell');
+    press(the('.menu button[data-id="row.twice"]'));
     await until(() => all('#grid tbody tr:not(.fresh)').length == 3, what: 'the row twice');
 
     // A formula that is none stays in the line with what is wrong with it.
@@ -362,8 +458,8 @@ void main() {
     typeIn(the('#sheets input.tabname'), 'Liste');
     await until(() => has('#sheets .tab.on') && the('#sheets .tab.on').textContent == 'Liste', what: 'the new name');
     menuAt(the('#sheets .tab.on'));
-    await until(() => has('.menu button', 'Löschen'), what: 'the menu of a table');
-    press(the('.menu button', 'Löschen'));
+    await until(() => has('.menu button[data-id="delete"]'), what: 'the menu of a table');
+    press(the('.menu button[data-id="delete"]'));
     await until(() => has('.dialog'), what: 'the question');
     press(the('.dialog button', 'OK'));
     await until(() => [for (final t in all('#sheets .tab')) t.textContent].join(' ') == 'Bestand +', what: 'the table gone');
@@ -388,14 +484,14 @@ void main() {
     // Grouped from the menu of a column: a new table, one row for each article.
     the('#grid th[data-col="artikel"]').dispatchEvent(web.MouseEvent('contextmenu', web.MouseEventInit(bubbles: true, cancelable: true, clientX: 200, clientY: 200)));
     await until(() => has('.menu button', 'Gruppieren nach artikel'), what: 'the menu');
-    press(the('.menu button', 'Gruppieren nach artikel'));
+    press(the('.menu button[data-id="group.by"]'));
     await until(() => has('#sheets .tab.on') && the('#sheets .tab.on').textContent == 'Bestand_nach_artikel', what: 'the table made');
     await until(() => has('#grid th[data-col="anzahl"]'), what: 'its columns');
     expect(has('.bar small', 'Auswertung aus'), isTrue);
     expect([for (final th in all('#grid thead tr:first-child th span')) th.textContent], ['artikel', 'menge', 'preis', 'wert', 'anzahl', '+']);
     expect(has('#grid tbody tr.fresh'), isFalse, reason: 'its rows are what its source gives');
     await until(() => has('#grid td[data-at="1,0"]', 'Mutter'), what: 'its rows');
-    expect(cell(1, 4).textContent, '2');
+    await until(() => cell(1, 4).textContent == '2', what: 'the count of the group');
     // What it is grouped by and the values taken stand in two places above it; a column
     // dragged into »Werte« is a value more, and taken another way from its menu there.
     List<String?> held(String name) => [for (final b in all('.bar .well button')) if (well(name).contains(b)) b.textContent];
@@ -405,15 +501,15 @@ void main() {
     await until(() => has('#grid th[data-col="menge_2"]'), what: 'the value');
     press(the('.well button', 'menge_2: Summe menge ▾'));
     await until(() => has('.menu button', 'Mittel'), what: 'the ways to take it');
-    press(the('.menu button', 'Entfernen'));
+    press(the('.menu button[data-id="remove"]'));
     await until(() => !has('#grid th[data-col="menge_2"]'), what: 'the value gone');
     // A condition on the rows of the source, in words.
     typeIn(the('.bar input[placeholder^="nur Zeilen"]'), 'artikel = Schraube');
     await until(() => all('#grid tbody tr').length == 1 && cell(0, 0).textContent == 'Schraube', what: 'the rows the condition leaves');
     // How a value is taken, from the menu of its column.
     press(the('#grid th[data-col="preis"] .more'));
-    await until(() => has('.menu button', 'Zusammenfassen als'), what: 'the menu of a value');
-    press(the('.menu button', 'Zusammenfassen als'));
+    await until(() => has('.menu button[data-id="sum.as"]'), what: 'the menu of a value');
+    press(the('.menu button[data-id="sum.as"]'));
     await until(() => has('.menu button', 'Maximum'), what: 'the ways');
     expect(the('.menu button.on').textContent, contains('Summe'));
     press(the('.menu button', 'Maximum'));
@@ -432,7 +528,6 @@ void main() {
       field.dispatchEvent(web.Event('input', web.EventInit(bubbles: true)));
     }
 
-    void keyIn(web.HTMLElement field, String key, {bool ctrl = false}) => field.dispatchEvent(web.KeyboardEvent('keydown', web.KeyboardEventInit(key: key, bubbles: true, cancelable: true, ctrlKey: ctrl)));
     List<String?> column(int k) => [for (final td in all('#grid tbody tr:not(.fresh) td[data-at\$=",$k"]')) td.textContent];
 
     // Ctrl+K puts the cursor into the field for commands; what fits is proposed, and a
@@ -463,7 +558,7 @@ void main() {
     await until(() => (the('.formula input') as web.HTMLInputElement).value == '= menge + preis', what: 'the column written into the formula');
     expect(web.document.activeElement, the('.formula input'));
     await until(() => has('#grid td.preview'), what: 'the preview in the column');
-    expect((has('.formula button', '✓ Übernehmen'), the('#grid th[data-col="preis"]').classList.contains('t1')), (true, true));
+    expect((has('.formula button[data-id="take"]'), the('#grid th[data-col="preis"]').classList.contains('t1')), (true, true));
     expect(column(3), isNot(was));
     // Escape lets it go: the column is as it was.
     keyIn(the('.formula input'), 'Escape');
@@ -473,7 +568,7 @@ void main() {
 
     // Beside the data: what the picked column holds; a press on a value filters.
     expect(has('#side .item'), isFalse);
-    press(the('header button', 'Spalte'));
+    press(the('header button[data-id="card"]'));
     press(the('#grid th[data-col="artikel"]'));
     await until(() => has('#side .item', 'Mutter'), what: 'the values of the column');
     final rows = all('#grid tbody tr:not(.fresh)').length;
@@ -483,21 +578,21 @@ void main() {
     expect((the('#grid tr.filters th:nth-child(2) input') as web.HTMLInputElement).value, '= Mutter');
     press(the('#side .item.on'));
     await until(() => all('#grid tbody tr:not(.fresh)').length == rows, what: 'all rows again');
-    press(the('header button', 'Spalte'));
+    press(the('header button[data-id="card"]'));
     await until(() => !has('#side .item'), what: 'the side empty');
 
     // The changes so far: one is looked at, and the look is left again.
-    press(the('header button', 'Verlauf'));
+    press(the('header button[data-id="history"]'));
     await until(() => has('#side .item.on', 'Stand von jetzt'), what: 'the history');
     press(all('#side .item')[1]);
     await until(() => has('.bar b', 'Stand nach:'), what: 'the state after a change');
     expect(has('#sheets'), isFalse);
-    press(the('.bar button', 'Zum Stand von jetzt'));
+    press(the('.bar button[data-id="now"]'));
     await until(() => !has('.bar b', 'Stand nach:') && has('#sheets .tab.on'), what: 'the data as it is');
-    press(the('header button', 'Verlauf'));
+    press(the('header button[data-id="history"]'));
 
     // At the start, cells pasted are a table.
-    press(the('header .title button', 'Mappen …'));
+    press(the('header .title button[data-id="start"]'));
     await until(() => has('#landing'), what: 'the start');
     final copied = web.DataTransfer()..setData('text/plain', 'stadt\teinwohner\nKiel\t247,5\nBonn\t330\n');
     web.document.body!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));

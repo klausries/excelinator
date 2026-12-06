@@ -33,11 +33,21 @@ fn digits(s: &str) -> Option<i64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
 }
 
-/// `2026-01-31` as days since 1970.
+/// `2026-01-31` as days since 1970; also as it is written in German, `31.1.2026` (a
+/// year of two digits is of this century up to 29, as in Excel). A day no month has is none.
 pub fn parse_date(s: &str) -> Option<i64> {
-    let mut p = s.trim().splitn(3, '-');
-    let (y, m, d) = (digits(p.next()?)?, digits(p.next()?)?, digits(p.next()?)?);
-    ((1..=12).contains(&m) && (1..=31).contains(&d)).then(|| crate::data::days_from_civil(y, m, d))
+    let s = s.trim();
+    let part = |sep: char| -> Option<[i64; 3]> {
+        let p: Vec<i64> = s.split(sep).map(digits).collect::<Option<_>>()?;
+        <[i64; 3]>::try_from(p).ok()
+    };
+    let (y, m, d) = match (part('-'), part('.')) {
+        (Some([y, m, d]), _) => (y, m, d),
+        (_, Some([d, m, y])) => (if s.rsplit('.').next().is_some_and(|t| t.len() <= 2) { y + if y < 30 { 2000 } else { 1900 } } else { y }, m, d),
+        _ => return None,
+    };
+    let days = crate::data::days_from_civil(y, m, d);
+    ((1..=12).contains(&m) && crate::data::civil(days) == (y, m, d)).then_some(days)
 }
 
 /// `12:30:00`, `12:30:00.250`, `12:30` as nanoseconds since midnight.
@@ -109,12 +119,21 @@ pub fn frame_from_rows(rows: &J, like: &Frame) -> Result<Frame, String> {
         let values: Vec<&J> = rows.iter().map(|r| r.get(name).unwrap_or(&J::Null)).collect();
         let want = like.column(name).map(|c| &c.data);
         let all = |f: fn(&J) -> bool| values.iter().all(|v| v.is_null() || f(v));
-        let texts = || values.iter().map(|v| v.as_str());
+        // A date or a time is given as text; what is none is said (never lost as an empty cell).
+        let moments = |what: &str, read: &dyn Fn(&str) -> Option<i64>| -> Result<Vec<Option<i64>>, String> {
+            let read = |v: &&J| match v {
+                J::Null => Ok(None),
+                J::String(t) if t.trim().is_empty() => Ok(None),
+                J::String(t) => read(t).map(Some).ok_or(()),
+                _ => Err(()),
+            };
+            values.iter().map(|v| read(v).map_err(|_| format!("{name}: {} is no {what}", v.as_str().map_or(v.to_string(), str::to_string)))).collect()
+        };
         let data = match want {
-            Some(Data::Date(_)) if all(J::is_string) => Data::Date(texts().map(|t| t.and_then(parse_date).map(|d| d as i32)).collect()),
-            Some(Data::Datetime(_)) if all(J::is_string) => Data::Datetime(texts().map(|t| t.and_then(parse_datetime)).collect()),
-            Some(Data::Time(_)) if all(J::is_string) => Data::Time(texts().map(|t| t.and_then(parse_clock)).collect()),
-            Some(Data::Duration(_)) if all(J::is_string) => Data::Duration(texts().map(|t| t.and_then(parse_duration)).collect()),
+            Some(Data::Date(_)) => Data::Date(moments("date (2026-01-31 or 31.1.2026)", &parse_date)?.into_iter().map(|d| d.map(|d| d as i32)).collect()),
+            Some(Data::Datetime(_)) => Data::Datetime(moments("date and time (2026-01-31 12:30 or 31.1.2026 12:30)", &parse_datetime)?),
+            Some(Data::Time(_)) => Data::Time(moments("time of day (12:30 or 12:30:15)", &parse_clock)?),
+            Some(Data::Duration(_)) => Data::Duration(moments("duration (1d 2h 3m 4s)", &parse_duration)?),
             _ if all(J::is_boolean) && values.iter().any(|v| v.is_boolean()) => Data::Bool(values.iter().map(|v| v.as_bool()).collect()),
             _ if all(J::is_number) && values.iter().any(|v| v.is_number()) => {
                 if all(|v| v.is_i64()) && !matches!(want, Some(Data::Float64(_))) {
@@ -222,7 +241,7 @@ pub fn summary(df: &Frame, rows: &[usize]) -> J {
 /// (`min`, `max`). `top`: the values there are most of (`value`, as a filter takes it,
 /// and `n`); of numbers with more values than that, `bins`: ranges of one width
 /// (`from`, `to`, `n`).
-pub fn profile(df: &Frame, rows: &[usize], column: &str) -> Result<J, String> {
+pub fn profile(df: &Frame, rows: &[usize], column: &str, most: usize) -> Result<J, String> {
     const MOST: usize = 8;
     let data = &df.column(column).ok_or_else(|| format!("no column {column:?}; the columns are {:?}", df.names()))?.data;
     let texts: Vec<String> = rows.iter().filter_map(|&k| data.text(k)).filter(|t| !t.is_empty()).collect();
@@ -257,7 +276,7 @@ pub fn profile(df: &Frame, rows: &[usize], column: &str) -> Result<J, String> {
         out["min"] = json!(texts.iter().min());
         out["max"] = json!(texts.iter().max());
     }
-    out["top"] = top.iter().take(MOST).map(|(value, n)| json!({ "value": value, "n": n })).collect();
+    out["top"] = top.iter().take(most).map(|(value, n)| json!({ "value": value, "n": n })).collect();
     Ok(out)
 }
 
@@ -376,12 +395,19 @@ mod tests {
     #[test]
     fn dates_and_times_come_back_from_their_text() {
         assert_eq!(parse_date("2026-01-31"), Some(20_484));
+        assert_eq!((parse_date("31.1.2026"), parse_date("31.01.26"), parse_datetime("31.1.2026 12:30")), (Some(20_484), Some(20_484), Some(20_484 * 86_400_000 + 45_000_000)));
+        assert_eq!((parse_date("31.2.2026"), parse_date("2026-13-01"), parse_date("5.1"), parse_date("soon")), (None, None, None, None));
         assert_eq!(parse_datetime("1970-01-02 00:00:01.500"), Some(86_401_500));
         assert_eq!(parse_clock("12:30:00"), Some(45_000_000_000_000));
         assert_eq!(parse_duration("1d 2h"), Some(93_600_000));
         let like = Frame::of(vec![Column::new("d", Data::Duration(vec![Some(1)]))]).unwrap();
         let back = frame_from_rows(&json!([{"d": "1d 2h 3m 4s 5ms"}]), &like).unwrap();
         assert_eq!(rows_json(&back, 0, 10).unwrap(), json!([{"d": "1d 2h 3m 4s 5ms"}]));
+        // What is no date is said, not lost as an empty cell; an empty text is an empty cell.
+        let like = Frame::of(vec![Column::new("due", Data::Date(vec![Some(1)]))]).unwrap();
+        assert_eq!(frame_from_rows(&json!([{"due": "next week"}]), &like).unwrap_err(), "due: next week is no date (2026-01-31 or 31.1.2026)");
+        assert_eq!(frame_from_rows(&json!([{"due": 2026}]), &like).unwrap_err(), "due: 2026 is no date (2026-01-31 or 31.1.2026)");
+        assert_eq!(frame_from_rows(&json!([{"due": "5.1.2026"}, {"due": ""}, {"due": null}]), &like).unwrap().column("due").unwrap().data, Data::Date(vec![Some(20_458), None, None]));
     }
 
     #[test]

@@ -4539,6 +4539,7 @@ dependencies = [
 name = "xl-engine"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
  "xl-cells",
  "xl-formula",

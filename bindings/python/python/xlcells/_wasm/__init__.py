@@ -114,6 +114,85 @@ def _drives():
     return [(c.upper() + ":\\", "/" + c.lower()) for c in letters]
 
 
+_HELD = {}
+
+
+def _hold(folder, alone, on):
+    """Hold a store for a call of the module, as the engine does where it runs natively
+    (crates/xl-engine/src/store.rs, hold): a lock of the operating system on
+    ``.undo/.lock`` of the store, of the same kind (flock on Unix, a locked byte on
+    Windows), so the two exclude each other. True if held; False where nothing can be held
+    (a reader of a store without a lock file)."""
+    import time
+
+    path = os.path.join(folder, ".undo", ".lock")
+    if not on:
+        fd = _HELD.pop((folder, alone), None)
+        if fd is not None:
+            _unlock(fd)
+            os.close(fd)
+        return False
+    try:
+        if alone:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        else:
+            fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        if alone:
+            raise ValueError("{0} cannot be changed here: its folder cannot be written".format(folder)) from None
+        return False
+    patience = float(os.environ.get("XL_LOCK_WAIT", "30"))
+    start = time.monotonic()
+    while not _try_lock(fd, alone):
+        if time.monotonic() - start > patience:
+            os.close(fd)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    who, _, since = f.read().partition("\t")
+            except OSError:
+                who, since = "", ""
+            ago = max(0, int(time.time()) - int(since)) if since.strip().isdigit() else 0
+            raise ValueError("held by {0} for {1} s: try again in a moment".format(who.strip() or "another program", ago))
+        time.sleep(0.02)
+    _HELD[(folder, alone)] = fd
+    return True
+
+
+def _try_lock(fd, alone):
+    if os.name == "nt":
+        import msvcrt
+
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK if alone else msvcrt.LK_NBRLCK, 1)
+            return True
+        except OSError:
+            return False
+    import fcntl
+
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_EX if alone else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock(fd):
+    if os.name == "nt":
+        import msvcrt
+
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        return
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 def _host(name, args, blobs):
     """What the module asks of this side: Polars and files."""
     from .. import _polars_shim as shim
@@ -144,6 +223,8 @@ def _host(name, args, blobs):
         from .._port_check import differing
 
         return {"ok": differing(args[0])}, []
+    if name == "hold":
+        return {"ok": _hold(*args)}, []
     if name == "polars_version":
         return {"ok": shim.version()}, []
     raise ValueError("the module asked for {0!r}, which this side does not do".format(name))

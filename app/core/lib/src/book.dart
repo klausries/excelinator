@@ -53,6 +53,7 @@ extension _Book on App {
     final address = at == null ? '' : '${colName(at.$2)}${at.$1 + 1}';
     return [
       Parts(Lay.bar, [
+        const Words('Excel-Mappe', Tone.badgeOk, 'Die Mappe, aus der die Daten kommen, wie Excel sie zeigt'),
         Words(sheet['name'] as String, Tone.strong),
         Words('${sheet['rows']} Zeilen × ${sheet['cols']} Spalten', Tone.soft),
         Parts(Lay.line, [

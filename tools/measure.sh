@@ -1,0 +1,66 @@
+#!/bin/sh
+# The measurements the gates of the build plan hold, written to measure/ (checked in) and
+# compared with what was there. Run from the root of the repository on the machine whose
+# figures are kept (big_time is per machine: measure/big_time-<machine>.tsv).
+#
+#   tools/measure.sh            all
+#   tools/measure.sh notes      only one: notes, shape, golden, big
+#   NO_CORPUS=1                 measure without the corpus (only tests/m365); otherwise a
+#                               missing corpus is an error, not a silent skip
+#
+# Gates (docs: build plan, section 2):
+#   T2   notes_check: DIFFERENT = 0, workbooks not fewer than before
+#   T2b  golden: different = 0 (the tests assert it), counts recorded
+#   T3   notes_check: the share calculated from the notes not lower than before
+#   T4   big_time: not more than 10 % slower than before, values the same
+#   T6   shape_check: no more "NOT"/"OTHER" lines than before
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+cd "$(dirname "$0")/.." || exit 1
+mkdir -p measure out/measure
+what=${1:-all}
+corpus="corpus/src-enron 40 corpus/lo-oracle 3"
+if [ ! -d corpus/src-enron ]; then
+  if [ -z "$NO_CORPUS" ]; then
+    echo "the corpus is missing (tools/fetch_corpus.sh); NO_CORPUS=1 measures tests/m365 alone" >&2
+    exit 1
+  fi
+  corpus=""
+fi
+machine=$(sysctl -n hw.model 2>/dev/null || uname -m)
+status=0
+
+compare() {
+  # compare NEW OLD: shows what changed, keeps NEW.
+  if [ -f "$2" ]; then
+    diff -u "$2" "$1" | grep '^[+-][^+-]' | grep -v '^[+-]#' | head -40
+  fi
+  mv "$1" "$2"
+}
+
+if [ "$what" = all ] || [ "$what" = notes ]; then
+  cargo build --profile quick -p xl-polars --example notes_check --example shape_check || exit 1
+  TSV=out/measure/notes.tsv ./target/quick/examples/notes_check $corpus tests/m365 1 2>out/measure/notes.why >out/measure/notes.txt
+  cat out/measure/notes.txt | head -12
+  different=$(awk -F'\t' '$1=="different"{print $2}' out/measure/notes.tsv)
+  [ "$different" = 0 ] || { echo "T2: $different cells DIFFERENT" >&2; status=1; }
+  compare out/measure/notes.tsv measure/notes_check.tsv
+fi
+if [ "$what" = all ] || [ "$what" = shape ]; then
+  cargo build --profile quick -p xl-polars --example shape_check || exit 1
+  TSV=out/measure/shape.tsv ./target/quick/examples/shape_check $corpus tests/m365 1 >out/measure/shape.txt 2>&1
+  grep -v '^done' out/measure/shape.tsv
+  compare out/measure/shape.tsv measure/shape_check.tsv
+fi
+if [ "$what" = all ] || [ "$what" = golden ]; then
+  rm -f out/measure/golden.tsv
+  GOLDEN_TSV=$PWD/out/measure/golden.tsv cargo test --profile quick -p xl-polars --test m365 --test calculate_xls -- calculated_values_match_what_excel_stored workbooks_of_today >out/measure/golden.txt 2>&1 || { echo "T2b: cells differ (out/measure/golden.txt)" >&2; status=1; }
+  sort -o out/measure/golden.tsv out/measure/golden.tsv
+  grep -v why out/measure/golden.tsv
+  compare out/measure/golden.tsv measure/golden.tsv
+fi
+if [ "$what" = all ] || [ "$what" = big ]; then
+  cargo build --profile quick -p xl-mcp --bin xl-mcp --example big_time || exit 1
+  ./target/quick/examples/big_time 100000 500000 --tsv out/measure/big.tsv 2>out/measure/big.txt || { echo "T4: values not as the workbook (out/measure/big.txt)" >&2; status=1; }
+  compare out/measure/big.tsv "measure/big_time-$machine.tsv"
+fi
+exit $status

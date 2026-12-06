@@ -9,3 +9,7 @@ description = "The logic of moving Excel workbooks into a database application, 
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 xl-cells = { version = "0.1.0", path = "../xl-cells" }
 xl-formula = { version = "0.1.0", path = "../xl-formula" }
+
+# Copies of files that share their blocks (clones), for the states kept for undo.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+libc = "0.2"

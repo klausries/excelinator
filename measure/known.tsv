@@ -1,0 +1,3 @@
+# Tests that cannot run on one of the ways, with the reason (build plan, section 2).
+# A line here is added only with a line in the commit message that says why.
+# way	test	reason

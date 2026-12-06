@@ -78,8 +78,24 @@ class _SurfaceState extends State<Surface> {
     super.initState();
     component.app.listen(() => setState(() {}));
     component.host.changed = () => setState(() {});
-    openMenu = (x, y, lines) => setState(() => menu = (x, y, lines));
+    openMenu = (x, y, lines) {
+      // (Where the cursor of the keyboard was: it goes back there when the menu closes.)
+      if (menu == null) _before = web.document.activeElement as web.HTMLElement?;
+      setState(() => menu = (x, y, lines));
+      Future.microtask(() => (web.document.querySelector('.menu button:not([disabled])') as web.HTMLElement?)?.focus());
+    };
+    // F6 goes from one part of the page to the next: the head, the grid, the tabs below.
+    web.document.addEventListener('keydown', ((web.KeyboardEvent k) {
+      if (k.key != 'F6') return;
+      k.preventDefault();
+      final parts = [for (final q in const ['header input.command', '#grid', '#sheets a.tab']) web.document.querySelector(q) as web.HTMLElement?].nonNulls.toList();
+      if (parts.isEmpty) return;
+      final at = parts.indexWhere((p) => p.contains(web.document.activeElement));
+      parts[(at + (k.shiftKey ? parts.length - 1 : 1)) % parts.length].focus();
+    }).toJS);
   }
+
+  web.HTMLElement? _before;
 
   /// A tab at the foot (a sheet, a table): a double click types its name, the right
   /// button of the mouse offers what else there is.
@@ -97,7 +113,7 @@ class _SurfaceState extends State<Surface> {
         key: ValueKey('name of ${a.label}'),
       );
     }
-    return h('a.tab', {'class': '${a.on ? 'on' : ''} ${a.label == '+' ? 'add' : ''}', 'href': a.href ?? '#', 'title': a.tip}, [a.label], {
+    return h('a.tab', {'class': '${a.on ? 'on' : ''} ${a.label == '+' ? 'add' : ''}', 'href': a.href ?? '#', 'title': a.tip, 'role': 'tab', 'aria-selected': '${a.on}', 'aria-label': a.label == '+' ? 'Neue Tabelle' : null}, [a.label], {
       ...click(a.run),
       if (a.rename != null) 'dblclick': (_) => setState(() => naming = a.label),
       ...asks(() => a.menu),
@@ -108,7 +124,26 @@ class _SurfaceState extends State<Surface> {
   /// opens), a press beside it closes it.
   Component _menu((num, num, List<Act>) m) {
     final (x, y, lines) = m;
-    void close() => setState(() => menu = null);
+    void close() {
+      setState(() => menu = null);
+      _before?.focus();
+    }
+
+    /// The keys of a menu: the arrows go through its lines, Escape closes it.
+    void key(web.Event e) {
+      final k = e as web.KeyboardEvent;
+      final all = [for (var i = 0, list = web.document.querySelectorAll('.menu button:not([disabled])'); i < list.length; i++) list.item(i) as web.HTMLElement];
+      final at = all.indexWhere((b) => b == web.document.activeElement);
+      if (k.key == 'Escape') {
+        k.preventDefault();
+        close();
+      } else if (all.isNotEmpty && (k.key == 'ArrowDown' || k.key == 'ArrowUp' || k.key == 'Tab')) {
+        k.preventDefault();
+        all[(at + (k.key == 'ArrowUp' || (k.key == 'Tab' && k.shiftKey) ? all.length - 1 : 1)) % all.length].focus();
+      } else if (k.key == 'ArrowRight' && at >= 0 && all[at].querySelector('small') != null) {
+        all[at].click();
+      }
+    }
     final left = x.clamp(0, web.window.innerWidth - 250), top = y.clamp(0, (web.window.innerHeight - 30 * lines.length - 16).clamp(0, 100000));
     return h(
       'div.menuback',
@@ -116,7 +151,7 @@ class _SurfaceState extends State<Surface> {
       [
         h(
           'div.menu',
-          {'style': 'left:${left}px;top:${top}px'},
+          {'style': 'left:${left}px;top:${top}px', 'role': 'menu'},
           [
             for (final a in lines)
               if (a.label.isEmpty)
@@ -124,7 +159,7 @@ class _SurfaceState extends State<Surface> {
               else
                 h(
                   'button',
-                  {'class': a.on ? 'on' : '', 'disabled': a.run == null && a.menu.isEmpty, 'title': a.tip},
+                  {'class': a.on ? 'on' : '', 'disabled': a.run == null && a.menu.isEmpty, 'title': a.tip, 'role': a.on ? 'menuitemradio' : 'menuitem', 'aria-checked': a.on ? 'true' : null, 'aria-haspopup': a.menu.isNotEmpty ? 'menu' : null, 'data-id': a.id},
                   [
                     h('span', {}, [a.label]),
                     if (a.menu.isNotEmpty) h('small', {}, ['▸']),
@@ -132,7 +167,7 @@ class _SurfaceState extends State<Surface> {
                   {
                     'click': (e) {
                       e.stopPropagation();
-                      if (a.menu.isNotEmpty) return setState(() => menu = (x, y, a.menu));
+                      if (a.menu.isNotEmpty) return openMenu!(x, y, a.menu);
                       close();
                       a.run?.call();
                     },
@@ -143,6 +178,7 @@ class _SurfaceState extends State<Surface> {
       ],
       {
         'click': (_) => close(),
+        'keydown': key,
         'contextmenu': (e) {
           e.preventDefault();
           close();
@@ -167,22 +203,24 @@ class _SurfaceState extends State<Surface> {
           {'id': 'main'},
           [
             ...s.main.map(draw),
-            if (s.foot.isNotEmpty) h('div.sheettabs', {'id': 'sheets'}, s.foot.map(_tab).toList()),
+            if (s.foot.isNotEmpty) h('div.sheettabs', {'id': 'sheets', 'role': 'tablist', 'aria-label': 'Tabellen'}, s.foot.map(_tab).toList()),
           ],
         ),
       ]),
       h(
         'footer',
-        {'id': 'status'},
+        {'id': 'status', 'role': 'status', 'aria-live': 'polite'},
         [
           h('span', {'class': last?.error == true ? 'error' : ''}, [s.busy ? 'Arbeitet …' : last?.text ?? 'Bereit']),
         ],
       ),
       h(
         'div',
-        {'id': 'toasts'},
+        {'id': 'toasts', 'role': 'alert'},
         [
-          for (final m in s.messages) h('div.toast', {'class': m.error ? 'error' : ''}, [m.text]),
+          // (What went well stands in the line at the foot; what went wrong also here,
+          // the last of it.)
+          if (s.messages.where((m) => m.error).lastOrNull case final m?) h('div.toast.error', {}, [m.text]),
         ],
       ),
       if (menu case final m?) _menu(m),
@@ -266,11 +304,12 @@ Component draw(Part p) => switch (p) {
   }),
   Words() => h(_tones[p.tone]!, {'title': p.tip, 'class': p.tint == null ? '' : 'tint t${p.tint}'}, [p.text]),
   Landing() => Land(p),
+  Gap(rule: true) => h('span.rule'),
   Gap() => h('span.grow'),
   Act(link: true) => h('a', {'class': _tones[p.tone]!.split('.').skip(1).join(' '), 'href': p.href ?? '#', 'title': p.tip}, [p.label], click(p.run)),
   Act() => h(
     'button',
-    {'class': '${p.on ? 'on' : ''} ${p.drag != null ? 'chip' : ''}', 'disabled': p.run == null && p.menu.isEmpty, 'title': p.tip, 'draggable': p.drag == null ? null : 'true', 'data-drag': p.drag},
+    {'class': '${p.on ? 'on' : ''} ${p.drag != null ? 'chip' : ''}', 'disabled': p.run == null && p.menu.isEmpty, 'title': p.tip, 'draggable': p.drag == null ? null : 'true', 'data-drag': p.drag, 'data-id': p.id},
     [p.label],
     {
       // Without something of its own to do, a press shows its menu under it.
@@ -366,6 +405,8 @@ class _FieldState extends State<Field> {
         final e = web.document.getElementById(id) as web.HTMLInputElement?;
         e?.focus();
         component.first == null ? e?.select() : e?.setSelectionRange(e.value.length, e.value.length);
+        // The key that began the cell is typed already: what it could become is proposed.
+        if (component.first != null) _propose();
       });
     }
   }
@@ -474,6 +515,8 @@ class _FieldState extends State<Field> {
         'class': '${component.classes} ${e.mono ? 'mono' : ''} ${e.wide ? 'wide' : ''} ${e.go ? 'command' : ''}',
         'value': typed ?? e.value,
         'placeholder': e.hint,
+        // (What the field is for, where nothing else names it.)
+        'aria-label': e.tip ?? (e.hint.isEmpty ? null : e.hint),
         'title': e.tip,
         'disabled': e.done == null,
         'autocomplete': 'off',
@@ -562,7 +605,7 @@ class Grid extends StatefulComponent {
   State<Grid> createState() => _GridState();
 }
 
-const _grounds = {Ground.plain: '', Ground.calc: 'calc', Ground.kept: 'kept', Ground.own: 'own', Ground.preview: 'preview'};
+const _grounds = {Ground.plain: '', Ground.calc: 'calc', Ground.kept: 'kept', Ground.stale: 'kept stale', Ground.own: 'own', Ground.preview: 'preview'};
 
 /// The height of a row of the grid, in pixels (as `app.css` has it), and of what stays
 /// in sight above and below the rows (the heads with their filters, the sums).
@@ -605,7 +648,14 @@ class _GridState extends State<Grid> {
     if (nav == null || editing != null || (k.target as web.Element).tagName == 'INPUT') return;
     final cell = nav.rows > 0 ? g.cell(nav.at.$1, nav.at.$2) : null;
     final move = _moves[k.key];
-    if (move != null) {
+    if ((k.key == 'F10' && k.shiftKey) || k.key == 'ContextMenu' || (k.key == 'ArrowDown' && k.altKey)) {
+      // The menu of the picked cell (Shift+F10, the menu key) or of its column (Alt+↓).
+      k.preventDefault();
+      final head = k.key == 'ArrowDown';
+      final lines = g.menu?.call(head ? -1 : nav.at.$1, nav.at.$2) ?? const <Act>[];
+      final box = (web.document.querySelector('#grid td.at') as web.HTMLElement?)?.getBoundingClientRect();
+      if (lines.isNotEmpty && box != null) openMenu?.call(box.left, box.bottom, lines);
+    } else if (move != null) {
       k.preventDefault();
       nav.key(move, more: k.shiftKey && move != GridKey.tab, far: k.ctrlKey || k.metaKey);
       _follow();
@@ -614,6 +664,10 @@ class _GridState extends State<Grid> {
       // Ctrl+D fills the picked cells with those of their first row.
       k.preventDefault();
       g.fill!();
+    } else if (k.key == 'Escape') {
+      // Tab goes from cell to cell here, as in Excel: Escape is the way out, to the tabs below.
+      k.preventDefault();
+      (web.document.querySelector('#sheets a.tab.on, #sheets a.tab') as web.HTMLElement?)?.focus();
     } else if (cell?.edit == null) {
       return;
     } else if (k.key == 'F2') {
@@ -684,6 +738,7 @@ class _GridState extends State<Grid> {
       final c = g.cell(r, k);
       final at = nav != null && nav.at == (r, k);
       final attrs = {
+        'aria-selected': at ? 'true' : null,
         'class': '${c.number ? 'num' : ''} ${_grounds[c.ground]} ${at ? 'at' : ''} ${many && r >= r0 && r <= r1 && k >= c0 && k <= c1 ? 'sel' : ''} ${k < g.frozen ? 'stay' : ''}',
         'title': c.tip,
         'data-at': '$r,$k',
@@ -699,7 +754,7 @@ class _GridState extends State<Grid> {
           Entry(c.raw ?? c.text, (text) {
             end();
             c.edit!(text);
-          }, suggest: g.suggest),
+          }, suggest: c.suggest ?? g.suggest),
           classes: 'edit',
           start: true,
           first: first,
@@ -726,7 +781,7 @@ class _GridState extends State<Grid> {
 
     return h(
       'div.grid',
-      {'id': 'grid', 'tabindex': nav == null ? null : 0, 'class': set ? 'long' : ''},
+      {'id': 'grid', 'tabindex': nav == null ? null : 0, 'class': set ? 'long' : '', 'role': 'group', 'aria-label': 'Tabelle: Pfeiltasten wählen eine Zelle, Eingabe ändert sie, Umschalt+F10 öffnet ihr Menü, Alt+Pfeil unten das der Spalte, Escape verlässt die Tabelle'},
       [
         h('table', {}, [
           h('thead', {}, [

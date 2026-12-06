@@ -579,6 +579,24 @@ if (typeof self !== "undefined" && typeof importScripts === "function") {
   // One writing out at a time, each after what was asked before it.
   let saving = Promise.resolve();
   const save = () => (saving = saving.then(() => kept?.save(engine.files, "/work")).catch((err) => console.error("the files could not be kept:", err)));
+  // One tab changes a folder, others beside it read only: each tab holds its own copy of
+  // the files, so two that changed one folder would undo each other's changes. The tab
+  // that mounted a folder first holds it (a lock of the browser) until it goes elsewhere.
+  let letGo = null;
+  const holdFolder = async (name) => {
+    letGo?.();
+    letGo = null;
+    if (!name || !self.navigator?.locks) return true;
+    const held = await new Promise((said) => {
+      self.navigator.locks.request("excelinator:" + name, { ifAvailable: true }, (lock) => {
+        if (!lock) return said(false);
+        said(true);
+        return new Promise((go) => (letGo = go));
+      });
+    });
+    engine.call("read_only", [!held]);
+    return held;
+  };
   // The workspace is what is kept in `place` from now on (and nothing of before).
   const mount = async (place) => {
     await saving;
@@ -650,8 +668,11 @@ if (typeof self !== "undefined" && typeof importScripts === "function") {
         case "mount": {
           const root = m.folder ?? (await (await navigator.storage.getDirectory()).getDirectoryHandle(m.name, { create: true }));
           if (m.clear) for await (const name of root.keys()) await root.removeEntry(name, { recursive: true });
+          const alone = await holdFolder(m.name ?? (m.folder ? "folder:" + m.folder.name : null));
           await mount(new Handles(root, !m.folder));
           ok = engine.files.list("/work");
+          // (A tab beside the one that changes the folder says so: the page shows it.)
+          if (!alone) self.postMessage({ readOnly: true });
           break;
         }
         case "attend":

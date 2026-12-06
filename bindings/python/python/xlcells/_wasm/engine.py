@@ -94,8 +94,8 @@ def store_create(dir, data):
     return outer(call("store_create", _path(dir), bytes(data)))
 
 
-def store_run(dir):
-    return _report(call("store_run", _path(dir)))
+def store_run(dir, seen=None):
+    return _report(call("store_run", _path(dir), seen))
 
 
 def store_read(dir, name):
@@ -106,48 +106,56 @@ def store_read_wide(dir, name):
     return call("store_read_wide", _path(dir), name)
 
 
-def store_write(dir, name, frame):
-    call("store_write", _path(dir), name, frame)
+def store_write(dir, name, frame, seen=None):
+    call("store_write", _path(dir), name, frame, seen)
 
 
-def store_add_sheet(dir, like, name):
-    return call("store_add_sheet", _path(dir), like, name)
+def store_add_sheet(dir, like, name, seen=None):
+    return call("store_add_sheet", _path(dir), like, name, seen)
 
 
-def store_patch(dir, name, patch):
-    return call("store_patch", _path(dir), name, patch)
+def store_patch(dir, name, patch, seen=None):
+    return call("store_patch", _path(dir), name, patch, seen)
 
 
 def store_tables(dir):
     return call("store_tables", _path(dir))
 
 
-def store_rename_region(dir, region, name):
-    return _report(call("store_rename_region", _path(dir), region, name))
+def store_rename_region(dir, region, name, seen=None):
+    return _report(call("store_rename_region", _path(dir), region, name, seen))
 
 
 def store_remember(dir, what):
     call("store_remember", _path(dir), what)
 
 
-def store_undo(dir):
-    return call("store_undo", _path(dir))
+def store_undo(dir, seen=None):
+    return call("store_undo", _path(dir), seen)
 
 
-def store_set_cells(dir, cells):
-    return _report(call("store_set_cells", _path(dir), cells))
+def store_version(dir):
+    return call("store_version", _path(dir))
+
+
+def store_set_logic(dir, region, name, logic, seen=None):
+    call("store_set_logic", _path(dir), region, name, logic, seen)
+
+
+def store_set_cells(dir, cells, seen=None):
+    return _report(call("store_set_cells", _path(dir), cells, seen))
 
 
 def _recalculated(r):
     return tuple(outer(x) for x in r)
 
 
-def store_recalculate(dir):
-    return _recalculated(call("store_recalculate", _path(dir)))
+def store_recalculate(dir, seen=None):
+    return _recalculated(call("store_recalculate", _path(dir), seen))
 
 
-def store_change(dir, op, args):
-    return _recalculated(call("store_change", _path(dir), op, args))
+def store_change(dir, op, args, seen=None):
+    return _recalculated(call("store_change", _path(dir), op, args, seen))
 
 
 def recalculate_files(paths):

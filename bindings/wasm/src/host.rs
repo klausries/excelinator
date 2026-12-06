@@ -43,6 +43,23 @@ pub fn call(name: &str, args: J, blobs: Vec<Vec<u8>>) -> Result<Msg, String> {
     }
 }
 
+/// Whether this module only reads (a browser tab beside the one that changes the folder).
+pub static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A store held for a call (see `xl_engine::store::hold`): by the host, which holds the
+/// files. In a browser (Polars built in) there is no other program at the files; a tab
+/// that is not the one changing the folder reads only.
+pub fn hold(dir: &Path, alone: bool, on: bool) -> Result<bool, String> {
+    if cfg!(feature = "polars") {
+        if alone && on && READ_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("this folder is open in another tab of the browser, which changes it: here it can only be read".into());
+        }
+        return Ok(false);
+    }
+    let m = call("hold", json!([path(dir), alone, on]), Vec::new())?;
+    Ok(m.json["ok"].as_bool().unwrap_or(false))
+}
+
 /// Paths go to the host as it writes them.
 fn path(p: &Path) -> String {
     outbound(p)

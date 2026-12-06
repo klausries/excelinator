@@ -115,8 +115,27 @@ void _inBrowser(String token) {
     app.go(Place.parse(at.hash));
   }).toJS);
 
+  // One server for several people: the history names who changed what. The name is
+  // asked once and kept in this browser.
+  if (token != 'local') {
+    try {
+      app.me = web.window.localStorage.getItem('name');
+    } catch (_) {}
+    if (app.me == null) {
+      host.ask('Ihr Name (er steht im Verlauf bei Ihren Änderungen):').then((name) {
+        if (name == null || name.trim().isEmpty) return;
+        app.me = name.trim();
+        try {
+          web.window.localStorage.setItem('name', name.trim());
+        } catch (_) {}
+      });
+    }
+  }
+
   app.place = Place.parse(at.hash);
   app.start();
+  // What someone else changes (another person, an agent) is seen here soon after.
+  app.watch();
   runApp(Surface(app, host));
 }
 

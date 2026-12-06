@@ -11,3 +11,4 @@ export 'src/palette.dart';
 export 'src/parts.dart';
 export 'src/suggest.dart';
 export 'src/values.dart';
+export 'src/words.dart';

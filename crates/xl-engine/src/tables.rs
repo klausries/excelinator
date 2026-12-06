@@ -98,6 +98,16 @@ pub fn new_table_of(b: &dyn Backend, dir: &Path, name: &str, columns: &[(String,
     })
 }
 
+/// The Parquet files of a folder of data that carry no note: put there by another
+/// program, they are no tables of it until [`adopt`] takes them in.
+pub fn foreign(b: &dyn Backend, dir: &Path) -> Vec<PathBuf> {
+    let data = dir.join("data");
+    let home = if data.is_dir() { data } else { dir.to_path_buf() };
+    let mut out: Vec<PathBuf> = std::fs::read_dir(&home).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "parquet")).filter(|p| b.read_note(p).is_ok_and(|n| n.is_none())).collect();
+    out.sort();
+    out
+}
+
 /// Take the Parquet files of a directory that carry no note (written by other programs)
 /// as tables: each gets a note that names its columns, with the type of those that are of
 /// none of the engine's kinds. The data is not changed. Returns the tables taken.
@@ -197,7 +207,7 @@ fn translated(b: &dyn Backend, items: &[(J, Frame)], all: bool, table: &str, col
             continue;
         }
         // What the formula can read: columns of its own table, and of the tables it names.
-        let read: Vec<&Column> = frame.columns.iter().filter(|c| c.name != column && named(&c.name) && (own || named(name))).collect();
+        let read: Vec<&Column> = frame.columns.iter().filter(|c| (!own || c.name != column) && named(&c.name) && (own || named(name))).collect();
         // (A formula of one row is laid out with all rows: the row is where it is.)
         let all = all || (own && row.is_some());
         if read.is_empty() && !own {
@@ -232,6 +242,11 @@ fn translated(b: &dyn Backend, items: &[(J, Frame)], all: bool, table: &str, col
     let is_table = regions[home].kind == RegionKind::Table;
     let own: Vec<String> = if is_table { regions[home].columns.iter().map(|c| c.name.clone()).collect() } else { regions[home].cells.iter().map(|c| crate::regions::written_name(&c.name)).collect() };
     let formula = &names_first(formula, &own, is_table);
+    // What still reads a cell by its address would read a cell of the small workbook laid
+    // out here, which is another cell than the one meant: no plan.
+    if let Some(at) = by_address(formula) {
+        return Err(format!("reads cells by address ({at}): data has no cells, only columns and named values"));
+    }
     // A formula of one row of a column: in that row only, as a row that is not as its column is.
     if let Some(r) = row {
         let (sheet_row, c) = (r as u32 + 1, regions[home].columns.len() as u32 - 1);
@@ -411,6 +426,11 @@ fn planned(b: &dyn Backend, items: &[(J, Frame)], table: &str, column: &str, for
     let mut new = translated(b, items, false, table, column, formula, None)?;
     if new["baked"] == true {
         new = translated(b, items, true, table, column, formula, None)?;
+        // A plan that holds values of the data is made anew when what it read changes;
+        // one that does not say what it read would hold them for ever.
+        if new["reads"].as_array().is_none_or(|r| r.is_empty()) && !names(formula).is_empty() {
+            return Err(format!("the plan would hold the values of {} as they are now", names(formula).iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")));
+        }
         new["seen"] = json!(seen(items, &new["reads"]));
     }
     // The formula as written is the formula of the column: there is no other form of it.
@@ -481,9 +501,9 @@ pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String>
                 if c["seen"] == seen(&items, &c["reads"]).as_str() {
                     continue;
                 }
-                let (Some(column), Some(formula)) = (c["name"].as_str(), c["formula"].as_str()) else { continue };
+                let (Some(column), Some(formula)) = (c["name"].as_str(), c["logic"].as_str().or(c["formula"].as_str())) else { continue };
                 let (entry, plan) = planned(b, &items, &table, column, formula)?;
-                noted(&mut files[k].1, entry, Some(plan));
+                noted(&mut files[k].1, as_before(entry, &c), Some(plan));
                 changed = true;
             }
             // What a calculated column holds says of what type it is.
@@ -599,6 +619,20 @@ fn names_first(formula: &str, own: &[String], table: bool) -> String {
         _ => None,
     });
     if hit { out.to_string() } else { formula.to_string() }
+}
+
+/// The first reference of a formula to cells by their address (`B3`, `E15:E17`, `A:A`,
+/// `Rates!B1`), if it has one.
+fn by_address(formula: &str) -> Option<String> {
+    let e = xl_formula::parse(formula.trim().trim_start_matches('=')).ok()?;
+    let mut first = None;
+    crate::regions::rewritten(&e, &mut |x| {
+        if let (None, Expr::Ref { prefix, text, .. }) = (&first, x) {
+            first = Some(format!("{}{text}", prefix.as_deref().unwrap_or_default()));
+        }
+        None
+    });
+    first
 }
 
 /// The columns and single values a formula names: (table if it is said, name; own row).
@@ -1025,11 +1059,137 @@ fn noted_again(note: &mut J, mut entry: J, plan: J) {
     noted(note, entry, Some(plan));
 }
 
+/// The new entry of a column that had one: what the old one says besides its plan (in a
+/// store with its workbook: the formula as the workbook has it, and its logic) stays.
+fn as_before(mut entry: J, old: &J) -> J {
+    if old["logic"].is_string() {
+        entry["formula"] = old["formula"].clone();
+    }
+    for (key, v) in old.as_object().into_iter().flatten().filter(|(key, _)| !["why", "plan", "seen", "inputs", "reads", "baked"].contains(&key.as_str())) {
+        if entry[key.as_str()].is_null() {
+            entry[key.as_str()] = v.clone();
+        }
+    }
+    entry
+}
+
+/// Whether two columns hold the same: numbers but for what two ways of calculating differ by.
+fn same(a: &Data, b: &Data) -> bool {
+    let number = |d: &Data, k: usize| match d {
+        Data::Float64(v) => v[k],
+        Data::Int64(v) => v[k].map(|n| n as f64),
+        _ => None,
+    };
+    a == b || (a.len() == b.len() && (0..a.len()).all(|k| match (number(a, k), number(b, k)) {
+        (Some(x), Some(y)) => x == y || (x - y).abs() <= 1e-9 * x.abs().max(y.abs()),
+        _ => a.text(k) == b.text(k),
+    }))
+}
+
+/// The columns and cells of `items` (notes with the frames as their files hold them) that
+/// a plan of the data alone would calculate, tried in memory: each gets the plan
+/// [`detach`] would give it if, on the data as it is, the plan gives the values the
+/// frames hold (the workbook's, right after it calculated). `which` picks the entries to
+/// try. Returns the notes with the plans that hold, and for every entry tried that does
+/// not, why (the first row it differs in, or what the plan could not).
+fn tried_plans(b: &dyn Backend, items: &[(J, Frame)], which: impl Fn(&J) -> bool) -> (Vec<J>, Vec<(usize, String, String)>) {
+    let mut notes: Vec<J> = items.iter().map(|(n, _)| n.clone()).collect();
+    let mut tried: Vec<(usize, J)> = Vec::new();
+    let mut failed = Vec::new();
+    for k in 0..items.len() {
+        let table = notes[k]["region"].as_str().unwrap_or_default().to_string();
+        let candidates: Vec<J> = notes[k]["columns"].as_array().into_iter().flatten().filter(|c| which(c)).cloned().collect();
+        for c in candidates {
+            let (Some(name), Some(logic)) = (c["name"].as_str(), c["logic"].as_str().or(c["formula"].as_str())) else { continue };
+            match planned(b, items, &table, name, logic) {
+                Ok((entry, plan)) => {
+                    noted(&mut notes[k], as_before(entry, &c), Some(plan));
+                    tried.push((k, c));
+                }
+                Err(why) => failed.push((k, name.to_string(), why)),
+            }
+        }
+    }
+    let names: Vec<(usize, String)> = tried.iter().map(|(k, c)| (*k, c["name"].as_str().unwrap_or_default().to_string())).collect();
+    for (k, name, why) in differing(b, items, &notes, &names) {
+        let old = tried.iter().find(|(t, c)| *t == k && c["name"] == name.as_str()).map(|(_, c)| c.clone()).unwrap_or_default();
+        noted(&mut notes[k], old, None);
+        failed.push((k, name, why));
+    }
+    (notes, failed)
+}
+
+/// Which of the plans `names` ((table, column) of `notes`) do not give, on the data of
+/// `items`, the values the data holds now (the workbook's, right after it calculated):
+/// tried in memory, all at once, and where that fails each on its own. For each, why.
+fn differing(b: &dyn Backend, items: &[(J, Frame)], notes: &[J], names: &[(usize, String)]) -> Vec<(usize, String, String)> {
+    let mut out = Vec::new();
+    if names.is_empty() {
+        return out;
+    }
+    // Single values are one row with a column per value to the plans.
+    let before: Result<Vec<Frame>, String> = items.iter().map(|(n, f)| if n["kind"] == "cells" && crate::long::is_long(f) { store::wide(f.clone()) } else { Ok(f.clone()) }).collect();
+    let Ok(before) = before else {
+        return names.iter().map(|(k, n)| (*k, n.clone(), "the data cannot be read as it is".to_string())).collect();
+    };
+    let trial = |notes: &[J]| -> Result<Vec<Frame>, String> {
+        let mut after = before.clone();
+        crate::plans::recalculate(b.executor(), notes, &mut after)?;
+        Ok(after)
+    };
+    let holds = |k: usize, name: &str, after: &[Frame]| -> Result<(), String> {
+        let (Some(was), Some(now)) = (before[k].column(name), after[k].column(name)) else { return Err("the plan gave no column".into()) };
+        match (0..was.data.len()).find(|&r| !same(&was.data.take(&[r]), &now.data.take(&[r]))) {
+            None => Ok(()),
+            Some(r) => Err(format!("its translation gives other values than the workbook (row {}: {}, the workbook {})", r + 1, now.data.text(r).unwrap_or_default(), was.data.text(r).unwrap_or_default())),
+        }
+    };
+    let together = trial(notes);
+    for (k, name) in names {
+        let verdict = match &together {
+            Ok(after) => holds(*k, name, after),
+            Err(_) => {
+                // The note of this table with this plan alone; the others as they were.
+                let mut alone: Vec<J> = items.iter().map(|(n, _)| n.clone()).collect();
+                alone[*k] = notes[*k].clone();
+                for c in alone[*k]["columns"].as_array_mut().into_iter().flatten().filter(|c| c["name"] != name.as_str() && c["plan"].is_u64()) {
+                    if let Some(o) = c.as_object_mut() {
+                        o.remove("plan");
+                    }
+                }
+                trial(&alone).and_then(|after| holds(*k, name, &after))
+            }
+        };
+        if let Err(why) = verdict {
+            out.push((*k, name.clone(), why));
+        }
+    }
+    out
+}
+
+/// In a store that has its workbook, right after the workbook calculated: a formula its
+/// translation leaves to the workbook because the plan would hold values of the data (a
+/// table it looks up in, the cells a condition is counted over) gets the plan [`detach`]
+/// would give it, made for the data alone and made anew when that data changes
+/// ([`recalculate`]), if that plan gives the values the workbook has. So it calculates
+/// along with every change, and the workbook is asked only for what nothing else can.
+/// `items` are the notes and frames about to be written; the notes to write instead.
+pub fn lifted(b: &dyn Backend, items: &[(J, Frame)]) -> Vec<J> {
+    let open = |c: &J| c["formula"].is_string() && c["logic"].is_string() && c["plan"].is_null() && c["each"].is_null() && c["exceptions"].as_array().is_none_or(|e| e.is_empty());
+    tried_plans(b, items, open).0
+}
+
 /// Make a store (data with its workbook) data alone: the workbook leaves, and every
 /// calculated column and single value keeps its formula in the written form (names in
 /// place of addresses), translated anew for the data alone. What has no such form, or
-/// none the engine translates, keeps its values and says why.
+/// none the engine translates, or one that does not give the workbook's values, keeps
+/// its values and says why.
 pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
+    // The values compared with are the workbook's of the data of now: a workbook not
+    // calculated with it is first. (If it cannot be, the data does not go on without it.)
+    if store::pending(dir) {
+        store::run(b, dir).map_err(|why| format!("the workbook is not calculated with the data of now, and cannot be: {why}"))?;
+    }
     let mut files = store::noted_files(b, dir)?;
     let items = read_all(b, &files)?;
     for k in 0..files.len() {
@@ -1073,7 +1233,22 @@ pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
                 }
             }
         }
-        store::write_parquet(b, &files[k].0, &items[k].1, Some(&files[k].1))?;
+    }
+    // A plan takes the place of the workbook's values only where it gives them.
+    let notes: Vec<J> = files.iter().map(|(_, n)| n.clone()).collect();
+    let planned_now: Vec<(usize, String)> = (0..notes.len()).flat_map(|k| notes[k]["columns"].as_array().into_iter().flatten().filter(|c| c["plan"].is_u64()).filter_map(move |c| Some((k, c["name"].as_str()?.to_string())))).collect();
+    for (k, name, why) in differing(b, &items, &notes, &planned_now) {
+        let Some(c) = files[k].1["columns"].as_array().and_then(|cs| cs.iter().find(|c| c["name"] == name.as_str())).cloned() else { continue };
+        let mut entry = json!({ "name": c["name"], "dtype": c["dtype"], "formula": c["logic"].as_str().or(c["formula"].as_str()), "why": why });
+        for key in ["cell", "exceptions"] {
+            if !c[key].is_null() {
+                entry[key] = c[key].clone();
+            }
+        }
+        noted(&mut files[k].1, entry, None);
+    }
+    for (k, (path, note)) in files.iter().enumerate() {
+        store::write_parquet(b, path, &items[k].1, Some(note))?;
     }
     // The files are the document now: they lie in the directory itself.
     for name in ["workbook.xlsx", "model.json", store::NOTES, ".pending"] {

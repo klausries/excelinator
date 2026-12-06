@@ -10,6 +10,7 @@ import 'grid.dart';
 import 'parts.dart';
 import 'suggest.dart';
 import 'values.dart';
+import 'words.dart';
 
 part 'assist.dart';
 part 'book.dart';
@@ -67,6 +68,9 @@ class App {
   final _asked = <int>{};
   static const pageRows = 300;
 
+  /// How long (ms) a workbook may take to calculate along with every change.
+  static int slowBook = 2500;
+
   /// The rows loaded from the first on (a small table is all there).
   List<Json> get rows => [for (var p = 0; _pages.containsKey(p); p++) ..._pages[p]!.$1];
   List<int> get index => [for (var p = 0; _pages.containsKey(p); p++) ..._pages[p]!.$2];
@@ -77,6 +81,10 @@ class App {
   Json summary = {};
   final picked = <int>{};
   String? pickedName;
+
+  /// The cell picked last: its row in the view and its column. Where it holds a table
+  /// (a list of structs), the table is shown above the grid.
+  (int, String)? pickedCell;
   Json? pickedOwn;
 
   // The workbook level: the part of the sheet loaded, and the cell picked.
@@ -131,8 +139,30 @@ class App {
   Json? port;
   String? portPicked;
 
+  /// The program shows what those need who build on it (its folder, its lines).
+  bool portDetail = false;
+
+  /// Whether the formula line shows its formula as Polars writes it too, and the
+  /// formulas of the store so written (by `table/name`; read when first asked for).
+  bool asPolars = false;
+  Map<String, Json>? polars;
+
+  /// Stores whose workbook takes long to calculate: there it calculates when asked, not
+  /// with every change. And the stores whose line about their workbook was closed.
+  final _slow = <String>{}, _closed = <String>{};
+
+  /// A formula of the store needs its workbook.
+  bool get needsBook => hasBook && _moved.$1 < _moved.$2;
+
+  /// Values that only the workbook works out are of before the last change.
+  bool get stale => needsBook && info?['pending'] == true;
+
   int busy = 0;
   final messages = <Message>[];
+
+  /// Who works here, where the server cannot know (one server for several people):
+  /// the name the history gives the changes made here.
+  String? me;
 
   final _listeners = <void Function()>[];
   final _timers = <Timer>[];
@@ -164,7 +194,7 @@ class App {
   }
 
   void say(String text, {bool error = false}) {
-    final m = Message(text, error: error);
+    final m = Message(error ? plainly(text) : text, error: error);
     messages.add(m);
     _timers.add(Timer(Duration(milliseconds: error ? 9000 : 4500), () {
       messages.remove(m);
@@ -177,20 +207,33 @@ class App {
     busy += 1;
     _changed();
     try {
-      return await backend.call(op, args);
+      return await backend.call(op, me == null ? args : {...args, 'by': me});
     } finally {
       busy -= 1;
       _changed();
     }
   }
 
+  /// What a change of [store] says it has seen: the version shown, if [store] is the one
+  /// shown (a change on an older state is refused: someone else changed it meanwhile).
+  Json _seenOf(String? store) => {if (store != null && store == place.store) 'seen': ?info?['version']};
+
   /// A call that changes the store: its outcome is said, and everything shown is read
   /// anew. Null if it failed.
   Future<Json?> _change(String op, Json args, [String Function(Json)? done]) async {
     Json? r;
+    // As Excel does, the workbook calculates along with a change of the data, where a
+    // formula needs it and it is quick.
+    final along = needsBook && !_slow.contains(place.store) && (op == 'patch' || op == 'replace');
+    final clock = Stopwatch()..start();
     try {
-      r = await _api(op, {'store': place.store, ...args});
+      // (What was changed meanwhile by someone else is seen first: `seen`.)
+      r = await _api(op, {'store': place.store, if (along) 'then': 'run', 'seen': ?info?['version'], ...args});
       say(done != null ? done(r) : outcome(r));
+      if (along && clock.elapsedMilliseconds > slowBook) {
+        _slow.add(place.store!);
+        say('Diese Mappe braucht zum Rechnen länger: Sie rechnet von jetzt an erst auf »Mappe rechnen«.');
+      }
     } catch (e) {
       say('$e', error: true);
     }
@@ -200,6 +243,46 @@ class App {
   }
 
   void start() => _do(_show);
+
+  /// Looks again and again whether someone else (another person, an agent) changed the
+  /// store shown, and shows it as it is then.
+  void watch([Duration every = const Duration(seconds: 3)]) => _timers.add(Timer.periodic(every, (_) => look()));
+
+  /// Shows the store as it is, if it was changed elsewhere, and says by whom.
+  Future<void> look() async {
+    final store = place.store, seen = info?['version'];
+    if (store == null || seen == null || busy > 0 || draft != null) return;
+    final Json now;
+    try {
+      now = await backend.call('state', {'store': store});
+    } catch (_) {
+      return;
+    }
+    if (now['version'] == seen || place.store != store || info?['version'] != seen || busy > 0) return;
+    _do(() async {
+      if (info?['version'] == now['version']) return;
+      // What was picked by its row number may be another row by now; a history looked at
+      // is another one.
+      picked.clear();
+      pickedCell = at = null;
+      if (back != null) {
+        back = null;
+        say('Der Verlauf hat sich inzwischen geändert.');
+      }
+      final by = '${now['by'] ?? ''}';
+      say('${by.isEmpty ? 'Von anderer Stelle' : by == 'Agent' ? 'Vom Agenten' : 'Von $by'} geändert: ${named(now['what'])}');
+      await _show();
+    });
+    await settled;
+  }
+
+  /// When a change was made, as a history says it: the time today, else the day too.
+  static String when(Object? at) {
+    if (at is! int || at == 0) return '';
+    final t = DateTime.fromMillisecondsSinceEpoch(at * 1000), now = DateTime.now();
+    final clock = '${t.hour}:${'${t.minute}'.padLeft(2, '0')}';
+    return t.year == now.year && t.month == now.month && t.day == now.day ? clock : '${t.day}.${t.month}. $clock';
+  }
 
   /// Goes to a place: a store, a level of it, a table or sheet.
   void go(Place to) => _do(() => _go(to));
@@ -221,10 +304,10 @@ class App {
       _asked.clear();
       nav = null;
       picked.clear();
-      pickedName = pickedOwn = at = part = wrong = null;
+      pickedName = pickedOwn = at = part = wrong = pickedCell = null;
       sheetRows = 300;
       report = '';
-      port = portPicked = null;
+      port = portPicked = polars = null;
       draft = seen = card = back = then = _put = null;
     }
     _shown = place;
@@ -240,6 +323,7 @@ class App {
       }
     }
     if (info != null && place.level == Level.data) await _loadRows();
+    if (info != null && place.level == Level.data && asPolars) await _loadPolars();
     if (info != null && place.level == Level.book) await _loadSheet();
     if (info != null && place.level == Level.program) await _loadPort();
     _changed();
@@ -277,7 +361,7 @@ class App {
     final then = r['then'] is Map ? r['then'] as Json : r;
     if (then['recalculate'] case final Json c) {
       final kept = (c['kept'] as List).length;
-      return 'Neu berechnet: ${c['done']} Spalten und Zellen.${kept == 0 ? '' : hasBook ? ' $kept brauchen die Mappe (»Mappe rechnen«).' : ' $kept nicht berechnet (die Spalte anklicken zeigt, warum).'}';
+      return 'Neu berechnet: ${c['done'] == 1 ? 'eine Spalte oder Zelle' : '${c['done']} Spalten und Zellen'}.${kept == 0 ? '' : hasBook ? ' ${kept == 1 ? 'Eine braucht' : '$kept brauchen'} die Mappe (»Mappe rechnen«).' : ' $kept nicht berechnet (die Spalte anklicken zeigt, warum).'}';
     }
     if (then['run'] case final Json run) {
       final open = list(run['not_computed']).fold<num>(0, (n, x) => n + (x['cells'] as num));
@@ -290,7 +374,7 @@ class App {
 
   /// What a change is called, as the server names it, in the words of the app.
   static String named(Object? what) {
-    const words = {'rows of ': 'Zeilen von ', 'logic of ': 'Logik von ', 'formula of ': 'Formel von ', 'cells of ': 'Zellen in ', 'values of ': 'Werte in ', 'sheet ': 'Blatt ', 'name of ': 'Name von ', 'type of ': 'Typ von ', 'place of ': 'Platz von ', 'column ': 'Spalte ', 'table ': 'Tabelle ', 'the workbook': 'Mappe ablösen'};
+    const words = {'data from ': 'Daten aus ', 'rows of ': 'Zeilen von ', 'logic of ': 'Logik von ', 'formula of ': 'Formel von ', 'cells of ': 'Zellen in ', 'values of ': 'Werte in ', 'sheet ': 'Blatt ', 'name of ': 'Name von ', 'type of ': 'Typ von ', 'place of ': 'Platz von ', 'column ': 'Spalte ', 'table ': 'Tabelle ', 'the workbook': 'Mappe ablösen'};
     final text = '${what ?? ''}';
     if (text == 'run') return 'Mappe rechnen';
     if (text == 'recalculate') return 'Neu berechnen';

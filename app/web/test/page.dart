@@ -70,5 +70,9 @@ void typeIn(web.HTMLElement field, String text) {
   input.dispatchEvent(web.KeyboardEvent('keydown', web.KeyboardEventInit(key: 'Enter', bubbles: true)));
 }
 
+/// A key pressed in a field or on the grid.
+void keyIn(web.Element field, String key, {bool ctrl = false, bool shift = false, bool alt = false}) =>
+    field.dispatchEvent(web.KeyboardEvent('keydown', web.KeyboardEventInit(key: key, bubbles: true, cancelable: true, ctrlKey: ctrl, shiftKey: shift, altKey: alt)));
+
 /// A cell of the grid on the page, by row and column (`data-at`).
 web.HTMLElement cell(int row, int col) => the('#grid td[data-at="$row,$col"]');

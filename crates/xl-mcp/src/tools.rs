@@ -205,6 +205,10 @@ fn view_of(args: &J) -> J {
 /// One call of a tool. What changes a store keeps the state before it (for `undo`), and
 /// a change that fails leaves the store as it was.
 pub(crate) fn call(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
+    crate::api::held(cfg, args, "Agent", crate::engine::store::Access::Alone, || called(cfg, name, args))
+}
+
+fn called(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
     if ["write_region", "append_rows", "set_value", "add_sheet", "set_logic", "run"].contains(&name) {
         let dir = cfg.place(text_arg(args, "store")?)?;
         return crate::api::change(&dir, name, || tool(cfg, name, args));
@@ -243,10 +247,8 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
             })?;
             let wb = xl_compat::read_any(bytes.clone()).map_err(|e| format!("{arg}: {e}"))?;
             let dir = PathBuf::from(format!("{}.store", path.display()));
-            if dir.join("model.json").exists() {
-                std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot replace {}: {e}", crate::engine::outbound(&dir)))?;
-            }
-            store::create(&dir, &bytes, &wb, !xl_compat::is_xls(&bytes))?;
+            let by = args["by"].as_str().unwrap_or("Agent");
+            store::opened(&dir, by, &format!("open {arg}"), |d| store::create(d, &bytes, &wb, !xl_compat::is_xls(&bytes)))?;
             let mut out = describe(cfg, &dir, None, 0, 0)?;
             let empty = store::without_value(&wb);
             if empty > 0 {
@@ -423,6 +425,9 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
             }
             if !r.regions_gone.is_empty() || !r.regions_new.is_empty() {
                 out.push_str(&format!("The sheet reads differently now: no region any more: {:?}; new regions: {:?}. Tables that touch after a change are read as one; describe shows what there is.\n", r.regions_gone, r.regions_new));
+            }
+            if !r.kept_base {
+                out.push_str("The workbook had to be written afresh, not onto its old file: charts, pivot tables, pictures and macros it had are not in it any more.\n");
             }
             for (region, item) in &r.logic_changed {
                 out.push_str(&format!("logic taken into the workbook: {region}[{item}]\n"));

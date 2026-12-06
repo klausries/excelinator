@@ -1,6 +1,7 @@
 part of 'app.dart';
 
-const _how = {'polars': 'lesbar', 'plan': 'Übersetzung', 'rest': 'Rest'};
+const _how = {'polars': 'in Polars', 'plan': 'in Polars', 'rest': 'braucht die Mappe'};
+const _written = {'polars': 'Lesbar geschrieben, wie man es von Hand schriebe', 'plan': 'Als Übersetzung des Rechenkerns: richtig, aber nicht zum Lesen gedacht'};
 const _state = {'ok': 'richtig', 'differs': 'weicht ab', 'kept': 'nicht berechnet', 'of the moment': 'zeitabhängig'};
 
 /// The program level: the workbook as a Python program on Polars (a port), how far it
@@ -24,9 +25,8 @@ extension _Program on App {
       return [
         Parts(Lay.page, [
           const Words('Programm', Tone.title),
-          const Words('Die Mappe als Python-Programm auf Polars: es rechnet, was die Mappe rechnet, wird Wert für Wert gegen sie geprüft und läuft ohne Excel und ohne xlcells. Was sich noch nicht übersetzen lässt, ist als Rest benannt.'),
-          Words('Ordner: ${p['folder']}'),
-          if (hasBook) Act('Programm erzeugen', () => _do(() => _makePort(false))) else const Words('Dieser Datensatz hat keine Mappe: ein Programm wird aus einer Mappe erzeugt.', Tone.hint),
+          const Words('Die Formeln dieser Mappe als Programm zum Mitnehmen: Es rechnet dieselben Werte ohne Excel und prüft sie Wert für Wert gegen die Mappe. Gedacht für alle, die die Rechnung in eine Anwendung übernehmen oder einem Agenten zum Weiterbauen geben; zum Arbeiten mit den Daten braucht man es nicht.'),
+          if (hasBook) Act(W.makeProgram, id: 'make.program', () => _do(() => _makePort(false)), tip: 'Schreibt ein Python-Projekt auf Polars in den Ordner ${p['folder']}') else const Words('Dieser Datensatz hat keine Mappe: ein Programm wird aus einer Mappe erzeugt.', Tone.hint),
         ]),
       ];
     }
@@ -37,28 +37,40 @@ extension _Program on App {
     final key = portPicked;
     final picked = items.where((i) => '${i['region']}/${i['name']}' == key).firstOrNull;
     final checked = p['checked'] == true;
+    // What the program names and the data has no more (a table renamed since, a column gone).
+    final now = {for (final t in list(info?['tables'])) for (final c in list(t['columns'])) '${t['name']}[${c['name']}]'};
+    final stale = [for (final i in items) if (!now.contains('${i['region']}[${i['name']}]')) '${i['region']}[${i['name']}]'];
     return [
       Parts(Lay.page, [
         const Words('Programm', Tone.title),
         Words(
-          'Berechnete Spalten und Zellen: ${items.length}. Mit Polars allein: $standalone (${count('how', 'polars')} lesbar, ${count('how', 'plan')} als Übersetzung des Rechenkerns). Noch nicht übersetzt (Rest): ${count('how', 'rest')}.'
-          '${checked ? ' Letzte Prüfung: richtig ${count('state', 'ok')}, abweichend ${count('state', 'differs')}, nicht berechnet ${count('state', 'kept')}.' : ''}',
+          '${progress(standalone, items.length)}'
+          '${checked ? ' Letzte Prüfung gegen die Mappe: richtig ${count('state', 'ok')}, abweichend ${count('state', 'differs')}, nicht berechnet ${count('state', 'kept')}.' : p['can_check'] == true ? ' Noch nicht gegen die Mappe geprüft.' : ''}',
         ),
-        Words('Ordner: ${p['folder']}'),
+        if (stale.isNotEmpty) Words('Das Programm ist älter als die Daten: Es nennt ${stale.join(', ')}, was es hier nicht mehr gibt. »Neu erzeugen« schreibt es für den Stand von jetzt.', Tone.warn),
         Parts(Lay.line, [
           if (p['can_check'] == true)
-            Act('Prüfen', () => _do(() async {
+            Act(W.check, id: 'check', () => _do(() async {
               port = await _api('check_port', {'store': place.store});
               say('Geprüft: ${count('state', 'differs') == 0 ? 'keine Abweichung' : '${count('state', 'differs')} weichen ab'}.');
               _changed();
             }), tip: 'check.py des Programms ausführen: jeden Wert gegen die Mappe'),
-          Act(p['url'] != null ? 'Herunterladen' : 'Ordner zeigen', () => host.deliver({'file': p['folder'], 'url': p['url']})),
-          Act('Neu erzeugen …', hasBook ? () => _do(() => _makePort(true)) : null),
+          Act(p['url'] != null ? W.download : W.showFolder, id: 'program.deliver', () => host.deliver({'file': p['folder'], 'url': p['url']})),
+          Act(W.remake, id: 'remake', hasBook ? () => _do(() => _makePort(true)) : null),
           if (place.item != null) _to('alle Tabellen', Place(place.store, Level.program)),
+          // What those need who build on the program stands one step further.
+          Act(W.forDevelopers, id: 'for.developers', () {
+            portDetail = !portDetail;
+            _changed();
+          }, on: portDetail, tip: 'Wo das Programm liegt, wie es geschrieben ist und wie man es weiterbaut'),
         ]),
-        const Parts(Lay.lines, [Words('Ein Rest wird in port/calc.py an seiner Zeile durch eigenen Polars-Code ersetzt; check.py sagt danach, ob die Werte stimmen. Die Anleitung für Agenten liefert das Werkzeug port_guide.', Tone.hint)]),
+        if (portDetail)
+          Parts(Lay.lines, [
+            Words('Ordner: ${p['folder']} · ${count('how', 'polars')} lesbar geschrieben, ${count('how', 'plan')} als Übersetzung des Rechenkerns.', Tone.hint),
+            const Words('Was die Mappe noch braucht, wird in port/calc.py an seiner Zeile durch eigenen Polars-Code ersetzt; check.py sagt danach, ob die Werte stimmen. Die Anleitung für Agenten liefert das Werkzeug port_guide.', Tone.hint),
+          ]),
         Listing(
-          const ['Tabelle', 'Spalte oder Zelle', 'Logik', 'Art', 'Geprüft', 'Zeile'],
+          ['Tabelle', 'Spalte oder Zelle', 'Logik', 'Stand', 'Geprüft', if (portDetail) 'Zeile'],
           [
             for (final i in shown)
               ListRow([
@@ -68,16 +80,16 @@ extension _Program on App {
                   _changed();
                 }, link: true),
                 Words('${i['logic'] ?? i['formula']}', Tone.mono),
-                Words(_how[i['how']] ?? '${i['how']}', i['how'] == 'rest' ? Tone.badgeWarn : Tone.badgeOk, i['reason'] as String?),
+                Words(_how[i['how']] ?? '${i['how']}', i['how'] == 'rest' ? Tone.badgeWarn : Tone.badgeOk, i['reason'] == null ? _written[i['how']] : reasonShown(i['reason'])),
                 Words(_state[i['state']] ?? '–', i['state'] == 'differs' ? Tone.warn : Tone.plain),
-                Words('${i['line']}'),
+                if (portDetail) Words('${i['line']}'),
               ], on: '${i['region']}/${i['name']}' == key),
           ],
           wide: true,
         ),
         if (picked != null) ...[
-          Words('${picked['region']} · ${picked['name']}: port/calc.py, Zeile ${picked['line']}', Tone.heading),
-          if (picked['reason'] != null) Words('${picked['reason']}', Tone.hint),
+          Words('${picked['region']} · ${picked['name']}${portDetail ? ': port/calc.py, Zeile ${picked['line']}' : ', wie das Programm es rechnet'}', Tone.heading),
+          if (picked['reason'] != null) Words(reasonShown(picked['reason']), Tone.hint),
           Words('${picked['code']}', Tone.report),
         ],
       ]),

@@ -1,7 +1,14 @@
-# Every push and pull request: the Rust tests of the engine and the server, and the
-# Python package built as it is released (its engine as WebAssembly) with all Python
-# tests against it. The corpus of workbooks is not fetched here (tools/fetch_corpus.sh);
-# the tests that need it are skipped.
+# Every push and pull request: what can be checked without the corpus of workbooks and
+# without a screen. What runs only on the owner's Mac (the corpus gates T2/T3/T6, the
+# large workbook T4, the desktop app) is listed in tools/measure.sh and tools/test_all.sh.
+#
+# rust     all Rust tests (with tests/m365: the engine against what Excel stored, T2b)
+# python   the package as it is released (its engine as WebAssembly), all Python tests
+# app      the app's core against the real server, the page in Chrome, and that the page
+#          kept in the repository is the page of its sources
+# web      the module the page runs on without a server, built, and its tests
+# windows  the package and the server on Windows (allowed to fail until it is clean:
+#          what fails there is listed in measure/known.tsv)
 name: ci
 on:
   push:
@@ -16,7 +23,8 @@ jobs:
         with:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --profile quick -p xl-engine -p xl-mcp -p xl-wasm
+      - run: cargo test --profile quick
+      - run: cargo test --profile quick -p xl-wasm
       - run: cargo test --profile quick -p xl-arrow --features ipc
 
   python:
@@ -35,3 +43,56 @@ jobs:
           uv pip install --python /tmp/check dist/*.whl pytest hypothesis openpyxl xlsxwriter python-calamine fastexcel xlrd xlwt lxml pillow pyarrow numpy
       - run: /tmp/check/bin/python -m pytest bindings/python/tests -q -p no:cacheprovider
       - run: /tmp/check/bin/python tools/smoke_release.py --mcp /tmp/check/bin/xlcells-mcp
+
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.0-315.3.beta
+      - name: the page kept in the repository is the page of its sources
+        run: |
+          test "$(sh tools/page_source.sh)" = "$(cat crates/xl-mcp/web/source.sha)" || { echo "crates/xl-mcp/web is older than app/core and app/web: run tools/build_app.sh"; exit 1; }
+      - run: cargo build --profile quick -p xl-mcp
+      - run: cd app/core && dart pub get && dart test
+      - name: the page in Chrome (without the module of the page alone, see web)
+        run: cd app/web && dart pub get && dart test -p chrome test/surface_test.dart test/grid_test.dart
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/web
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.0-315.3.beta
+      - run: sh tools/build_web.sh
+      - run: cd app/web && dart pub get && dart test -p chrome test/wasm_test.dart
+
+  windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --no-project python tools/build_release.py --only wheel
+      - name: the wheel and the Python tests
+        shell: bash
+        run: |
+          uv venv check --python 3.12
+          uv pip install --python check/Scripts/python.exe dist/*.whl pytest hypothesis openpyxl xlsxwriter python-calamine fastexcel xlrd xlwt lxml pillow pyarrow numpy
+          check/Scripts/python.exe -m pytest bindings/python/tests -q -p no:cacheprovider
+      - run: cargo test --profile quick -p xl-mcp

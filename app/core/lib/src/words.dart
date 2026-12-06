@@ -1,0 +1,91 @@
+/// The words of the app's controls, at one place: the core builds its screens with them,
+/// and the tests of the three surfaces find controls by them (or by [Act.id]). A control
+/// is named anew here, in one line.
+library;
+
+abstract final class W {
+  static const data = 'Daten';
+  static const book = 'Mappe';
+  static const formulas = 'Formeln';
+  static const program = 'Programm';
+  static const excel = 'Excel';
+  static const more = 'Mehr';
+  static const undo = '↶ Rückgängig';
+  static const redo = '↷ Wiederholen';
+  static const run = 'Mappe rechnen';
+  static const toExcel = '⇩ Zurück nach Excel';
+  static const card = 'Spalte';
+  static const history = 'Verlauf';
+  static const start = 'Start';
+  static const open = 'öffnen';
+  static const reopen = 'neu einlesen …';
+  static const addRow = '+ Zeile';
+  static const addColumn = '+ Spalte …';
+  static const derive = 'Auswerten';
+  static const replace = 'Ersetzen …';
+  static const take = '✓ Übernehmen';
+  static const discard = '✕ Verwerfen';
+  static const asPolars = 'als Polars';
+  static const newSet = 'Neuer Datensatz …';
+  static const remake = 'Neu erzeugen …';
+  static const check = 'Prüfen';
+  static const makeProgram = 'Programm erzeugen';
+  static const rename = 'Umbenennen …';
+  static const renameItem = 'umbenennen …';
+  static const detach = 'Ohne Mappe weiter …';
+  static const otherType = 'anderer Typ …';
+  static const sortUp = 'Aufsteigend sortieren';
+  static const sortDown = 'Absteigend sortieren';
+  static const unsort = 'Sortierung aufheben';
+  static const unfilter = 'Filter aufheben';
+  static const ungroup = 'Gruppierung aufheben';
+  static const toData = 'In Daten umwandeln';
+  static const left = 'Nach links';
+  static const right = 'Nach rechts';
+  static const insertLeft = 'Spalte links einfügen …';
+  static const insertRight = 'Spalte rechts einfügen …';
+  static const dropColumn = 'Spalte löschen';
+  static const rowAbove = 'Zeile darüber einfügen';
+  static const rowBelow = 'Zeile darunter einfügen';
+  static const rowTwice = 'Zeile verdoppeln';
+  static const addBook = 'Mappe hinzufügen …';
+  static const addSheet = 'Blatt hinzufügen …';
+  static const openFolder = 'Ordner öffnen …';
+  static const refresh = 'Daten aktualisieren …';
+  static const saveView = 'Ausschnitt merken';
+  static const csv = 'CSV';
+  static const parquet = 'Parquet';
+  static const deriveFrom = 'Auswertung daraus …';
+  static const checkData = 'Daten gegen die Mappe prüfen';
+  static const forDevelopers = 'Für Entwickler und Agenten';
+  static const now = 'Zum Stand von jetzt';
+  static const alsoThis = 'Diesen Schritt auch zurücknehmen';
+  static const remove = 'Entfernen';
+  static const delete = 'Löschen';
+  static const show = 'zeigen';
+  static const close = '×';
+  static const type = 'Typ';
+  static const fieldsAsColumns = 'Felder als Spalten';
+  static const countAsColumn = 'Anzahl der Elemente als Spalte';
+  static const enumOf = 'Auswahl aus den Werten, die jetzt darin stehen (Enum)';
+  static const outOfDerive = 'Aus der Auswertung nehmen';
+  static const addCount = '+ Anzahl';
+  static const sumAs = 'Zusammenfassen als';
+  static const stateNow = 'Stand von jetzt';
+  static const backHere = 'Zu diesem Stand zurück';
+  static const download = 'Herunterladen';
+  static const showFolder = 'Ordner zeigen';
+
+  /// The rows picked, to take away.
+  static String dropRows(int n) => '− Zeilen ($n)';
+
+  /// New data from a file of the folder.
+  static String takeFrom(String file) => 'Daten aus $file übernehmen …';
+  static const dropRow = 'Zeile löschen';
+
+  /// The rows picked, from the menu of a row.
+  static String dropManyRows(int n) => '$n Zeilen löschen';
+
+  /// Grouping the rows by a column.
+  static String groupBy(String column) => 'Gruppieren nach $column …';
+}

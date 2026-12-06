@@ -15,14 +15,17 @@ h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; }
 
 /* Controls: flat like the ribbon, a line under a field that has the cursor. */
 button, select, input { font: inherit; color: inherit; }
-button { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+button { background: var(--bg); border: 1px solid var(--edge); border-radius: 4px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
 button:hover:not(:disabled) { background: var(--panel); border-color: var(--soft); }
 header .ribbon > button { background: transparent; border-color: transparent; }
 header .ribbon > button:hover:not(:disabled) { background: var(--bg); border-color: var(--line); }
 button:active:not(:disabled) { background: var(--pick); }
 button:disabled { opacity: .4; cursor: default; }
-button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-select, input { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; outline: none; }
+button.on { background: var(--accent); border-color: var(--accent); color: var(--onAccent); }
+/* What has the cursor of the keyboard shows it. */
+button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+header .title :focus-visible { outline-color: var(--onBrand); }
+select, input { background: var(--bg); border: 1px solid var(--edge); border-radius: 4px; padding: 3px 7px; outline: none; }
 input:focus, select:focus { border-bottom: 2px solid var(--accent); padding-bottom: 2px; }
 input::placeholder { color: var(--soft); }
 input:disabled { background: var(--panel); }
@@ -38,6 +41,7 @@ header .title button { color: var(--onBrand); background: transparent; border-co
 header .title button:hover:not(:disabled) { background: #ffffff26; border-color: transparent; }
 header .ribbon { display: flex; align-items: center; gap: 4px; padding: 0 10px; height: 40px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .grow { flex: 1; }
+header .title .rule { width: 1px; height: 18px; background: #ffffff59; }
 .tabs { display: inline-flex; align-self: stretch; margin-right: 8px; }
 .tabs button { background: transparent; border: 0; border-radius: 0; padding: 0 14px; height: 100%; position: relative; color: var(--text); }
 .tabs button:hover:not(:disabled) { background: var(--bg); border: 0; }
@@ -87,7 +91,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .grid th, .grid td { border-right: 1px solid var(--grid); border-bottom: 1px solid var(--grid); padding: 1px 6px; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; height: 22px; }
 .grid thead th { position: sticky; top: 0; background: var(--head); z-index: 2; text-align: left; cursor: pointer; font-weight: 600; border-color: var(--line); }
 .grid thead tr.filters th { top: 37px; padding: 1px 2px; cursor: default; font-weight: 400; }
-.grid thead th small { display: block; font-weight: 400; font-size: 10px; line-height: 1.1; }
+.grid thead th small { display: block; font-weight: 400; font-size: 11px; line-height: 1.1; }
 .grid tbody th, .grid tfoot th, .grid .corner { position: sticky; left: 0; background: var(--head); color: var(--soft); font-weight: 400; text-align: right; z-index: 1; cursor: pointer; min-width: 42px; border-color: var(--line); }
 .grid thead .corner { z-index: 3; }
 .grid tfoot td, .grid tfoot th { position: sticky; bottom: 0; background: var(--head); font-weight: 600; border-top: 1px double var(--line); }
@@ -95,6 +99,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .grid tbody tr:nth-child(even) td:not(.calc):not(.kept):not(.own) { background: color-mix(in srgb, var(--panel) 45%, var(--bg)); }
 .grid th.calc, .grid td.calc { background: var(--calc); }
 .grid th.kept, .grid td.kept { background: var(--kept); }
+.grid td.stale { font-style: italic; color: var(--soft); }
 .grid td.own { background: var(--own); }
 .grid tr.picked td, .grid tr.picked th { background: var(--pick) !important; }
 .grid tr.picked th { color: var(--accent); font-weight: 600; }
@@ -136,7 +141,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* The status bar. */
 footer#status { flex: none; display: flex; align-items: center; height: 24px; padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px; color: var(--soft); }
 footer#status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-footer#status .error { color: var(--error); }
+footer#status .error { color: var(--errorText); }
 
 /* Chips for the kinds of regions, small tables on pages. */
 .legend { display: inline-flex; gap: 5px; flex-wrap: wrap; }
@@ -190,7 +195,7 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 4p
 .menuback { position: fixed; inset: 0; z-index: 30; }
 .menu { position: fixed; min-width: 210px; max-width: 320px; padding: 4px 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 28px #0004; display: flex; flex-direction: column; }
 .menu button { display: flex; justify-content: space-between; gap: 16px; border: 0; border-radius: 0; background: none; text-align: left; padding: 5px 14px; height: auto; color: var(--text); }
-.menu button:hover:not(:disabled) { background: var(--pick); }
+.menu button:hover:not(:disabled), .menu button:focus { background: var(--pick); outline: none; }
 .menu button:disabled { color: var(--soft); }
 .menu button.on span::before { content: "✓ "; color: var(--accent); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }

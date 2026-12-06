@@ -6,6 +6,7 @@ Polars: every node becomes the Polars operation of the same name. Rust calls `ru
 a plan and an input table (as an Arrow stream) and takes the result back as one.
 """
 import json
+import os
 
 import polars as pl
 
@@ -271,6 +272,48 @@ def _cells(s):
     return s.cast(pl.String)
 
 
+def _nested_ok(v, d):
+    """Whether a value read from JSON is one of the nested type `d`, by the same rules as
+    the engine's own Polars (crates/xl-polars/src/types.rs, any_of): no number becomes
+    text, no text a number. Raises ValueError saying what is not."""
+    if v is None:
+        return
+    no = ValueError("{0} is no {1}".format(json.dumps(v), type_text(d)))
+    if d == pl.Boolean:
+        if not isinstance(v, bool):
+            raise no
+    elif d == pl.String:
+        if not isinstance(v, str):
+            raise no
+    elif d in (pl.Float32, pl.Float64):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise no
+    elif d.is_integer():
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise no
+    elif isinstance(d, pl.List):
+        if not isinstance(v, list):
+            raise no
+        for x in v:
+            _nested_ok(x, d.inner)
+    elif isinstance(d, pl.Array):
+        if not isinstance(v, list) or len(v) != d.size:
+            raise ValueError("{0} is no array of {1} values".format(json.dumps(v), d.size))
+        for x in v:
+            _nested_ok(x, d.inner)
+    elif isinstance(d, pl.Struct):
+        if not isinstance(v, dict):
+            raise no
+        names = [f.name for f in d.fields]
+        other = next((k for k in v if k not in names), None)
+        if other is not None:
+            raise ValueError("the struct has no field {0!r}; its fields are {1}".format(other, names))
+        for f in d.fields:
+            _nested_ok(v.get(f.name), f.dtype)
+    elif not isinstance(v, str):
+        raise no
+
+
 def _typed(s, text):
     """The engine's values as a column of the type `text`; what is no value of it is said."""
     d = type_of(text)
@@ -278,6 +321,9 @@ def _typed(s, text):
         if d == pl.Binary:
             made = s.cast(pl.String).str.decode("hex")
         elif isinstance(d, (pl.List, pl.Array, pl.Struct)):
+            for v in s.cast(pl.String).to_list():
+                if v is not None:
+                    _nested_ok(json.loads(v), d)
             made = s.cast(pl.String).str.json_decode(d)
         elif isinstance(d, pl.Datetime) and d.time_zone:
             made = s.cast(pl.Datetime(d.time_unit)).dt.replace_time_zone(d.time_zone, ambiguous="earliest", non_existent="null")
@@ -401,7 +447,11 @@ def expression(text):
     except SyntaxError as e:
         raise ValueError("the expression is not understood: {0}".format(e.msg)) from None
     except AttributeError as e:
-        raise ValueError(str(e)) from None
+        # As the engine's own Polars says it: the names that are like the one written.
+        name = getattr(e, "name", None) or str(e).rsplit("'", 2)[-2]
+        among = [m for m in dir(pl.Expr) if not m.startswith("_")]
+        near = [m for m in among if name in m or m in name or len(os.path.commonprefix([m, name])) >= 4][:8]
+        raise ValueError("the method .{0} is not read here{1}".format(name, "; like it there are " + ", ".join("." + m for m in near) if near else "")) from None
     if not isinstance(made, pl.Expr):
         made = pl.lit(made)
     return made

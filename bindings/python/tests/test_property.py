@@ -19,9 +19,11 @@ SETTINGS = settings(max_examples=150, deadline=None, suppress_health_check=[Heal
 # Any text a cell can hold: all of Unicode except lone surrogates and NUL.
 any_text = st.text(st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"), min_size=1, max_size=40)
 # Text every implementation can carry: no control characters, no "_x" escapes,
-# no surrounding whitespace (calamine trims it), not something openpyxl takes for a formula.
+# no surrounding whitespace (calamine trims it), not something openpyxl takes for a formula,
+# not what XlsxWriter writes as XML of its own (a text that starts with "<r>" is a rich
+# string to it, written as it is).
 plain_text = st.text(st.characters(blacklist_categories=("Cs", "Cc", "Zl", "Zp"), blacklist_characters="￾￿"), min_size=1, max_size=40).filter(
-    lambda s: s == s.strip() and "_x" not in s and not s.startswith("=")
+    lambda s: s == s.strip() and "_x" not in s and not s.startswith("=") and not s.startswith("<r>")
 )
 numbers = st.one_of(
     st.floats(allow_nan=False, allow_infinity=False),

@@ -100,13 +100,22 @@ class Landing extends Part {
 
 /// Room that takes what is left of a bar.
 class Gap extends Part {
-  const Gap();
+  const Gap({this.rule = false});
+
+  /// A thin line between two groups of what stands in a row, in place of the room
+  /// that pushes apart.
+  final bool rule;
 }
 
 /// Something to press: a button, or a link ([link]) to a place of the app ([href], for
 /// surfaces that have addresses). Without [run] it cannot be pressed.
 class Act extends Part {
-  const Act(this.label, this.run, {this.tip, this.on = false, this.link = false, this.href, this.note, this.tone = Tone.plain, this.menu = const [], this.rename, this.share, this.drag});
+  const Act(this.label, this.run, {this.id, this.tip, this.on = false, this.link = false, this.href, this.note, this.tone = Tone.plain, this.menu = const [], this.rename, this.share, this.drag});
+
+  /// What it does, named for good (`undo`, `column.rename`): what menus are ordered by and
+  /// tests find it by, whatever its words are ([W]). Null for what stands for data (a
+  /// table, a file).
+  final String? id;
 
   /// How much of a whole this stands for (0 to 1), drawn as a bar behind it.
   final double? share;
@@ -215,6 +224,9 @@ class ListRow {
 enum Ground {
   plain, calc, kept, own,
 
+  /// A value only the workbook works out, of before the last change.
+  stale,
+
   /// What a formula being typed would give: not there yet.
   preview,
 }
@@ -309,7 +321,7 @@ class RowHead {
 }
 
 class Cell {
-  const Cell(this.text, {this.number = false, this.ground = Ground.plain, this.tip, this.tap, this.edit, this.raw});
+  const Cell(this.text, {this.number = false, this.ground = Ground.plain, this.tip, this.tap, this.edit, this.raw, this.suggest});
   final String text;
   final bool number;
   final Ground ground;
@@ -319,6 +331,10 @@ class Cell {
   /// Takes the text typed in place of [raw]; null where the cell is not to be typed in.
   final void Function(String)? edit;
   final String? raw;
+
+  /// What could be meant by what is typed into the cell, where it is another thing than
+  /// in the rest of its grid (a column of an enum proposes its values).
+  final Proposal? Function(String text, int cursor)? suggest;
 }
 
 /// A part of a sheet as the workbook has it: cells with their look, the regions found

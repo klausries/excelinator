@@ -1,0 +1,136 @@
+# notes_check corpus/src-enron 40 corpus/lo-oracle 3 tests/m365 1  (MAX_CELLS=20000)
+workbooks	524
+left_out	174
+cells	98880
+exception_cells	1184
+done	82491
+same	74361
+different	0
+stale_same	1822
+stale_different	343
+no_reference	5965
+kept	16389
+from_kept	5879
+why	7528	it depends on the value of a cell
+why	1725	function INDGENCOST
+why	1399	live data link (DDE)
+why	1249	rows the translation does not hold for
+why	1124	data held numbers and holds String now
+why	791	on a circular reference
+why	421	function DAYS360
+why	313	volatile function
+why	208	table reference
+why	190	reference to deleted cells (#REF!) as an argument
+why	155	function MEDIAN
+why	123	function HPVAL
+why	110	function DGET
+why	72	function EURO
+why	66	function YIELD
+why	55	it reads text as numbers
+why	51	TEXT with a computed format
+why	38	a column it reads holds error values
+why	36	function GENCOST
+why	33	lookup table form
+why	24	range where one value is wanted, partly beside the formula's rows
+why	22	function MDURATION
+why	22	function SUBSTITUTE
+why	20	function RADIANS
+why	20	function _XLFN.IFNA
+why	19	function MODE
+why	17	function LARGE
+why	16	ROUND with computed digits
+why	16	function FACT
+why	15	a large range that holds named cells
+why	15	function AVEDEV
+why	15	function WEEKNUM
+why	14	INDEX of a whole row or column
+why	14	function ACOS
+why	14	function ATAN
+why	14	function SIN
+why	14	function SMALL
+why	14	function _XLFN.CONCAT
+why	13	approximate lookup in keys that are not in order
+why	13	function ASIN
+why	13	function ASINH
+why	13	function DEC2HEX
+why	13	function DEVSQ
+why	12	function ACOSH
+why	12	function COS
+why	12	function DEC2BIN
+why	12	function DEGREES
+why	12	function SINH
+why	12	function T
+why	12	function _XLFN.IFS
+why	12	function _XLFN.LET
+why	12	function _XLFN.RANK.EQ
+why	12	function _XLFN.SWITCH
+why	12	function _XLFN.XLOOKUP
+why	11	function ATAN2
+why	11	function ATANH
+why	11	function COSH
+why	11	function EVEN
+why	11	function ODD
+why	11	function TANH
+why	10	function CEILING
+why	10	function FACTDOUBLE
+why	10	function FLOOR
+why	10	function FREQUENCY
+why	10	function HEX2DEC
+why	10	function LOG
+why	10	function SUMX2MY2
+why	10	function TAN
+why	9	CELL about the cell last changed
+why	9	function COMBIN
+why	9	function ERROR.TYPE
+why	9	function ISLOGICAL
+why	8	SUBTOTAL over hidden rows (a filter leaves them out)
+why	8	data held numbers and holds St
+why	8	function HOUR
+why	8	function ISREF
+why	8	function OCT2DEC
+why	8	function QUOTIENT
+why	8	function SUMX2PY2
+why	7	function NPER
+why	7	function SUMXMY2
+why	7	text as a condition
+why	6	function MINUTE
+why	6	function MIRR
+why	6	function MMULT
+why	6	function REPT
+why	6	function SECOND
+why	6	range outside a function
+why	5	TEXT with a format other than a date
+why	5	array constant
+why	5	function BIN2DEC
+why	5	function REPLACE
+why	5	function _XLFN.TEXTJOIN
+why	5	reference to another workbook that is not kept in the file
+why	5	wildcard in a lookup key (row 1 and 4 more)
+why	4	SUBTOTAL that leaves out hidden rows
+why	4	data held a number and holds none now
+why	4	function CODE
+why	4	function _XLFN.MAXIFS
+why	4	function _XLFN.MINIFS
+why	3	a large range over part of a table
+why	3	function INTERCEPT
+why	3	function TRANSPOSE
+why	2	function COUNTBLANK
+why	2	function MDETERM
+why	2	function POISSON
+why	2	function SLOPE
+why	2	function TIME
+why	1	OFFSET from a computed reference
+why	1	SEARCH with wildcards or a computed pattern
+why	1	function CLEAN
+why	1	function DATEDIF
+why	1	function HYPERLINK
+why	1	function JIS
+why	1	function PUTSDEAL
+why	1	function RATE
+why	1	function _XLFN.UNIQUE
+why	1	function _XLFN._XLWS.FILTER
+why	1	function _XLFN._XLWS.SORT
+why	1	it depends on how far the sheet reaches
+why	1	large array formula
+why	1	range form
+why	1	the column FEB holds numbers and text

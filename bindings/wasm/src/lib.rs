@@ -79,7 +79,13 @@ fn dispatch(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             xl_mcp::set_backend(host::backend);
             xl_mcp::set_paths(xl_mcp::Paths { inbound: host::inbound, outbound: host::outbound });
             xl_mcp::set_port_check(host::check_port);
+            xl_engine::store::set_host_hold(Box::new(host::hold));
             Ok(json!({ "version": env!("CARGO_PKG_VERSION") }))
+        }
+        // The page in a browser tab that is not the one changing this folder: it reads only.
+        "read_only" => {
+            host::READ_ONLY.store(a.flag(0, true), std::sync::atomic::Ordering::Relaxed);
+            Ok(J::Null)
         }
         "read" => slim::read(a.bytes(0)?, out),
         "date_serial" => slim::date_serial(a),

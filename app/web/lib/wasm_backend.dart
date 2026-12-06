@@ -25,6 +25,7 @@ extension on JSAny {
 extension type _Answer(JSObject _) implements JSObject {
   external int? get id;
   external String? get changed;
+  external bool? get readOnly;
   external JSAny? get ok;
   external String? get err;
 }
@@ -35,6 +36,10 @@ class WasmBackend extends Backend {
   WasmBackend({required String worker, required String wasm, this.workspace = '/work'}) : _worker = web.Worker(worker.toJS) {
     _worker.onmessage = ((web.MessageEvent e) {
       final a = e.data as _Answer;
+      if (a.readOnly == true) {
+        readOnly = true;
+        return;
+      }
       if (a.id == null) return onChanged?.call(a.changed ?? '');
       final done = _waiting.remove(a.id);
       a.err == null ? done?.complete(a.ok) : done?.completeError(Failure(a.err!));
@@ -100,6 +105,9 @@ class WasmBackend extends Backend {
     await ready;
     await _send({'kind': 'attend', 'url': url, 'folder': folder});
   }
+
+  /// The folder is open in another tab that changes it: here it is only read.
+  bool readOnly = false;
 
   /// After a line of the bridge: the folder of the machine it was done on.
   void Function(String folder)? onChanged;

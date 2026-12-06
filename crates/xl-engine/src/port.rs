@@ -20,9 +20,9 @@
 //! values of `expected/`). The project runs with Polars alone from the start; what is
 //! left is named, and `check.py` measures it.
 
-use crate::codegen::{polars_program_with, Accuracy};
+use crate::codegen::{polars_program_of, Accuracy};
 use crate::data::Frame;
-use crate::regions::{region_frame, regions, RegionKind};
+use crate::regions::{region_frame, RegionKind};
 use crate::store::{self, Backend};
 use serde_json::{json, Value as J};
 use std::fs;
@@ -230,11 +230,24 @@ pub fn write(b: &dyn Backend, dir: &Path, dest: &Path, accuracy: Accuracy, repla
     Ok(port)
 }
 
+/// What every calculated column and cell of a store's workbook is in Polars, without
+/// writing a project: `region`, `name`, `how` (`polars`: readable, `plan`: the engine's
+/// translation written out, `rest`: none yet, with the `reason`) and the `code`.
+pub fn polars_of(b: &dyn Backend, dir: &Path) -> Result<J, String> {
+    let (wb, _) = store::read_workbook(dir)?;
+    let program = polars_program_of(&wb, &store::regions_of(dir, &wb), "workbook.xlsx", Accuracy::Plain, &[], &[], Some(b.executor()));
+    let items: Vec<J> = (program.items.iter().zip(program.codes()))
+        .map(|(i, code)| json!({ "region": i.region, "name": i.name, "how": if i.how == "engine" { "rest" } else { i.how }, "reason": i.reason, "code": if i.how == "engine" { String::new() } else { code } }))
+        .collect();
+    Ok(json!({ "items": items }))
+}
+
 /// The project, written once (into a folder without it).
 fn write_once(b: &dyn Backend, dir: &Path, dest: &Path, accuracy: Accuracy, engine: &[(String, String)], plan_only: &[(String, String)]) -> Result<Port, String> {
     let (wb, bytes) = store::read_workbook(dir)?;
-    let found = regions(&wb);
-    let program = polars_program_with(&wb, "workbook.xlsx", accuracy, engine, plan_only, Some(b.executor()));
+    // (The regions as the store names them: the program speaks of the tables the data has.)
+    let found = store::regions_of(dir, &wb);
+    let program = polars_program_of(&wb, &found, "workbook.xlsx", accuracy, engine, plan_only, Some(b.executor()));
     let workbook_name = dir.file_name().map(|n| n.to_string_lossy().trim_end_matches(".store").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "workbook.xlsx".into());
     let title = workbook_name.rsplit_once('.').map_or(workbook_name.as_str(), |x| x.0).to_string();
     let mut files = Vec::new();

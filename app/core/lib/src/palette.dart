@@ -10,8 +10,12 @@ const light = {
   'calc': '#eef6f1', 'kept': '#fff4ce', 'own': '#fde7e9', 'pick': '#d3ecdc',
   'table': '#0f6cbd', 'cells': '#8a3ab9', 'block': '#c4590f', 'warn': '#8a5a00', 'ok': '#107c41',
   'error': '#c4314b',
+  // Text that says what went wrong, text on the accent (a button that is on), and the
+  // edge of what can be pressed or typed into: each with the contrast WCAG asks for
+  // (4.5 to 1 for text, 3 to 1 for the edge of a control) on the grounds it stands on.
+  'errorText': '#c4314b', 'onAccent': '#ffffff', 'edge': '#8a8a8a',
   // What a formula being typed would give; the colours that say what belongs together.
-  'preview': '#e6f0fb', 't0': '#0f6cbd', 't1': '#c4590f', 't2': '#8a3ab9', 't3': '#107c41', 't4': '#c4314b', 't5': '#8a5a00',
+  'preview': '#e6f0fb', 't0': '#0f6cbd', 't1': '#b04e0c', 't2': '#8a3ab9', 't3': '#107c41', 't4': '#c4314b', 't5': '#8a5a00',
 };
 
 const dark = {
@@ -20,6 +24,7 @@ const dark = {
   'calc': '#1f3328', 'kept': '#3a3214', 'own': '#3d2226', 'pick': '#24452f',
   'table': '#62abf5', 'cells': '#c084fc', 'block': '#f59e5b', 'warn': '#e0b341', 'ok': '#5ec58a',
   'error': '#c4314b',
+  'errorText': '#f1707b', 'onAccent': '#0f2417', 'edge': '#7a7a7a',
   'preview': '#1d2f44', 't0': '#62abf5', 't1': '#f59e5b', 't2': '#c084fc', 't3': '#5ec58a', 't4': '#f1707b', 't5': '#e0b341',
 };
 

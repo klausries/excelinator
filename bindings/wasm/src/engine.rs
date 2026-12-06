@@ -173,6 +173,24 @@ fn recalculated(r: xl_engine::plans::Recalculation) -> J {
     json!([r.done, r.kept, r.from_kept])
 }
 
+/// Who changes a store from the Python packages: the person at this machine.
+fn by() -> String {
+    format!("{} (Python)", xl_engine::store::user()).trim().to_string()
+}
+
+/// A change of a store through the engine's one door (see `xl_engine::store::changed`);
+/// `seen` is the argument at `at`, if given.
+fn changing<T>(a: &In, at: usize, what: &str, f: impl FnOnce(&std::path::Path) -> Result<T, String>) -> Result<T, String> {
+    let d = dir(a, 0)?;
+    xl_engine::store::changed(&d, &by(), a.arg(at).as_u64(), what, || f(&d))
+}
+
+/// A reading of a store: it waits while another program changes it.
+fn reading<T>(a: &In, f: impl FnOnce(&std::path::Path) -> Result<T, String>) -> Result<T, String> {
+    let d = dir(a, 0)?;
+    xl_engine::store::guarded(&d, xl_engine::store::Access::Read, "", None, || f(&d))
+}
+
 /// The functions of the engine module that hold no object.
 pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
     let b = backend;
@@ -196,33 +214,43 @@ pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             let wb = xl_compat::read_any(data.to_vec()).map_err(|e| e.to_string())?;
             json!(xl_engine::store::create(&*b(), &dir(a, 0)?, data, &wb, !xl_compat::is_xls(data))?)
         }
-        "store_run" => report(xl_engine::store::run(&*b(), &dir(a, 0)?)?),
-        "store_read" => out.frame(&xl_engine::store::read_region(&*b(), &dir(a, 0)?, a.str(1)?)?)?,
-        "store_read_wide" => out.frame(&xl_engine::store::read_wide(&*b(), &dir(a, 0)?, a.str(1)?)?)?,
+        "store_run" => report(changing(a, 1, "run", |d| xl_engine::store::run(&*b(), d))?),
+        "store_read" => out.frame(&reading(a, |d| xl_engine::store::read_region(&*b(), d, a.str(1)?))?)?,
+        "store_read_wide" => out.frame(&reading(a, |d| xl_engine::store::read_wide(&*b(), d, a.str(1)?))?)?,
         "store_write" => {
-            xl_engine::store::write_frame(&*b(), &dir(a, 0)?, a.str(1)?, &a.frame(2)?)?;
+            let frame = a.frame(2)?;
+            changing(a, 3, &format!("data of {}", a.str(1)?), |d| xl_engine::store::write_frame(&*b(), d, a.str(1)?, &frame))?;
             J::Null
         }
-        "store_add_sheet" => json!(xl_engine::store::add_sheet(&*b(), &dir(a, 0)?, a.str(1)?, a.str(2)?)?),
+        "store_add_sheet" => json!(changing(a, 3, &format!("sheet {}", a.str(2)?), |d| xl_engine::store::add_sheet(&*b(), d, a.str(1)?, a.str(2)?))?),
         "store_patch" => {
             let patch: J = serde_json::from_str(a.str(2)?).map_err(|e| e.to_string())?;
-            json!(xl_engine::store::patch(&*b(), &dir(a, 0)?, a.str(1)?, &patch)?)
+            json!(changing(a, 3, &format!("rows of {}", a.str(1)?), |d| xl_engine::store::patch(&*b(), d, a.str(1)?, &patch))?)
         }
-        "store_tables" => json!(J::Array(xl_engine::store::tables(&*b(), &dir(a, 0)?)?).to_string()),
-        "store_rename_region" => report(xl_engine::store::rename_region(&*b(), &dir(a, 0)?, a.str(1)?, a.str(2)?)?),
+        "store_tables" => json!(J::Array(reading(a, |d| xl_engine::store::tables(&*b(), d))?).to_string()),
+        "store_rename_region" => report(changing(a, 3, &format!("name of {}", a.str(1)?), |d| xl_engine::store::rename_region(&*b(), d, a.str(1)?, a.str(2)?))?),
+        "store_version" => json!(xl_engine::store::version(&dir(a, 0)?)),
+        "store_set_logic" => {
+            changing(a, 4, &format!("logic of {}[{}]", a.str(1)?, a.str(2)?), |d| xl_engine::store::set_model_logic(d, a.str(1)?, a.str(2)?, a.arg(3).as_str()))?;
+            J::Null
+        }
         "store_remember" => {
             xl_engine::store::remember(&dir(a, 0)?, a.str(1)?)?;
             J::Null
         }
-        "store_undo" => json!(xl_engine::store::undo(&dir(a, 0)?)?),
+        "store_undo" => {
+            let d = dir(a, 0)?;
+            json!(xl_engine::store::guarded(&d, xl_engine::store::Access::Alone, &by(), a.arg(1).as_u64(), || xl_engine::store::undo(&d))?)
+        }
         "store_set_cells" => {
             let cells: Vec<(String, String, J)> = serde_json::from_str(a.str(1)?).map_err(|e| e.to_string())?;
-            report(xl_engine::store::set_cells(&*b(), &dir(a, 0)?, &cells)?)
+            let sheet = cells.first().map(|c| c.0.clone()).unwrap_or_default();
+            report(changing(a, 2, &format!("cells of {sheet}"), |d| xl_engine::store::set_cells(&*b(), d, &cells))?)
         }
-        "store_recalculate" => recalculated(xl_engine::store::recalculate(&*b(), &dir(a, 0)?)?),
+        "store_recalculate" => recalculated(changing(a, 1, "recalculate", |d| xl_engine::store::recalculate(&*b(), d))?),
         "store_change" => {
             let args: J = serde_json::from_str(a.str(2)?).map_err(|e| format!("the arguments are not JSON: {e}"))?;
-            recalculated(xl_engine::tables::call(&*b(), &dir(a, 0)?, a.str(1)?, &args)?)
+            recalculated(changing(a, 3, a.str(1)?, |d| xl_engine::tables::call(&*b(), d, a.str(1)?, &args))?)
         }
         "recalculate_files" => {
             let backend = b();

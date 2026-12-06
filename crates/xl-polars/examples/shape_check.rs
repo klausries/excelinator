@@ -73,7 +73,17 @@ fn longer(before: &str, after: &str, by: i64) -> bool {
     matches!((last(before), last(after)), (Some(a), Some(b)) if b - a == by)
 }
 
+/// Runs a store and counts the runs that could not keep the old file as the base.
+fn ran(dir: &Path, fresh: &std::sync::atomic::AtomicU64) -> Result<xl_engine::store::RunReport, String> {
+    let r = store::run(dir)?;
+    if !r.kept_base {
+        fresh.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(r)
+}
+
 fn main() {
+    let fresh_files = std::sync::atomic::AtomicU64::new(0);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut count: BTreeMap<String, u64> = BTreeMap::new();
     let mut examples: Vec<String> = Vec::new();
@@ -92,14 +102,14 @@ fn main() {
             let Ok(bytes) = std::fs::read(path) else { continue };
             let xls = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xls"));
             let Some(wb) = (if xls { xl_xls::read_bytes(&bytes).ok() } else { xl_cells::read_bytes(bytes.clone()).ok() }) else { continue };
-            if wb.cells.len() > 20_000 || wb.externals.iter().any(|e| !e.cells.is_empty() || !e.names.is_empty()) {
+            if wb.cells.len() > std::env::var("MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000) || wb.externals.iter().any(|e| !e.cells.is_empty() || !e.names.is_empty()) {
                 continue;
             }
             let dir = std::env::temp_dir().join(format!("xl-shape-check-{}-{k}", std::process::id()));
             let fresh = || -> Result<(), String> {
                 let _ = std::fs::remove_dir_all(&dir);
                 store::create(&dir, &bytes, &wb, !xls)?;
-                store::run(&dir).map(|_| ())
+                ran(&dir, &fresh_files).map(|_| ())
             };
             if fresh().is_err() {
                 add("workbooks left out (no store, or not run)", None);
@@ -114,7 +124,7 @@ fn main() {
                 let before = regions(&dir);
                 add("tables", None);
                 // Two rows more.
-                let grown = store::write_frame(&dir, name, &rows(&df, df.height + 2)).and_then(|_| store::run(&dir));
+                let grown = store::write_frame(&dir, name, &rows(&df, df.height + 2)).and_then(|_| ran(&dir, &fresh_files));
                 if let Err(why) = grown {
                     add("more rows: not written", Some(format!("{} {name}: {why}", path.display())));
                     let _ = fresh();
@@ -124,7 +134,7 @@ fn main() {
                 let ok = names(&now) == names(&before) && now.iter().find(|r| r.0 == *name).is_some_and(|r| longer(at, &r.2, 2));
                 add(if ok { "more rows: the regions are the same, the table two rows longer" } else { "more rows: OTHER REGIONS afterwards" }, if ok { None } else { said().map(|s| format!("{s} ({at}): {}", other(&before, &now))) });
                 // And back.
-                let back = store::write_frame(&dir, name, &df).and_then(|_| store::run(&dir)).and_then(|_| store::read_workbook(&dir)).map(|x| held(&x.0));
+                let back = store::write_frame(&dir, name, &df).and_then(|_| ran(&dir, &fresh_files)).and_then(|_| store::read_workbook(&dir)).map(|x| held(&x.0));
                 match back {
                     Ok(end) if end == start => add("and back: the workbook as it was", None),
                     Ok(end) => {
@@ -140,7 +150,7 @@ fn main() {
                 // A row less.
                 if df.height >= 2 {
                     let before = regions(&dir);
-                    match store::write_frame(&dir, name, &rows(&df, df.height - 1)).and_then(|_| store::run(&dir)) {
+                    match store::write_frame(&dir, name, &rows(&df, df.height - 1)).and_then(|_| ran(&dir, &fresh_files)) {
                         Err(why) => add("a row less: not written", Some(format!("{} {name}: {why}", path.display()))),
                         Ok(_) => {
                             let now = regions(&dir);
@@ -154,8 +164,18 @@ fn main() {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
+    let fresh = fresh_files.load(std::sync::atomic::Ordering::Relaxed);
+    count.insert("runs that wrote the workbook afresh (not onto its old file)".into(), fresh);
     for (what, n) in &count {
         println!("{n:>7}  {what}");
+    }
+    // `TSV=FILE`: the counts as lines of number and what, for measure/ (tools/measure.sh).
+    if let Ok(file) = std::env::var("TSV") {
+        let mut out = format!("# shape_check {}\n", args.join(" "));
+        for (what, n) in &count {
+            out += &format!("{n}\t{what}\n");
+        }
+        std::fs::write(&file, out).expect("TSV file");
     }
     for e in &examples {
         println!("{e}");

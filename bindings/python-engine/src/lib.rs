@@ -501,6 +501,38 @@ impl Book {
     }
 }
 
+/// Who changes a store from Python: the person at this machine.
+fn by() -> String {
+    format!("{} (Python)", xl_engine::store::user()).trim().to_string()
+}
+
+/// A change of a store through the engine's one door: held alone, refused if the store
+/// is not at `seen`, kept as a step of its history and signed.
+fn changing<T>(dir: &str, seen: Option<u64>, what: &str, f: impl FnOnce(&std::path::Path) -> Result<T, String>) -> Result<T, String> {
+    let dir = std::path::Path::new(dir);
+    xl_engine::store::changed(dir, &by(), seen, what, || f(dir))
+}
+
+/// A reading of a store: it waits while another program changes the store.
+fn reading<T>(dir: &str, f: impl FnOnce(&std::path::Path) -> Result<T, String>) -> Result<T, String> {
+    let dir = std::path::Path::new(dir);
+    xl_engine::store::guarded(dir, xl_engine::store::Access::Read, "", None, || f(dir))
+}
+
+/// Give a column or cell of a store's model its logic (`None`: plain data again); `run`
+/// takes it into the workbook.
+#[pyfunction]
+#[pyo3(signature = (dir, region, name, logic, seen=None))]
+fn store_set_logic(py: Python<'_>, dir: &str, region: &str, name: &str, logic: Option<&str>, seen: Option<u64>) -> PyResult<()> {
+    py.detach(|| changing(dir, seen, &format!("logic of {region}[{name}]"), |d| xl_engine::store::set_model_logic(d, region, name, logic))).map_err(PyValueError::new_err)
+}
+
+/// How often a store has changed: who holds another number has not seen it as it is.
+#[pyfunction]
+fn store_version(dir: &str) -> u64 {
+    xl_engine::store::version(std::path::Path::new(dir))
+}
+
 /// Make a store (see `xl_engine::store`) in a directory from a workbook file; returns
 /// the regions and their rows.
 #[pyfunction]
@@ -516,56 +548,61 @@ fn store_create(py: Python<'_>, dir: &str, data: &[u8]) -> PyResult<Vec<(String,
 /// regions and rows, logic changed).
 #[pyfunction]
 #[allow(clippy::type_complexity)]
-fn store_run(py: Python<'_>, dir: &str) -> PyResult<(u64, u64, Vec<(String, u64)>, Vec<(String, usize)>, Vec<(String, String)>)> {
-    let r = py.detach(|| xl_engine::store::run(&*engine::backend(), std::path::Path::new(dir))).map_err(PyValueError::new_err)?;
+#[pyo3(signature = (dir, seen=None))]
+fn store_run(py: Python<'_>, dir: &str, seen: Option<u64>) -> PyResult<(u64, u64, Vec<(String, u64)>, Vec<(String, usize)>, Vec<(String, String)>)> {
+    let r = py.detach(|| changing(dir, seen, "run", |d| xl_engine::store::run(&*engine::backend(), d))).map_err(PyValueError::new_err)?;
     Ok((r.formula_cells, r.computed, r.not_computed, r.regions, r.logic_changed))
 }
 
 /// The frame of a region of a store (single cells: a row per cell).
 #[pyfunction]
 fn store_read(py: Python<'_>, dir: &str, name: &str) -> PyResult<Frame> {
-    Ok(Frame { df: py.detach(|| xl_engine::store::read_region(&*engine::backend(), std::path::Path::new(dir), name)).map_err(PyValueError::new_err)? })
+    Ok(Frame { df: py.detach(|| reading(dir, |d| xl_engine::store::read_region(&*engine::backend(), d, name))).map_err(PyValueError::new_err)? })
 }
 
 /// The frame of a region of a store with single cells as one row, a column per cell.
 #[pyfunction]
 fn store_read_wide(py: Python<'_>, dir: &str, name: &str) -> PyResult<Frame> {
-    Ok(Frame { df: py.detach(|| xl_engine::store::read_wide(&*engine::backend(), std::path::Path::new(dir), name)).map_err(PyValueError::new_err)? })
+    Ok(Frame { df: py.detach(|| reading(dir, |d| xl_engine::store::read_wide(&*engine::backend(), d, name))).map_err(PyValueError::new_err)? })
 }
 
 /// Replace the frame of a region of a store.
 #[pyfunction]
-fn store_write(py: Python<'_>, dir: &str, name: &str, frame: &Bound<'_, PyAny>) -> PyResult<()> {
+#[pyo3(signature = (dir, name, frame, seen=None))]
+fn store_write(py: Python<'_>, dir: &str, name: &str, frame: &Bound<'_, PyAny>, seen: Option<u64>) -> PyResult<()> {
     let df = frame_from_py(frame)?;
-    py.detach(|| xl_engine::store::write_frame(&*engine::backend(), std::path::Path::new(dir), name, &df)).map_err(PyValueError::new_err)
+    py.detach(|| changing(dir, seen, &format!("data of {name}"), |d| xl_engine::store::write_frame(&*engine::backend(), d, name, &df))).map_err(PyValueError::new_err)
 }
 
 /// Add a sheet to a store's workbook as a copy of another; the regions of the new sheet.
 #[pyfunction]
-fn store_add_sheet(py: Python<'_>, dir: &str, like: &str, name: &str) -> PyResult<Vec<String>> {
-    py.detach(|| xl_engine::store::add_sheet(&*engine::backend(), std::path::Path::new(dir), like, name)).map_err(PyValueError::new_err)
+#[pyo3(signature = (dir, like, name, seen=None))]
+fn store_add_sheet(py: Python<'_>, dir: &str, like: &str, name: &str, seen: Option<u64>) -> PyResult<Vec<String>> {
+    py.detach(|| changing(dir, seen, &format!("sheet {name}"), |d| xl_engine::store::add_sheet(&*engine::backend(), d, like, name))).map_err(PyValueError::new_err)
 }
 
 /// Change rows of a region of a store, or of a directory of Parquet files with notes: a
 /// patch as JSON (see `xl_engine::view::patched`); the rows the region has afterwards.
 #[pyfunction]
-fn store_patch(py: Python<'_>, dir: &str, name: &str, patch: &str) -> PyResult<usize> {
+#[pyo3(signature = (dir, name, patch, seen=None))]
+fn store_patch(py: Python<'_>, dir: &str, name: &str, patch: &str, seen: Option<u64>) -> PyResult<usize> {
     let patch: serde_json::Value = serde_json::from_str(patch).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    py.detach(|| xl_engine::store::patch(&*engine::backend(), std::path::Path::new(dir), name, &patch)).map_err(PyValueError::new_err)
+    py.detach(|| changing(dir, seen, &format!("rows of {name}"), |d| xl_engine::store::patch(&*engine::backend(), d, name, &patch))).map_err(PyValueError::new_err)
 }
 
 /// The tables of a store, or of a directory of Parquet files, as their notes describe
 /// them (see `xl_engine::store::tables`), as JSON.
 #[pyfunction]
 fn store_tables(py: Python<'_>, dir: &str) -> PyResult<String> {
-    py.detach(|| xl_engine::store::tables(&*engine::backend(), std::path::Path::new(dir))).map(|t| serde_json::Value::Array(t).to_string()).map_err(PyValueError::new_err)
+    py.detach(|| reading(dir, |d| xl_engine::store::tables(&*engine::backend(), d))).map(|t| serde_json::Value::Array(t).to_string()).map_err(PyValueError::new_err)
 }
 
 /// Give a region of a store another name and run the store; returns what `store_run` returns.
 #[pyfunction]
 #[allow(clippy::type_complexity)]
-fn store_rename_region(py: Python<'_>, dir: &str, region: &str, name: &str) -> PyResult<(u64, u64, Vec<(String, u64)>, Vec<(String, usize)>, Vec<(String, String)>)> {
-    let r = py.detach(|| xl_engine::store::rename_region(&*engine::backend(), std::path::Path::new(dir), region, name)).map_err(PyValueError::new_err)?;
+#[pyo3(signature = (dir, region, name, seen=None))]
+fn store_rename_region(py: Python<'_>, dir: &str, region: &str, name: &str, seen: Option<u64>) -> PyResult<(u64, u64, Vec<(String, u64)>, Vec<(String, usize)>, Vec<(String, String)>)> {
+    let r = py.detach(|| changing(dir, seen, &format!("name of {region}"), |d| xl_engine::store::rename_region(&*engine::backend(), d, region, name))).map_err(PyValueError::new_err)?;
     Ok((r.formula_cells, r.computed, r.not_computed, r.regions, r.logic_changed))
 }
 
@@ -577,17 +614,21 @@ fn store_remember(dir: &str, what: &str) -> PyResult<()> {
 
 /// Bring back the state before the last change kept; what was undone, or `None`.
 #[pyfunction]
-fn store_undo(dir: &str) -> PyResult<Option<String>> {
-    xl_engine::store::undo(std::path::Path::new(dir)).map_err(PyValueError::new_err)
+#[pyo3(signature = (dir, seen=None))]
+fn store_undo(dir: &str, seen: Option<u64>) -> PyResult<Option<String>> {
+    let d = std::path::Path::new(dir);
+    xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), seen, || xl_engine::store::undo(d)).map_err(PyValueError::new_err)
 }
 
 /// Set cells of a store's workbook as typed into them (`[[sheet, address, input], …]` as
 /// JSON) and run the store; returns what `store_run` returns.
 #[pyfunction]
 #[allow(clippy::type_complexity)]
-fn store_set_cells(py: Python<'_>, dir: &str, cells: &str) -> PyResult<(u64, u64, Vec<(String, u64)>, Vec<(String, usize)>, Vec<(String, String)>)> {
+#[pyo3(signature = (dir, cells, seen=None))]
+fn store_set_cells(py: Python<'_>, dir: &str, cells: &str, seen: Option<u64>) -> PyResult<(u64, u64, Vec<(String, u64)>, Vec<(String, usize)>, Vec<(String, String)>)> {
     let cells: Vec<(String, String, serde_json::Value)> = serde_json::from_str(cells).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    let r = py.detach(|| xl_engine::store::set_cells(&*engine::backend(), std::path::Path::new(dir), &cells)).map_err(PyValueError::new_err)?;
+    let sheet = cells.first().map(|c| c.0.clone()).unwrap_or_default();
+    let r = py.detach(|| changing(dir, seen, &format!("cells of {sheet}"), |d| xl_engine::store::set_cells(&*engine::backend(), d, &cells))).map_err(PyValueError::new_err)?;
     Ok((r.formula_cells, r.computed, r.not_computed, r.regions, r.logic_changed))
 }
 
@@ -600,17 +641,19 @@ fn recalculated(r: xl_engine::plans::Recalculation) -> Recalculated {
 /// Calculate the data of a store again from the notes of its Parquet files, without the
 /// workbook (see `xl_engine::store::recalculate`); returns (done, kept, from kept).
 #[pyfunction]
-fn store_recalculate(py: Python<'_>, dir: &str) -> PyResult<Recalculated> {
-    py.detach(|| xl_engine::store::recalculate(&*engine::backend(), std::path::Path::new(dir))).map(recalculated).map_err(PyValueError::new_err)
+#[pyo3(signature = (dir, seen=None))]
+fn store_recalculate(py: Python<'_>, dir: &str, seen: Option<u64>) -> PyResult<Recalculated> {
+    py.detach(|| changing(dir, seen, "recalculate", |d| xl_engine::store::recalculate(&*engine::backend(), d))).map(recalculated).map_err(PyValueError::new_err)
 }
 
 /// A change of tables without a workbook (see `xl_engine::tables::call`): its name and
 /// its arguments as JSON; returns (done, kept, from kept).
 #[pyfunction]
-fn store_change(py: Python<'_>, dir: &str, op: &str, args: &str) -> PyResult<Recalculated> {
+#[pyo3(signature = (dir, op, args, seen=None))]
+fn store_change(py: Python<'_>, dir: &str, op: &str, args: &str, seen: Option<u64>) -> PyResult<Recalculated> {
     py.detach(|| {
         let args: serde_json::Value = serde_json::from_str(args).map_err(|e| format!("the arguments are not JSON: {e}"))?;
-        xl_engine::tables::call(&*engine::backend(), std::path::Path::new(dir), op, &args)
+        changing(dir, seen, op, |d| xl_engine::tables::call(&*engine::backend(), d, op, &args))
     })
     .map(recalculated)
     .map_err(PyValueError::new_err)
@@ -688,6 +731,8 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(store_rename_region, m)?)?;
     m.add_function(wrap_pyfunction!(store_tables, m)?)?;
     m.add_function(wrap_pyfunction!(store_remember, m)?)?;
+    m.add_function(wrap_pyfunction!(store_version, m)?)?;
+    m.add_function(wrap_pyfunction!(store_set_logic, m)?)?;
     m.add_function(wrap_pyfunction!(store_undo, m)?)?;
     m.add_function(wrap_pyfunction!(store_set_cells, m)?)?;
     m.add_function(wrap_pyfunction!(store_write, m)?)?;

@@ -175,11 +175,38 @@ Programms; zum Bauen des Servers braucht es kein Dart (die gebaute App liegt in 
 abgeschotteten Rahmen ohne eigenen Netzzugang. Die Desktop-App fragt beim ersten Start nach einem Arbeitsordner
 (»Ordner …« wechselt ihn); was sie exportiert, zeigt sie im Finder oder Explorer.
 
-Die App ist ein Blatt: Das Raster der Daten ist die App. Der Kopf ist eine Zeile (die grüne Titelleiste): links der
-Datensatz und das Befehlsfeld, rechts Rückgängig und Wiederholen, »Spalte« und »Verlauf« (was neben den Daten
-erscheint), »Formeln« (alle berechneten Spalten und Zellen auf einen Blick) und, wo es eine Mappe gibt, »Mappe«
-(ansehen, rechnen, zurück nach Excel, als Programm, ohne Mappe weiter). Was man so aufruft, hat links im Kopf den
-Rückweg »← Daten«. In einem schmalen Fenster bricht der Kopf in eine zweite Zeile um. Unten steht eine Statusleiste
+Die App ist für Excel-Nutzer gebaut und ist ein Blatt: Das Raster der Daten ist die App. Der Kopf ist eine Zeile
+(die grüne Titelleiste): links der Datensatz, das Befehlsfeld, »Start« (alles, was im Ordner liegt) und, wo es eine
+Mappe gibt, der Schalter »Daten | Mappe« – er sagt, wo man ist: bei den Tabellen, an denen man arbeitet, oder bei den
+Blättern, wie Excel sie zeigt (dort steht zusätzlich die Plakette »Excel-Mappe«). Rechts stehen Rückgängig und
+Wiederholen, »Spalte« und »Verlauf« (was neben den Daten erscheint), »Formeln« (alle berechneten Spalten und Zellen
+auf einen Blick) und, wo es eine Mappe gibt, »Programm« (die Formeln als Python-Projekt auf Polars) und »Excel«
+(zurück nach Excel, Mappe rechnen, ohne Mappe weiter).
+
+**Eine Mappe öffnen und mit ihr arbeiten.** Die Startseite zeigt in einer Liste, was im Arbeitsordner liegt, und zu
+jedem den Stand: »noch nicht geöffnet«, »geöffnet«, »geöffnet, arbeitet ohne die Mappe«, »nur Daten, ohne Mappe«.
+»öffnen« liest die Mappe; der Name führt später dorthin zurück, wo man war; »neu einlesen …« fragt, bevor es ersetzt,
+was hier geändert wurde. Über den Daten einer Mappe steht eine Zeile, bis man sie schließt: »Aus sales-plan.xlsx:
+2 Tabellen. 6 von 6 Formeln laufen in Polars (100 %).« Braucht eine Formel die Mappe, steht das dort, und »zeigen«
+springt zu ihr und nennt den Grund. Wie in Excel rechnet nach einer Änderung alles sofort mit, auch was nur die Mappe
+rechnet (die Änderung und das Rechnen sind ein Schritt für »Rückgängig«). Braucht eine Mappe dafür länger als
+zweieinhalb Sekunden, rechnet sie von da an erst auf »Mappe rechnen«; bis dahin stehen die betroffenen Werte kursiv
+und grau da, und im Kopf steht »Mappe nicht aktuell«.
+
+**Ohne Maus.** Im Raster wandern Pfeile, Tab und Enter von Zelle zu Zelle, wie in Excel; Escape verlässt das
+Raster, F6 geht von Teil zu Teil (Befehlsfeld, Raster, Reiter). Umschalt+F10 oder die Menütaste öffnet das Menü der
+gewählten Zelle, Alt+Pfeil unten das ihrer Spalte; im Menü gehen die Pfeile durch die Zeilen, Pfeil rechts öffnet ein
+Untermenü, Escape schließt es. Was gelungen ist, steht in der Statuszeile; nur ein Fehler erscheint zusätzlich als
+Meldung über der Seite, und nur der letzte. Beides wird Screenreadern angesagt (im Browser; Raster, Menüs und Reiter
+tragen dort ihre Rollen). Die Farben haben in beiden Schemata den Kontrast, den WCAG 2.1 AA verlangt; ein Test
+rechnet das für die Farbliste nach.
+
+**Von der Mappe zu Polars.** Wie weit eine Mappe überführt ist, sagt überall derselbe Satz: »3 von 4 Formeln laufen
+in Polars (75 %); eine braucht die Mappe«. Er steht in der Zeile über den Daten, über der Liste unter
+»Formeln« und über dem Programm. Eine Formel trägt entsprechend die Plakette »in Polars« oder »braucht die Mappe«
+(mit dem Grund, wenn man darauf zeigt). In der Formelzeile zeigt »als Polars« unter der Excel-Formel, wie Polars sie
+schreibt: derselbe Text, der im Programm steht. Das Programm nennt die Tabellen so, wie der Datensatz sie nennt; ist
+es älter als die Daten (eine Tabelle heißt inzwischen anders), sagt es das und lässt sich neu erzeugen. In einem schmalen Fenster bricht der Kopf in eine zweite Zeile um. Unten steht eine Statusleiste
 mit der letzten Meldung. Ist das System dunkel
 eingestellt, ist es die App auch (im Chat folgt sie dem Chat).
 
@@ -219,9 +246,28 @@ Bedingungen mit »und«: `>= 2 und < 5`.
 **Verlauf.** Der Knopf zeigt neben den Daten die Änderungen bisher, die letzte oben; darüber, was zurückgenommen
 wurde. Ein Klick auf eine Änderung zeigt den Stand danach, nur zum Ansehen: geänderte Zellen sind hinterlegt, der
 Wert davor steht im Hinweis der Zelle; je Tabelle steht, was sich getan hat (Zellen, Zeilen, Spalten). »Zu diesem
-Stand zurück« nimmt zurück, was danach kam; »Wiederholen« holt es wieder.
+Stand zurück« nimmt zurück, was danach kam; »Wiederholen« holt es wieder. Bei jeder Änderung steht, wann sie gemacht
+wurde und von wem.
 
-Die Excel-Dateien des Arbeitsordners; »überführen« legt den Speicher `<Datei>.store` an und rechnet ihn
+**Neue Zahlen aus einer Datei.** Kommt jeden Monat eine neue Datei, die gebaut ist wie die Mappe, übernimmt
+»Daten aus … übernehmen …« (Menü »Excel«) ihre Zeilen in die Tabellen hier; am Start tut »Daten aktualisieren …«
+dasselbe mit der Datei, aus der die Daten stammen, wenn sie im Ordner ersetzt wurde. Formeln, Namen, Typen,
+Einzelwerte und alles andere, was hier geändert wurde, bleiben; aus der Datei kommt nur, was eingetippt ist, was
+berechnet ist, rechnet hier. Vorher steht, was geschieht (»Sales: 120 → 134 Zeilen«), und welche Tabellen und Spalten
+nicht übernommen werden. Eine Excel-Datei gibt ihre Tabellen (die gleichnamige, sonst die einzige mit den Spalten),
+eine CSV-Datei eine. Fehlt der Datei eine Spalte, wird nichts geändert und die Spalte genannt. »neu einlesen …«
+dagegen ersetzt alles durch den Inhalt der Datei.
+
+**Mehrere an denselben Daten.** Arbeiten mehrere an einem Ordner (zwei Browser an einem Server, die App und ein Agent,
+zwei Programme auf demselben Rechner), sieht jeder nach wenigen Sekunden, was der andere geändert hat, mit einer
+Meldung »Von Anna geändert: …«. Wer etwas ändert, bevor seine Anzeige den neuen Stand hat, wird abgewiesen
+(»Nicht geändert: Anna hat inzwischen etwas geändert«), sieht den neuen Stand und macht die Änderung noch einmal:
+So trifft eine Eingabe nie eine Zeile, die inzwischen eine andere ist. An einem Server für mehrere (`--http`) fragt
+die Seite einmal nach dem Namen und merkt ihn sich im Browser; sonst gilt der Name des Benutzers am Rechner, bei den
+Werkzeugen eines Agenten »Agent«. Der Name ist eine Angabe, kein Nachweis: Wer die Adresse des Servers kennt, kann
+jeden Namen nennen.
+
+Die Dateien und Datensätze des Arbeitsordners; »öffnen« legt den Speicher `<Datei>.store` an und rechnet ihn
 einmal. »Mappe hinzufügen« lädt eine Datei in den Arbeitsordner. Oben wählt man den Datensatz; im Browser hat jede
 Ansicht eine Adresse der Form `#/<Datensatz>/<Ebene>/<Tabelle oder Blatt>`, die sich als Lesezeichen oder Verweis eignet.
 
@@ -237,7 +283,7 @@ wie die Blätter in Excel.
   bis hier fixieren, Spalte links oder rechts einfügen, umbenennen, Typ, in Daten umwandeln, nach links oder rechts,
   löschen. An Zeile und Zelle: Zeile darüber oder darunter einfügen, verdoppeln, löschen. Am Reiter einer Tabelle:
   umbenennen, löschen. Ein Klick auf den Typ im Spaltenkopf bietet die üblichen Typen zur Wahl (»anderer Typ …«
-  nimmt jeden Polars-Typ).
+  nimmt jeden Polars-Typ), dazu »Auswahl aus den Werten, die jetzt darin stehen (Enum)«.
 - **Namen.** Ein Klick auf einen Spaltenkopf wählt die Spalte, ein Doppelklick tippt ihren Namen neu; so auch bei
   den Reitern der Tabellen. Formeln, die Spalte oder Tabelle nennen, werden mitgeschrieben. `+` neben den Reitern
   legt eine Tabelle an.
@@ -292,7 +338,9 @@ Reiter am unteren Rand. Farbige Rahmen sind die erkannten Regionen (blau Tabelle
 ein Klick auf den Namen führt in die Daten. Eine angeklickte Zelle steht mit ihrer Adresse im Namensfeld, Wert oder
 Formel neben ƒx, und lässt sich dort überschreiben; danach wird die Mappe gerechnet und neu gelesen.
 
-**Daten ohne Mappe.** »Ohne Mappe weiter …« (oben rechts) löst den Datensatz von seiner Mappe: Von da an sind die
+**Daten ohne Mappe.** »Ohne Mappe weiter …« (in der Zeile über den Daten und unter »Excel«) sagt zuerst, was aus den
+Formeln wird (»Alle 6 Formeln rechnen danach hier weiter« oder welche ihren Wert behalten), und löst dann den
+Datensatz von seiner Mappe; er bleibt auf der Startseite bei seiner Mappe zu finden. Von da an sind die
 Parquet-Dateien mit ihren Notizen das Dokument. Jede berechnete Spalte und Zelle behält ihre Formel, geschrieben mit
 Namen statt Adressen, und wird für die Daten allein neu übersetzt; was sich nicht übersetzen lässt, behält seine
 Werte und sagt warum. Danach, und in einem Datensatz, der nie eine Mappe hatte (»Neuer Datensatz …« auf der
@@ -336,9 +384,23 @@ Quelle, mit einer anderen Tabelle verbunden, gefiltert, gruppiert. Ändert sich 
 **Alle Polars-Datentypen.** Eine Spalte kann jeden Typ von Polars haben; im Spaltenkopf steht er, wie Polars ihn
 nennt: `Int8` bis `Int128`, `UInt8` bis `UInt64`, `Float32`, `Float64`, `Decimal(10, 2)`, `Boolean`, `String`,
 `Binary`, `Date`, `Time`, `Datetime(us, Europe/Berlin)`, `Duration(ns)`, `Categorical`, `Enum(a, b)`, `List(Int64)`,
-`Array(Float64, 3)`, `Struct(x: Float64, y: Float64)`. In der Zelle stehen Dezimalzahlen genau, Bytes hexadezimal,
-Listen, Arrays und Structs als JSON (`["a", "b"]`, `{"x": 1, "y": 2}`), Zeiten einer Spalte mit Zeitzone als
-Ortszeit. Was man eintippt, wird als Wert des Typs geprüft: Eine Zahl, die nicht hineinpasst, ein Text, der keine
+`Array(Float64, 3)`, `Struct(x: Float64, y: Float64)`. Wo der Typ lang ist, steht er im Kopf kurz (`Enum · 4 Werte`,
+`Struct · 2 Felder`); wer auf den Kopf zeigt oder die Karte »Spalte« öffnet, liest die Werte der Auswahl und die
+Felder. In der Zelle stehen Dezimalzahlen genau, Bytes hexadezimal, Zeiten einer Spalte mit Zeitzone als Ortszeit.
+Listen und Structs zeigen, was sie enthalten (`a · b`, `x 1 · y 2`); getippt werden sie als JSON (`["a", "b"]`,
+`{"x": 1, "y": 2}`), und so stehen sie beim Ändern im Feld. Im Menü einer Struct-Spalte legt »Felder als Spalten«
+je Feld eine berechnete Spalte an (`pl.col("p").struct.field("x")`), bei einer Liste »Anzahl der Elemente als
+Spalte«: Damit lässt sich filtern, sortieren und rechnen.
+
+Eine Liste von Structs ist eine Tabelle in der Zelle (das, was in Polars ein DataFrame ist): Die Zelle sagt, wie
+viele Zeilen sie hat (`3 Zeilen: artikel Schraube, menge 100 …`), und wer sie anklickt, sieht ihre Zeilen als
+Tabelle über dem Raster, die Felder als Spalten. Geändert wird sie als JSON in der Zelle.
+
+Eine Spalte mit Auswahl (Enum) nimmt nur ihre Werte: Beim Tippen werden sie vorgeschlagen, der Anfang genügt (`sü`
+wird `Süd`), die rechte Maustaste auf der Zelle bietet sie unter »… setzen« an, und die Karte »Spalte« zeigt sie in
+ihrer Reihenfolge, auch die, die keine Zeile hat. Ein Datum tippt man `31.1.2026` oder `2026-01-31` (mit Uhrzeit
+`31.1.2026 12:30`); was kein Datum, keine Uhrzeit oder keine Dauer ist, wird abgelehnt und nicht als leere Zelle
+geschrieben. Was man eintippt, wird als Wert des Typs geprüft: Eine Zahl, die nicht hineinpasst, ein Text, der keine
 Kategorie des Enums oder kein JSON der Form ist, wird mit Zeile und Grund abgelehnt, und nichts ändert sich.
 Unveränderte Spalten bleiben beim Schreiben bis zur letzten Stelle, wie sie waren (Nanosekunden, Dezimalstellen).
 »Typ« im Menü einer Datenspalte wandelt ihre Werte in einen anderen Typ. Parquet-Dateien anderer Programme lassen sich
@@ -365,8 +427,8 @@ Grenzen: Ein Polars-Ausdruck liest nur die eigene Tabelle. Dezimalzahlen, Katego
 Excel-Formel Text. Eine Zeile mit eigener Formel, die in einer anderen Tabelle nachschlägt, wird beim Ablösen ein
 fester Wert. Parquet-Dateien mit LZ4 liest die Fassung ohne Server nicht (zstd, snappy, gzip, brotli schon).
 
-**Oben rechts.** »Mappe nicht aktuell« heißt: Daten oder Logik sind geändert, die Mappe ist noch auf dem alten
-Stand. »Mappe rechnen« trägt beides ein und rechnet wie Excel. »Rückgängig« nimmt die letzte Änderung zurück,
+**Oben rechts.** »Mappe nicht aktuell« (nur bei Mappen, die lange rechnen) heißt: Die Daten sind geändert, und was
+nur die Mappe rechnet, ist noch auf dem alten Stand. »Mappe rechnen« trägt beides ein und rechnet wie Excel. »Rückgängig« nimmt die letzte Änderung zurück,
 »Wiederholen« holt sie wieder (bis zur nächsten neuen Änderung). Die letzten 200 Stände werden gehalten; jeder teilt
 die Dateien, die sich nicht geändert haben, mit dem Datensatz, statt sie zu kopieren. »Zurück nach Excel« schreibt die Mappe als `<Name>.new.xlsx` in den Arbeitsordner und
 lädt sie herunter; vorher wird gerechnet, falls nötig.
@@ -540,11 +602,30 @@ Ein Ordner mit Parquet-Dateien, die ihre Notizen tragen (zum Beispiel `data/` ei
 ist für sich benutzbar: Tabellen beschreiben, lesen, Zeilen ändern, neu rechnen, als CSV oder Parquet ausgeben. Was die
 Mappe braucht (Logik ändern, `run`, Blätter ansehen, zurück nach Excel), sagt das und tut nichts.
 
+**Das Format.** Was andere Programme vom Ordner erwarten dürfen, beschreibt `docs/FORMAT.md` (»Format 1«): wo die
+Tabellen liegen (`data/*.parquet` bei einem Speicher aus einer Mappe, sonst `*.parquet` im Ordner selbst), was die
+Notiz einer Datei sagt, was privat ist (`.undo/`; nie den Ordner rekursiv lesen). `xl-mcp check ORDNER` prüft einen
+Ordner dagegen und endet mit `format 1: yes` oder sagt, was nicht stimmt. Spätere Fassungen fügen nur Schlüssel hinzu;
+ein Speicher, den der Stand `1067b71` geschrieben hat, wird gelesen und bearbeitet (Test mit `tests/stores-1067b71`).
+
 ### Rückgängig
 
-Jede Änderung über die App, über die MCP-Werkzeuge oder über `store.patch` und `store.set_cells` hält vorher den
-Stand des Speichers fest (im Ordner `.undo`, die letzten 20). `undo` stellt ihn wieder her. Eine Änderung, die
-scheitert, lässt den Speicher, wie er war.
+Jede Änderung eines Speichers geht durch eine Tür im Rechenkern, gleich wer sie macht (die App, ein Agent über MCP,
+das Python-Paket, mit eingebautem Rechenkern oder mit dem als WebAssembly): Sie hält vorher den Stand fest (im Ordner
+`.undo`, die letzten 200, mit Zeit und Namen; aus Python »<Benutzer> (Python)«), und `undo` stellt ihn wieder her.
+Eine Änderung, die scheitert, lässt nichts zurück: keinen Schritt, nichts zum Wiederholen, denselben Stand. Wer
+ändert, hat den Speicher für sich (eine Sperre des Betriebssystems auf `.undo/.lock`, unter WebAssembly hält sie das
+Python-Paket); wer nur liest, wartet nur auf eine Änderung. Wartet ein Aufruf länger als 30 s (`XL_LOCK_WAIT`), sagt
+er, wer den Speicher hält. Ein Ordner, der sich nicht schreiben lässt, wird ohne Sperre gelesen; ändern lässt er sich
+nicht. Eine Änderung, die einen älteren Stand meint als den des Speichers, wird abgewiesen; das Python-Paket merkt
+sich dazu den Stand, den es zuletzt gelesen oder selbst gemacht hat (`store.reload()` nimmt den neuen). Dieselbe Datei
+noch einmal zu öffnen ist selbst ein Schritt: Der Verlauf bleibt, und `undo` holt den Stand davor zurück.
+
+Der Verlauf schützt sich vor Programmen, die eine Datei der Daten an Ort und Stelle überschreiben: Wo das Dateisystem
+Kopien teilt (APFS auf dem Mac, Btrfs, XFS), ist jeder festgehaltene Stand eine solche Kopie und bleibt, was er war.
+Sonst teilt er sich die Dateien mit dem Speicher, und `undo` sagt, wenn ein Programm in eine von ihnen geschrieben
+hat, statt einen beschädigten Stand zurückzuholen. Im Browser ohne Server ändert ein Reiter einen Ordner; ein
+zweiter Reiter auf demselben Ordner zeigt ihn nur.
 
 ### `recalculate` und `run`
 
@@ -557,6 +638,31 @@ scheitert, lässt den Speicher, wie er war.
 | Schreibt | die Parquet-Dateien | Parquet, `model.json`, `workbook.xlsx` |
 
 `recalculate` ist für die Anwendung, die ohne Mappe läuft. `run` ist die Abstimmung mit der Mappe.
+
+**Nachschlagen rechnet mit.** Eine Formel, die in einer Tabelle nachschlägt oder über sie zählt (`VLOOKUP`,
+`INDEX`/`MATCH`, `SUMIF`), hat einen Plan, der Werte der Daten festhält; er gilt nur für die Daten, aus denen er
+gemacht wurde. Nach jedem `run` (und beim Öffnen einer gerechneten Mappe) bekommt eine solche Formel den Plan, den sie
+ohne Mappe hätte, wenn er genau die Werte der Mappe ergibt; `recalculate` macht ihn neu, sobald sich die
+festgehaltenen Daten ändern. So rechnet sie bei jeder Änderung sofort mit, und die Mappe wird nur noch für das
+gebraucht, was sonst nichts kann. Gilt der Plan für eine Zeile nicht (ein Suchschlüssel mit `*` oder `?`), wird die
+Spalte nicht gerechnet und der Grund genannt. Gemessen an einer Mappe mit 500 000 Zeilen, vier berechneten Spalten,
+einem `VLOOKUP` und einem `SUMIF`: eine Änderung rechnet in 1 s statt in 75 s (100 000 Zeilen: 0,4 s statt 13 s). Das
+gilt für Formeln, die Tabellen und benannte Zellen lesen; am Enron-Korpus, wo Formeln meist lose Zellen und
+definierte Namen lesen, ändert es fast nichts (20 von 90 795 Zellen mehr, keine abweichend).
+
+**Ein Plan nur, wo er stimmt.** Ein Plan tritt an die Stelle der Werte der Mappe nur, wo er auf den Daten von jetzt
+genau ihre Werte ergibt; das wird im Speicher geprüft, die Dateien bekommen erst danach, was gilt. Das gilt beim
+Anheben nach `run` und beim Ablösen; steht die Mappe dabei hinter den Daten zurück, wird sie vorher gerechnet. Eine
+Formel, die noch Zellen nach Adresse liest (`C7`, `E15:E17`, `Tabelle!B3`), bekommt keinen Plan, ebenso einer, der Werte
+der Daten festhielte, ohne zu sagen, welche. Ein `run` ohne Änderung schreibt keine Datei neu.
+
+**Große Mappen** (`tools/measure.sh big`, Werte in `measure/big_time-<Rechner>.tsv`; eine Tabelle mit neun Spalten,
+davon vier berechnet, mit SVERWEIS, dazu Summen je Region mit SUMMEWENN; gemessen auf einem MacBook mit M1 Max):
+öffnen 3,2 s bei 100 000 Zeilen und 18 s bei 500 000; eine Änderung mit Neuberechnung 0,3 s und 1,5 s; »Mappe rechnen«
+9,6 s und 55 s; der Server hält dabei bis zu 0,9 GB und 4,7 GB im Speicher. Langsam ist SUMMEWENN in jeder Zeile über
+die ganze Spalte (die Summe der eigenen Region neben jeder Zeile): Die Mappe rechnet das Zelle für Zelle, 8 s bei
+10 000 Zeilen, und die Zeit wächst mit dem Quadrat der Zeilen. Die App rechnet eine Mappe, die länger als 2,5 s
+braucht, nur auf Wunsch.
 
 ## 6. Python-Schnittstelle
 
@@ -744,16 +850,21 @@ Dateiserver kommt.
 
 `POST /api/<Geheimnis>/<Aufruf>` mit den Argumenten als JSON, Antwort JSON; bei einem Fehler Status 400 und
 `{"error": …}`. Im Betrieb `--app` ist das Geheimnis `local`. `store` ist der Name des Speichers im Arbeitsordner
-(`model.xlsx.store`) oder eines Ordners mit Parquet-Dateien.
+(`model.xlsx.store`) oder eines Ordners mit Parquet-Dateien. Jeder Aufruf, der etwas ändert, nimmt außerdem `by` (wer
+ändert; steht im Verlauf) und `seen` (die `version`, die der Rufende zuletzt gelesen hat): Ist der Speicher inzwischen
+ein anderer, scheitert der Aufruf mit `changed meanwhile by …` und ändert nichts.
 
 | Aufruf | Argumente | Antwort |
 |---|---|---|
 | `workspace` | – | `files` (Excel-Dateien, je mit `store` oder `null`), `stores` (je `name`, `workbook`) |
 | `open` | `file` | legt den Speicher an: `store` |
-| `tables` | `store` | `tables` (wie `store.tables`), `stacks`, `workbook`, `pending`, `undo`, `views` |
+| `tables` | `store` | `tables` (wie `store.tables`), `stacks`, `workbook`, `pending`, `undo`, `steps` (je Schritt `at`, `by`), `version`, `views` |
+| `state` | `store` | `version`, und von der letzten Änderung `what`, `by`, `at`: so fragt eine Seite, ob jemand anderes geändert hat |
 | `rows` | `store`, `region`, [`view`, `offset`, `limit`, `columns`, `summary`] | `total`, `all`, `index`, `rows`, `summary` |
 | `patch` | `store`, `region`, `patch`, [`then`] | `rows` und der Bericht dessen, was danach gerechnet hat |
 | `recalculate`, `run` | `store` | der Bericht |
+| `refresh` | `store`, `file`, [`then`] | die Zeilen einer gleich gebauten Datei (Excel, CSV) in den Tabellen des Speichers: `tables` (je `name`, `found`, `before`, `after`, `more` bzw. `missing`) und der Bericht |
+| `refresh_preview` | `store`, `file` | dasselbe, ohne etwas zu ändern |
 | `set_logic` | `store`, `region`, `name`, [`logic`] | prüft, setzt und rechnet |
 | `detach` | `store` | löst die Daten von der Mappe; `recalculate` |
 | `new_table`, `add_column`, `rename_column`, `move_column`, `rename_table`, `drop_column`, `drop_table` | wie die Werkzeuge gleichen Namens | Daten ohne Mappe |
@@ -893,12 +1004,18 @@ nicht. Die Übersetzung schreibt Ausnahmezeilen mit eigener Formel noch nicht au
 
 **Geprüft und nicht geprüft**
 
-- Geprüft: an 501 Mappen (Enron, LibreOffice-Testmappen) gegen die Rechnung der Mappe; Rückschreiben ohne geänderte
-  Zelle; ein Agentenlauf über MCP an zwei Mappen; Claude Desktop über MCP mit drei Aufgaben an zwei Mappen (alle
-  richtig gelöst, vor Kopfzeilen und Stapeln).
-- Rückweg bei geänderter Zeilenzahl, an denselben 501 Mappen (`shape_check`, bis zu drei Tabellen je Mappe, 743
-  Tabellen): zwei Zeilen mehr gehen bei 729 mit unverändertem Aufbau, 14 lehnt `run` ab; von den 729 kommen 728 nach dem
-  Wegnehmen der Zeilen Zelle für Zelle zur alten Mappe zurück; eine Zeile weniger geht bei 706 von 729, 23 lehnt `run` ab.
+- Gemessen und festgehalten (`tools/measure.sh`, Dateien in `measure/`, Stand 2026-12-06): an 501 Mappen des Korpus
+  (Enron jede 40., LibreOffice-Testmappen jede 3.) und 23 eigenen, mit Microsoft 365 gebauten und von Excel gerechneten
+  Mappen (`tests/m365`): Aus den Notizen gerechnet werden 83,4 % der berechneten Zellen, keine abweichend von der
+  Rechnung der Mappe. Der Rechenkern gegen die Werte, die Excel gespeichert hat: 402 Enron-Mappen und die 23 eigenen,
+  keine Zelle abweichend; von den 448 Formelzellen der eigenen Mappen rechnet er 120, nicht aber Formeln mit
+  Tabellenbezügen (`Orders[amount]`) und die neueren Funktionen (XVERWEIS, WENNS, LET …). Dazu Rückschreiben ohne
+  geänderte Zelle; ein Agentenlauf über MCP an zwei Mappen; Claude Desktop über MCP mit drei Aufgaben an zwei Mappen
+  (alle richtig gelöst, vor Kopfzeilen und Stapeln).
+- Rückweg bei geänderter Zeilenzahl, an denselben Mappen (`shape_check`, bis zu drei Tabellen je Mappe, 773
+  Tabellen): zwei Zeilen mehr gehen bei 759 mit unverändertem Aufbau, 14 lehnt `run` ab; von den 759 kommen 758 nach dem
+  Wegnehmen der Zeilen Zelle für Zelle zur alten Mappe zurück; eine Zeile weniger geht bei 736, 23 lehnt `run` ab. 66
+  Läufe mussten die Mappe neu schreiben statt auf die alte Datei (vor allem `.xls`).
 - In Excel geprüft (`tools/excel_shape.py`, eine gebaute Mappe mit Excel-Tabelle, Summe, bedingtem Format,
   Gültigkeitsregel, definiertem Namen): Die um drei Zeilen gewachsene Mappe öffnet ohne Reparatur, Excel rechnet
   dieselben Werte, Tabelle, Format, Regel und Name liegen richtig.

@@ -34,12 +34,79 @@ fn workbook(dir: &Path) -> Result<Arc<Workbook>, String> {
 }
 
 /// A change of a store: the state before it is kept (for `undo`) and comes back if the
-/// change fails.
+/// change fails, leaving nothing behind (see `store::step`).
 pub(crate) fn change<T>(dir: &Path, what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    store::remember(dir, what)?;
-    f().inspect_err(|_| {
-        let _ = store::undo(dir);
-    })
+    store::step(dir, what, f)
+}
+
+/// What a call does with its store.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Class {
+    /// Reads: others may read at the same time.
+    Read,
+    /// Changes the store as a step of its history: refused if `seen` is not the store's.
+    Change,
+    /// Needs the store alone without a step of its history: it works in the store's
+    /// scratch places (a preview, a try), or keeps what is no part of the history (the
+    /// views; refused like a change if `seen` is not the store's).
+    Alone,
+    /// Keeps how a table lies on a screen: no step, no `seen`.
+    Layout,
+    /// Has no store, or makes one.
+    Other,
+}
+
+/// Every call of the interface: what it does with its store, the tool an agent reaches it
+/// by over MCP (`app_call` reaches each), and the method of the Python facade
+/// (`xlcells.openpyxl.Store`) that does the same, or `-` with why not.
+pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
+    ("workspace", Class::Other, "list_workbooks", "- the folder: os.listdir"),
+    ("open", Class::Other, "open_workbook", "Workbook.to_store"),
+    ("tables", Class::Read, "describe", "tables"),
+    ("rows", Class::Read, "read_region", "read"),
+    ("profile", Class::Read, "app_call", "- read() and Polars"),
+    ("preview", Class::Alone, "app_call", "- set_formula on a copy"),
+    ("state", Class::Read, "app_call", "- the version: app_call"),
+    ("step", Class::Read, "app_call", "- the history: app_call"),
+    ("patch", Class::Change, "change_rows", "patch"),
+    ("recalculate", Class::Change, "recalculate", "recalculate"),
+    ("run", Class::Change, "run", "run"),
+    ("set_logic", Class::Change, "set_logic", "set_logic"),
+    ("rename", Class::Change, "rename_region", "rename"),
+    ("add_sheet", Class::Change, "add_sheet", "add_sheet"),
+    ("new_table", Class::Change, "new_table", "new_table"),
+    ("add_column", Class::Change, "add_column", "add_column"),
+    ("move_column", Class::Change, "move_column", "move_column"),
+    ("rename_table", Class::Change, "rename_table", "rename_table"),
+    ("derive", Class::Change, "derive_table", "derive"),
+    ("words", Class::Other, "app_call", "- the names of functions: app_call"),
+    ("set_type", Class::Change, "app_call", "set_type"),
+    ("rename_column", Class::Change, "rename_column", "rename_column"),
+    ("drop_column", Class::Change, "drop_column", "drop_column"),
+    ("drop_table", Class::Change, "drop_table", "drop_table"),
+    ("detach", Class::Change, "detach", "detach"),
+    ("refresh", Class::Change, "app_call", "- new data from a file: write() of its rows"),
+    ("refresh_preview", Class::Alone, "app_call", "- a preview: app_call"),
+    ("detach_preview", Class::Alone, "app_call", "- a preview: app_call"),
+    ("undo", Class::Alone, "undo", "undo"),
+    ("redo", Class::Alone, "app_call", "- redo: app_call"),
+    ("verify", Class::Read, "verify", "- Region.verify of the workbook"),
+    ("sheets", Class::Read, "describe", "workbook"),
+    ("cells", Class::Read, "read_range", "workbook"),
+    ("set_cells", Class::Change, "set_value", "set_cells"),
+    ("layout", Class::Layout, "app_call", "- how the app lays tables out"),
+    ("replace", Class::Change, "app_call", "- find and replace: patch"),
+    ("save_view", Class::Alone, "app_call", "- views of the app"),
+    ("export", Class::Alone, "export_region", "- read() and Polars, or the workbook file"),
+    ("polars", Class::Read, "polars_code", "- Workbook.to_polars_code"),
+    ("port", Class::Read, "app_call", "- the program's folder"),
+    ("export_port", Class::Alone, "export_port", "to_port"),
+    ("check_port", Class::Read, "app_call", "- check.py in the program's folder"),
+];
+
+/// What `op` does with its store (see [`OPS`]).
+pub(crate) fn class(op: &str) -> Class {
+    OPS.iter().find(|o| o.0 == op).map_or(Class::Other, |o| o.1)
 }
 
 fn run_report(r: &store::RunReport) -> J {
@@ -51,6 +118,7 @@ fn run_report(r: &store::RunReport) -> J {
         "logic_changed": r.logic_changed,
         "regions_gone": r.regions_gone,
         "regions_new": r.regions_new,
+        "kept_base": r.kept_base,
     })
 }
 
@@ -311,7 +379,7 @@ fn export(cfg: &Config, dir: &Path, args: &J) -> Result<J, String> {
         "workbook" => {
             workbook(dir)?;
             if store::pending(dir) {
-                out["run"] = run_report(&store::run(dir)?);
+                out["run"] = change(dir, "run", || store::run(dir)).map(|r| run_report(&r))?;
             }
             write(&std::fs::read(store::paths(dir).1).map_err(|e| e.to_string())?)?;
         }
@@ -330,8 +398,105 @@ fn export(cfg: &Config, dir: &Path, args: &J) -> Result<J, String> {
     Ok(out)
 }
 
+/// The rows of a file in the tables of a store that are built like the file's: what the
+/// store has become since it was opened (formulas changed, names, types, tables made from
+/// others) stays, the data is the file's. An Excel file gives its tables (one of the same
+/// name, else the only one with the columns), a CSV file one table. Only what is typed
+/// in comes from the file; what is calculated is calculated here. Says for each table
+/// of the store what became of it.
+fn refresh(cfg: &Config, dir: &Path, file: &str, then: Option<&str>) -> Result<J, String> {
+    let bytes = std::fs::read(cfg.place(file)?).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let mut found: Vec<(String, crate::engine::data::Frame)> = Vec::new();
+    if [".csv", ".tsv"].iter().any(|x| file.to_ascii_lowercase().ends_with(x)) {
+        let text = String::from_utf8(bytes).map_err(|_| format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)"))?;
+        found.push((String::new(), xl_engine::tables::from_csv(&text).map_err(|why| format!("{file}: {why}"))?));
+    } else {
+        let wb = xl_compat::read_any(bytes.clone()).map_err(|e| format!("{file}: {e}"))?;
+        let scratch = dir.join(".undo").join("file");
+        let _ = std::fs::remove_dir_all(&scratch);
+        let read = store::create(&scratch, &bytes, &wb, !xl_compat::is_xls(&bytes)).and_then(|_| {
+            let tables = store::tables(&scratch)?;
+            tables.iter().filter(|t| t["kind"] == "table").filter_map(|t| t["name"].as_str()).map(|n| Ok((n.to_string(), store::read_region(&scratch, n)?))).collect::<Result<Vec<_>, String>>()
+        });
+        let _ = std::fs::remove_dir_all(&scratch);
+        found = read?;
+    }
+    let (mut report, mut used) = (Vec::new(), Vec::new());
+    for t in store::tables(dir)?.iter().filter(|t| t["kind"] == "table" && t["derived"].is_null()) {
+        let name = t["name"].as_str().unwrap_or_default();
+        let typed: Vec<&str> = t["columns"].as_array().into_iter().flatten().filter(|c| c["logic"].is_null()).filter_map(|c| c["name"].as_str()).collect();
+        let lacks = |f: &crate::engine::data::Frame| typed.iter().filter(|c| f.column(c).is_none()).map(|c| c.to_string()).collect::<Vec<_>>();
+        let free = |k: &usize| !used.contains(k);
+        let alike: Vec<usize> = (0..found.len()).filter(free).filter(|k| lacks(&found[*k].1).is_empty()).collect();
+        let same = (0..found.len()).filter(free).find(|k| found[*k].0 == name);
+        // (A file with one table is meant as that table: what it lacks is said.)
+        let Some(k) = same.or(if alike.len() == 1 { Some(alike[0]) } else { None }).or(Some(0).filter(|k| found.len() == 1 && free(k))) else {
+            report.push(json!({ "name": name, "found": false }));
+            continue;
+        };
+        let (frame, missing) = (&found[k].1, lacks(&found[k].1));
+        if !missing.is_empty() {
+            report.push(json!({ "name": name, "found": true, "missing": missing }));
+            continue;
+        }
+        used.push(k);
+        let before = store::read_region(dir, name)?.height;
+        let columns = typed.iter().filter_map(|c| frame.column(c).cloned()).collect();
+        store::write_frame(dir, name, &crate::engine::data::Frame::new(frame.height, columns)?)?;
+        let more: Vec<&str> = frame.columns.iter().map(|c| c.name.as_str()).filter(|c| !t["columns"].as_array().into_iter().flatten().any(|o| o["name"] == *c)).collect();
+        report.push(json!({ "name": name, "found": true, "before": before, "after": frame.height, "more": more }));
+    }
+    if used.is_empty() {
+        let why: Vec<String> = report.iter().map(|r| match r["missing"].as_array() {
+            Some(m) => format!("{}: the file has no column {}", r["name"], m.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(", ")),
+            None => format!("{}: no table of the file has its columns", r["name"]),
+        }).collect();
+        return Err(format!("{file} is not built like this data ({})", why.join("; ")));
+    }
+    let mut out = follow(dir, then.or(Some("run")))?;
+    if out.is_null() {
+        out = json!({});
+    }
+    out["tables"] = json!(report);
+    out["file"] = json!(file);
+    Ok(out)
+}
+
+/// Something done with the store that `args` names, through the one door of the engine
+/// (`store::guarded`): a call that reads waits only for one that changes; one that
+/// changes the store is refused if `seen` (the `version` the caller last read) is not the
+/// store's, and what it changes is signed with `by`, or with `who` if the caller does
+/// not say who it is.
+pub(crate) fn held<T>(cfg: &Config, args: &J, who: &str, access: store::Access, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let by = args["by"].as_str().unwrap_or(who);
+    let Some(dir) = args["store"].as_str().and_then(|s| cfg.place(s).ok()) else { return f() };
+    store::guarded(&dir, access, by, args["seen"].as_u64(), f)
+}
+
 /// One call of the interface.
 pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
+    let access = match class(op) {
+        Class::Read => store::Access::Read,
+        _ => store::Access::Alone,
+    };
+    // How a table lies on a screen is no change anyone else's view depends on.
+    let args = &match class(op) {
+        Class::Layout | Class::Read | Class::Other => { let mut a = args.clone(); a.as_object_mut().map(|o| o.remove("seen")); a }
+        _ => args.clone(),
+    };
+    // Parquet files another program put into a folder of data are its tables: taken in as
+    // a change of their own before the folder is read.
+    if op == "tables" {
+        if let Ok(dir) = text_arg(args, "store").and_then(|s| cfg.place(s)) {
+            if alone(&dir).is_ok() && !tables::foreign(&dir).is_empty() {
+                held(cfg, args, &store::user(), store::Access::Alone, || change(&dir, "files from outside", || tables::adopt(&dir)))?;
+            }
+        }
+    }
+    held(cfg, args, &store::user(), access, || act(cfg, op, args))
+}
+
+fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
     let dir = || text_arg(args, "store").and_then(|s| cfg.place(s));
     let then = || args["then"].as_str();
     match op {
@@ -343,8 +508,7 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let mut data: Vec<J> = Vec::new();
             for e in std::fs::read_dir(w).map_err(|e| format!("cannot read the workspace: {e}"))?.flatten().filter(|e| e.path().is_dir()) {
                 let (name, path) = (e.file_name().to_string_lossy().into_owned(), e.path());
-                let plain = std::fs::read_dir(&path).into_iter().flatten().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".parquet"));
-                if path.join("model.json").exists() || plain {
+                if crate::is_store(&path) {
                     data.push(json!({ "name": name, "workbook": store::paths(&path).1.exists() }));
                 }
             }
@@ -355,12 +519,11 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         "open" if text_arg(args, "file")?.to_ascii_lowercase().ends_with(".parquet") => {
             let file = text_arg(args, "file")?;
             let (from, dir) = (cfg.place(file)?, cfg.place(&format!("{file}.store"))?);
-            if dir.is_dir() {
-                std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot replace {}: {e}", cfg.shown(&dir)))?;
-            }
-            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", cfg.shown(&dir)))?;
-            std::fs::copy(&from, dir.join(file)).map_err(|e| format!("cannot read {file}: {e}"))?;
-            let taken = tables::adopt(&dir)?;
+            let by = args["by"].as_str().map_or_else(store::user, str::to_string);
+            let taken = store::opened(&dir, &by, &format!("open {file}"), |d| {
+                std::fs::copy(&from, d.join(file)).map_err(|e| format!("cannot read {file}: {e}"))?;
+                tables::adopt(d)
+            })?;
             Ok(json!({ "store": format!("{file}.store"), "text": format!("table {}", taken.join(", ")) }))
         }
         // A CSV file: a folder of data with its table, the columns typed as their values read.
@@ -370,35 +533,31 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let bytes = std::fs::read(&from).map_err(|e| format!("cannot read {file}: {e}"))?;
             let text = String::from_utf8(bytes).map_err(|_| format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)"))?;
             let frame = xl_engine::tables::from_csv(&text).map_err(|why| format!("{file}: {why}"))?;
-            if dir.is_dir() {
-                std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot replace {}: {e}", cfg.shown(&dir)))?;
-            }
-            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", cfg.shown(&dir)))?;
             // The name of the file as a name formulas can write.
             let stem = file.rsplit_once('.').map_or(file, |x| x.0);
             let mut name: String = stem.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect();
             if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
                 name.insert(0, 'T');
             }
-            tables::new_table(&dir, &name, &frame)?;
+            let by = args["by"].as_str().map_or_else(store::user, str::to_string);
+            store::opened(&dir, &by, &format!("open {file}"), |d| tables::new_table(d, &name, &frame))?;
             Ok(json!({ "store": format!("{file}.store"), "text": format!("table {name}: {} rows, {} columns", frame.height, frame.columns.len()) }))
         }
         "open" => {
-            let text = crate::tools::call(cfg, "open_workbook", &json!({ "path": text_arg(args, "file")? }))?;
+            let by = args["by"].as_str().map_or_else(store::user, str::to_string);
+            let text = crate::tools::call(cfg, "open_workbook", &json!({ "path": text_arg(args, "file")?, "by": by }))?;
             Ok(json!({ "store": format!("{}.store", text_arg(args, "file")?), "text": text }))
         }
         "tables" => {
             let dir = dir()?;
-            // Parquet files put there by other programs are tables of the data.
-            if alone(&dir).is_ok() {
-                tables::adopt(&dir)?;
-            }
             let model = store::read_model(&dir).ok();
             Ok(json!({
                 "tables": store::tables(&dir)?,
                 "stacks": model.as_ref().map_or(json!([]), |m| m["stacks"].clone()),
                 "workbook": store::paths(&dir).1.exists(),
                 "pending": store::pending(&dir),
+                "version": store::version(&dir),
+                "steps": store::steps(&dir).iter().map(|(at, by)| json!({ "at": at, "by": by })).collect::<Vec<_>>(),
                 "undo": store::undoable(&dir),
                 "redo": store::redoable(&dir),
                 "views": views(&dir),
@@ -409,7 +568,7 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         // What a column holds in the rows of a view, to show beside it.
         "profile" => {
             let df = store::read_region(&dir()?, text_arg(args, "region")?)?;
-            view::profile(&df, &view::rows(&df, &args["view"])?, text_arg(args, "column")?)
+            view::profile(&df, &view::rows(&df, &args["view"])?, text_arg(args, "column")?, args["most"].as_u64().map_or(8, |n| n as usize))
         }
         // What a formula would give, without taking it: the values of the rows asked for.
         "preview" => {
@@ -434,6 +593,12 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         // One of the last changes (`back` 1 is the last): what it changed in which table,
         // and the rows of one table as they were after it, with the cells it changed.
+        // What a page asks again and again to see whether someone else changed the store.
+        "state" => {
+            let dir = dir()?;
+            let last = store::steps(&dir).into_iter().next();
+            Ok(json!({ "version": store::version(&dir), "what": store::undoable(&dir).into_iter().next(), "by": last.as_ref().map(|s| s.1.as_str()), "at": last.as_ref().map(|s| s.0) }))
+        }
         "step" => {
             let (dir, back) = (dir()?, args["back"].as_u64().unwrap_or(1) as usize);
             let was = store::before(&dir, back).ok_or("so many changes are not kept")?;
@@ -598,6 +763,22 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             workbook(&dir)?;
             change(&dir, "the workbook", || Ok(json!({ "recalculate": recalculated(&tables::detach(&dir)?) })))
         }
+        // What letting the workbook go would do, without doing it: which formulas go on
+        // (`done`) and which would keep their values (`kept`, with why).
+        // The data of a file built alike, in place of the data here; and what that would do.
+        "refresh" => {
+            let (dir, file) = (dir()?, text_arg(args, "file")?);
+            change(&dir, &format!("data from {file}"), || refresh(cfg, &dir, file, then()))
+        }
+        "refresh_preview" => {
+            let (dir, file) = (dir()?, text_arg(args, "file")?);
+            store::tried(&dir, |copy| refresh(cfg, copy, file, Some("nothing")))
+        }
+        "detach_preview" => {
+            let dir = dir()?;
+            workbook(&dir)?;
+            store::tried(&dir, |copy| Ok(recalculated(&tables::detach(copy)?)))
+        }
         "undo" => {
             // The views are not part of what is taken back.
             let (dir, kept) = (dir()?, std::fs::read(dir()?.join(VIEWS)).ok());
@@ -676,6 +857,8 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         "export" => export(cfg, &dir()?, args),
         // The program (a port of the workbook, see xl_engine::port): its state, made or
         // made anew, checked where Python can run it.
+        // The calculated columns and cells as Polars writes them (no project is written).
+        "polars" => crate::engine::port::polars_of(&*crate::engine::backend(), &dir()?),
         "port" => port_state(cfg, &dir()?),
         "export_port" => {
             let text = crate::tools::call(cfg, "export_port", &json!({ "store": args["store"], "replace": args["replace"] }))?;
@@ -734,4 +917,53 @@ fn port_state(cfg: &Config, dir: &Path) -> Result<J, String> {
         _ => J::Null,
     };
     Ok(json!({ "exists": true, "folder": cfg.shown(&folder), "items": out, "checked": status.is_some(), "can_check": can_check, "url": url, "file": cfg.shown(&folder) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The calls `act` answers, as written in its source.
+    fn answered() -> Vec<String> {
+        let src = include_str!("api.rs");
+        let body = &src[src.find("fn act(").unwrap()..src.find("other => Err(format!(\"no call named").unwrap()];
+        let mut out: Vec<String> = Vec::new();
+        // (The arms of the match: eight spaces in, a name in quotes, then `=>` or `if`.)
+        for line in body.lines().filter(|l| l.starts_with("        \"") && (l.contains(" => ") || l.contains(" if "))).map(str::trim_start) {
+            for name in line.split(" => ").next().unwrap_or("").split(" if ").next().unwrap_or("").split('|') {
+                let name = name.trim().trim_matches('"');
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_') && !out.iter().any(|o| o == name) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_call_says_what_it_does_with_its_store_and_how_agents_and_python_reach_it() {
+        let listed: Vec<&str> = OPS.iter().map(|o| o.0).collect();
+        let calls = answered();
+        assert!(calls.len() > 30, "{calls:?}");
+        for c in &calls {
+            assert!(listed.contains(&c.as_str()), "the call {c:?} is not in OPS: say what it does with its store, its tool and its Python method");
+        }
+        for o in OPS {
+            assert!(calls.contains(&o.0.to_string()), "OPS lists {:?}, which no call answers", o.0);
+        }
+        // The tool an agent reaches it by is one of the server's tools.
+        let (local, remote) = (crate::tools::tools(false), crate::tools::tools(true));
+        let names: Vec<&str> = local.as_array().unwrap().iter().chain(remote.as_array().unwrap()).filter_map(|t| t["name"].as_str()).collect();
+        // The method of the Python facade is one of `Store` (or of the openpyxl module).
+        let facade = concat!(include_str!("../../../bindings/python/python/xlcells/openpyxl/_store.py"), include_str!("../../../bindings/python/python/xlcells/openpyxl/__init__.py"));
+        for (op, _, tool, method) in OPS {
+            assert!(names.contains(tool), "{op}: no tool named {tool:?}");
+            if let Some(why) = method.strip_prefix("- ") {
+                assert!(!why.trim().is_empty(), "{op}: say why Python has no method of its own");
+                continue;
+            }
+            let name = method.rsplit('.').next().unwrap();
+            assert!(facade.contains(&format!("def {name}(")), "{op}: the facade has no method {method:?}");
+        }
+    }
 }

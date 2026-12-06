@@ -63,6 +63,21 @@ pub struct Program {
     pub exact_statement: String,
 }
 
+impl Program {
+    /// The statements of each item, in the order of [`Program::items`]: from its line to
+    /// the next item's (the last ends before the check).
+    pub fn codes(&self) -> Vec<String> {
+        let lines: Vec<&str> = self.source.lines().collect();
+        let mut starts: Vec<usize> = self.items.iter().map(|i| i.line).collect();
+        starts.sort();
+        let code = |i: &Item| {
+            let end = starts.iter().copied().find(|&s| s > i.line).unwrap_or(self.check_line).min(lines.len() + 1);
+            if i.line >= 1 && i.line < end { lines[i.line - 1..end - 1].join("\n").trim_end().to_string() } else { String::new() }
+        };
+        self.items.iter().map(code).collect()
+    }
+}
+
 /// A value while translating: what kind of Python expression the text is.
 #[derive(Debug, Clone)]
 enum Val {
@@ -767,11 +782,16 @@ pub fn polars_program(wb: &Workbook, file: &str, accuracy: Accuracy, engine: &[(
 /// Polars form is not to be written (it did not give the workbook's values): the
 /// engine's translation where there is one, else its values.
 pub fn polars_program_with(wb: &Workbook, file: &str, accuracy: Accuracy, engine: &[(String, String)], plan_only: &[(String, String)], ex: Option<&dyn Executor>) -> Program {
-    let found = regions(wb);
+    polars_program_of(wb, &regions(wb), file, accuracy, engine, plan_only, ex)
+}
+
+/// As [`polars_program_with`], for the regions `found` of the workbook: those of a store
+/// have the names the store gave them.
+pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: Accuracy, engine: &[(String, String)], plan_only: &[(String, String)], ex: Option<&dyn Executor>) -> Program {
     let mut idents = Idents(HashSet::new());
     let frames: Vec<String> = found.iter().map(|r| idents.take(&r.name)).collect();
     let at = (0..wb.cells.len()).map(|i| ((wb.cells.sheet[i], wb.cells.row[i], wb.cells.col[i]), i)).collect();
-    let mut gen = Gen { wb, regions: &found, frames, scalars: HashMap::new(), cell_at: HashMap::new(), at, last_rows: crate::lift::last_rows_of(wb), calculated: HashSet::new(), uses_round: false, uses_numbers: false, ex };
+    let mut gen = Gen { wb, regions: found, frames, scalars: HashMap::new(), cell_at: HashMap::new(), at, last_rows: crate::lift::last_rows_of(wb), calculated: HashSet::new(), uses_round: false, uses_numbers: false, ex };
     for (k, r) in found.iter().enumerate() {
         for cell in &r.cells {
             let key = (k, cell.name.clone());

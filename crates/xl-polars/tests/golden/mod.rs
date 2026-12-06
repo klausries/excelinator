@@ -242,6 +242,18 @@ impl Golden {
              Excel stopped elsewhere (its values at rest for the module too): {}; the reference's own failures: {}, cells after them: {}",
             self.residues, self.solved, self.stale_external, self.start_dependent, self.deviations, self.after_deviation
         );
+        // `GOLDEN_TSV=FILE`: the counts appended as lines, for measure/ (tools/measure.sh).
+        if let Ok(file) = std::env::var("GOLDEN_TSV") {
+            use std::io::Write;
+            let name = std::thread::current().name().unwrap_or("").to_string();
+            let mut out = format!("{name}\tfiles\t{}\n{name}\tformula_cells\t{}\n{name}\tcomputed\t{}\n{name}\tdifferent\t{}\n", self.files, self.cells, self.computed, self.wrong_cells);
+            for (k, v) in top.iter() {
+                out += &format!("{name}\twhy\t{v}\t{k}\n");
+            }
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+                let _ = f.write_all(out.as_bytes());
+            }
+        }
         assert!(self.wrong.is_empty(), "{} cells differ:\n{}", self.wrong_cells, self.wrong.join("\n"));
         let step = std::env::var("CALC_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(default_step);
         if step == default_step && std::env::var_os("CALC_ONLY").is_none() {

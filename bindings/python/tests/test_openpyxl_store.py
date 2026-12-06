@@ -138,6 +138,8 @@ def test_rows_change_in_place_a_change_is_taken_back_and_files_alone_are_data(tm
     assert store.read("Orders")["qty"].to_list()[0] == 2 and store.read("Orders")["amount"].to_list()[1] == 1000
     assert store.undo() == "cells of Sales"
     assert store.values("Model")["Gross"] == gross
+    # (A run is a step of its own, as every change is.)
+    assert store.undo() == "run"
     assert store.undo() == "rows of Orders"
     assert store.read("Orders")["qty"].to_list() == [2, 1, 4, 3]
     with pytest.raises(ValueError, match="the columns are"):

@@ -154,6 +154,9 @@ pub struct RunReport {
     /// has now: the changes made the sheet read differently (tables that touch, say).
     pub regions_gone: Vec<String>,
     pub regions_new: Vec<String>,
+    /// The workbook was written onto its old file (`true`), keeping what the engine does
+    /// not model (charts, pivot tables, macros); `false`: it had to be written afresh.
+    pub kept_base: bool,
 }
 
 const PENDING: &str = ".pending";
@@ -192,7 +195,8 @@ pub(crate) fn write_parquet(b: &dyn Backend, path: &Path, df: &Frame, note: Opti
         }
     }
     let note = note.map(|n| n.to_string());
-    b.write_parquet(path, &df, note.as_deref()).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    // What a value is not (a category outside an enum, say) is said of the table, not of a file.
+    b.write_parquet(path, &df, note.as_deref()).map_err(|e| format!("cannot write {}: {e}", path.file_stem().map_or(path.display().to_string(), |n| n.to_string_lossy().into_owned())))
 }
 
 /// The notes of a workbook's regions (see the module), in the order of [`regions`].
@@ -458,21 +462,36 @@ fn stack_named(dir: &Path, name: &str) -> Option<crate::stack::Stack> {
     stacks(dir).ok()?.into_iter().find(|s| s.name == name)
 }
 
-fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Region]) -> Result<Vec<(String, usize)>, String> {
+/// Write a store: the workbook, a Parquet file with its note for each region, the notes
+/// once more, the model. `was`: the files as they were read before (region, note, frame
+/// as the file holds it); one that would be written as it is stays the file it is.
+fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Region], was: &[(String, Option<J>, Frame)]) -> Result<Vec<(String, usize)>, String> {
     io(fs::create_dir_all(dir.join("data")), "cannot make", &dir.join("data"))?;
     let path = dir.join(WORKBOOK);
     io(put(&path, bytes), "cannot write", &path)?;
-    let mut rows = Vec::new();
     let at = crate::frame::cell_index(wb);
     let notes = notes_of(b.executor(), wb, found, false);
-    let mut kept = serde_json::Map::new();
-    for (r, note) in found.iter().zip(&notes) {
+    let mut items = Vec::new();
+    for (r, note) in found.iter().zip(notes) {
         let mut df = crate::regions::region_frame_in(wb, &at, r).map_err(|e| e.to_string())?;
         if r.kind == RegionKind::Cells {
             let cells: Vec<(String, String)> = r.cells.iter().map(|c| (c.name.clone(), format!("{}{}", xl_formula::col_name(c.col + 1), c.row + 1))).collect();
             df = crate::long::to_long(&df, &cells);
         }
-        write_parquet(b, &dir.join(file_name(&r.name)), &df, Some(note))?;
+        items.push((note, df));
+    }
+    // What the workbook alone worked out so far and the data alone can (see there): in the
+    // notes before anything is written, tried in memory.
+    let notes = crate::tables::lifted(b, &items);
+    let mut kept = serde_json::Map::new();
+    let mut rows = Vec::new();
+    for ((r, note), (_, df)) in found.iter().zip(&notes).zip(&items) {
+        let path = dir.join(file_name(&r.name));
+        // What is as it was stays the file it was (the states kept for undo share it).
+        let same = was.iter().any(|(name, n, f)| *name == r.name && n.as_ref() == Some(note) && f == df) && path.exists();
+        if !same {
+            write_parquet(b, &path, df, Some(note))?;
+        }
         kept.insert(file_name(&r.name), note.clone());
         rows.push((r.name.clone(), df.height));
     }
@@ -487,7 +506,7 @@ fn save(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Regio
 /// regions and their rows.
 pub fn create(b: &dyn Backend, dir: &Path, original: &[u8], wb: &Workbook, is_xlsx: bool) -> Result<Vec<(String, usize)>, String> {
     let bytes = if is_xlsx { original.to_vec() } else { xl_cells::write_bytes(wb).map_err(|e| e.to_string())? };
-    save(b, dir, wb, &bytes, &regions(wb))
+    save(b, dir, wb, &bytes, &regions(wb), &[])
 }
 
 /// The paths of a store: (model, workbook, data directory).
@@ -635,11 +654,251 @@ pub fn patch(b: &dyn Backend, dir: &Path, region: &str, patch: &J) -> Result<usi
 
 const UNDO: &str = ".undo";
 const REDO: &str = "redo";
+const VERSION: &str = ".version";
+
+/// How often the store has changed (a change, an undo and a redo each count one up):
+/// who holds another number has not seen the store as it is.
+pub fn version(dir: &Path) -> u64 {
+    fs::read_to_string(dir.join(UNDO).join(VERSION)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+}
+
+fn count_up(dir: &Path) {
+    let _ = put(&dir.join(UNDO).join(VERSION), (version(dir) + 1).to_string());
+}
+
+/// How a call uses a store: it only reads it (others may read at the same time), or it
+/// needs it alone (a change, or a reading that works in the store's scratch places).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Access {
+    Read,
+    Alone,
+}
+
+/// A store held for a call: while it lives, no other program changes the store (and, if
+/// held alone, none reads it). `here` is false where holding is not possible (a folder
+/// that cannot be written, a host that does not hold): then nothing is held.
+pub struct Held {
+    _file: Option<fs::File>,
+    host: Option<(PathBuf, bool)>,
+    pub here: bool,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let (Some((dir, alone)), Some(hook)) = (&self.host, HOST_HOLD.get()) {
+            let _ = hook(dir, *alone, false);
+        }
+    }
+}
+
+/// How a host holds a store where this program cannot (WebAssembly): `(dir, alone, on)`;
+/// `on` false lets go. `Ok(false)`: the host cannot hold it either.
+pub type HostHold = Box<dyn Fn(&Path, bool, bool) -> Result<bool, String> + Send + Sync>;
+static HOST_HOLD: std::sync::OnceLock<HostHold> = std::sync::OnceLock::new();
+
+/// Let the host hold stores (see [`HostHold`]); the first one set stays.
+pub fn set_host_hold(f: HostHold) {
+    let _ = HOST_HOLD.set(f);
+}
+
+/// How long a call waits for a store another program holds (`XL_LOCK_WAIT`, seconds).
+fn patience() -> std::time::Duration {
+    std::time::Duration::from_secs_f64(std::env::var("XL_LOCK_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0))
+}
+
+const LOCK: &str = ".lock";
+
+/// Hold `dir` for a call (see [`Held`]). Who holds it alone says so in the lock file;
+/// a call that waits longer than [`patience`] is told who.
+pub fn hold(dir: &Path, access: Access, by: &str) -> Result<Held, String> {
+    let alone = access == Access::Alone;
+    if let Some(hook) = HOST_HOLD.get() {
+        let here = hook(dir, alone, true)?;
+        return Ok(Held { _file: None, host: here.then(|| (dir.to_path_buf(), alone)), here });
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let undo = dir.join(UNDO);
+        let path = undo.join(LOCK);
+        // A reader makes nothing: where there is no lock file, nobody of ours writes.
+        let file = match alone {
+            true => fs::create_dir_all(&undo).and_then(|_| fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path)),
+            false => fs::File::open(&path),
+        };
+        let Ok(file) = file else {
+            return match alone {
+                true => Err(format!("{} cannot be changed here: its folder cannot be written", dir.display())),
+                false => Ok(Held { _file: None, host: None, here: false }),
+            };
+        };
+        let start = std::time::Instant::now();
+        loop {
+            let got = if alone { file.try_lock() } else { file.try_lock_shared() };
+            match got {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if start.elapsed() < patience() => std::thread::sleep(std::time::Duration::from_millis(20)),
+                Err(fs::TryLockError::WouldBlock) => {
+                    let holder = fs::read_to_string(&path).unwrap_or_default();
+                    let (who, since) = holder.split_once('\t').unwrap_or((holder.as_str(), ""));
+                    let since: u64 = since.trim().parse().unwrap_or(0);
+                    let ago = now_secs().saturating_sub(since);
+                    return Err(format!("held by {} for {ago} s: try again in a moment", if who.trim().is_empty() { "another program" } else { who.trim() }));
+                }
+                Err(fs::TryLockError::Error(e)) => return Err(format!("cannot hold {}: {e}", dir.display())),
+            }
+        }
+        if alone {
+            use std::io::Write;
+            let mut f = &file;
+            let _ = file.set_len(0);
+            let _ = write!(f, "{by}\t{}", now_secs());
+        }
+        Ok(Held { _file: Some(file), host: None, here: true })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (dir, by, alone);
+        Ok(Held { _file: None, host: None, here: false })
+    }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+thread_local! {
+    static GUARDED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A call on the store `dir`, by one program at a time where it changes the store (see
+/// [`Access`]): the one door every change of a store goes through, whatever asks for it
+/// (the server, the desktop app, the Python packages, the WebAssembly module).
+///
+/// A call that needs the store alone is refused if `seen` (the [`version`] the caller
+/// last read) is not the store's: it was changed in between, and what the caller means
+/// (a row by its number, say) may be something else by now. The change it makes is
+/// signed with `by`. Calls inside a call on the same store go through (the door is held).
+pub fn guarded<T>(dir: &Path, access: Access, by: &str, seen: Option<u64>, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if GUARDED.with(|g| g.borrow().iter().any(|d| d == dir)) {
+        return f();
+    }
+    // (A store that is made by this call has nobody else at it yet.)
+    if !dir.is_dir() {
+        let out = f();
+        if out.is_ok() {
+            sign(dir, by);
+        }
+        return out;
+    }
+    let held = hold(dir, access, by)?;
+    GUARDED.with(|g| g.borrow_mut().push(dir.to_path_buf()));
+    let before = version(dir);
+    let out = match seen.filter(|seen| access == Access::Alone && *seen != before) {
+        Some(_) => {
+            let last = undoable(dir).into_iter().next().unwrap_or_default();
+            let who = steps(dir).into_iter().next().map(|s| s.1).filter(|b| !b.is_empty()).map(|b| format!(" by {b}")).unwrap_or_default();
+            Err(format!("changed meanwhile{who}: {last}"))
+        }
+        None => f(),
+    };
+    if version(dir) != before {
+        sign(dir, by);
+    }
+    GUARDED.with(|g| g.borrow_mut().retain(|d| d != dir));
+    drop(held);
+    out
+}
+
+/// A change of a store as one step: the state before it is kept (for [`undo`]) and comes
+/// back if the change fails, leaving nothing behind (no step to redo, the version as it
+/// was). Call it inside [`guarded`].
+pub fn step<T>(dir: &Path, what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    remember(dir, what)?;
+    f().inspect_err(|_| {
+        let _ = roll_back(dir);
+    })
+}
+
+/// [`guarded`] and [`step`] together: the change of a store by `by`, refused if the
+/// store is not at `seen`.
+pub fn changed<T>(dir: &Path, by: &str, seen: Option<u64>, what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    guarded(dir, Access::Alone, by, seen, || step(dir, what, f))
+}
+
+/// A file opened (again) into the store `dir`, made by `f`: a store that is there is
+/// emptied but for its history and made anew as one step of it (it can be undone); a new
+/// one is made beside its place and put there in one go, so two that open the same file
+/// at the same time do not make one store of two halves.
+pub fn opened<T>(dir: &Path, by: &str, what: &str, f: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    if dir.is_dir() {
+        return changed(dir, by, None, what, || {
+            for e in io(fs::read_dir(dir), "cannot read", dir)?.flatten().filter(|e| e.file_name() != UNDO) {
+                let path = e.path();
+                io(if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }, "cannot remove", &path)?;
+            }
+            f(dir)
+        });
+    }
+    let mut name = dir.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    // (A name of its own for each: the time and a count; WebAssembly has no process ids.)
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    name.push(format!(".new~{nanos}-{}", MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let fresh = dir.with_file_name(name);
+    let _ = fs::remove_dir_all(&fresh);
+    io(fs::create_dir_all(&fresh), "cannot make", &fresh)?;
+    let out = f(&fresh);
+    if out.is_err() {
+        let _ = fs::remove_dir_all(&fresh);
+        return out;
+    }
+    if fs::rename(&fresh, dir).is_err() {
+        let _ = fs::remove_dir_all(&fresh);
+        return Err(format!("{} was made meanwhile by someone else: open it", dir.display()));
+    }
+    sign(dir, by);
+    out
+}
+
+/// Take back the last step without keeping anything to redo: a change that failed.
+pub fn roll_back(dir: &Path) -> Result<(), String> {
+    let undone = bring_back(dir, &dir.join(UNDO))?;
+    if undone.is_some() {
+        let _ = put(&dir.join(UNDO).join(VERSION), version(dir).saturating_sub(1).to_string());
+    }
+    Ok(())
+}
+
+/// Who works at this machine (for what a call does not say it is done by).
+pub fn user() -> String {
+    std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default()
+}
+
+/// Who made the last change, where it does not say so yet (see [`steps`]).
+pub fn sign(dir: &Path, by: &str) {
+    if let Some(last) = undo_steps(dir).pop() {
+        let at = dir.join(UNDO).join(last.to_string()).join(".by");
+        if !at.exists() && !by.is_empty() {
+            let _ = fs::write(at, by);
+        }
+    }
+}
+
+/// When each change that can be undone was made (seconds since 1970) and by whom (""
+/// if it does not say), the last first: one for each of [`undoable`].
+pub fn steps(dir: &Path) -> Vec<(u64, String)> {
+    let read = |n: &u64, name: &str| fs::read_to_string(dir.join(UNDO).join(n.to_string()).join(name)).unwrap_or_default();
+    undo_steps(dir).iter().rev().map(|n| (read(n, ".at").trim().parse().unwrap_or(0), read(n, ".by"))).collect()
+}
 
 /// Write a file of a store: beside its place first, then into it in one step. What held
 /// the file before (a state kept for [`undo`], which shares its files with the store)
 /// keeps what it had.
 pub fn put(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    // The same bytes again: the file stays the one it is.
+    if fs::read(path).is_ok_and(|was| was == bytes.as_ref()) {
+        return Ok(());
+    }
     let beside = beside(path);
     fs::write(&beside, bytes)?;
     fs::rename(&beside, path)
@@ -652,8 +911,50 @@ pub fn beside(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// The files of a directory in another, as they are: the same files under another name
-/// where the file system has that (no copy is made; see [`put`]), else copies.
+/// A file of a store as a file of a kept state: a copy that shares the blocks of the
+/// file where the file system can (a clone: APFS, Btrfs, XFS; nothing is copied, and a
+/// program that writes into the file later does not change the copy), else the same file
+/// under another name (a hard link: a program that writes into it in place changes the
+/// kept state too, see [`intact`]), else a copy.
+fn keep_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let _ = fs::remove_file(to);
+    if std::env::var_os("XL_NO_CLONE").is_none() && clone(from, to) {
+        return Ok(());
+    }
+    if fs::hard_link(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to).map(|_| ())
+}
+
+/// A clone of `from` at `to` (see [`keep_file`]); false where the file system has none.
+#[cfg(target_os = "macos")]
+fn clone(from: &Path, to: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let (Ok(a), Ok(b)) = (std::ffi::CString::new(from.as_os_str().as_bytes()), std::ffi::CString::new(to.as_os_str().as_bytes())) else { return false };
+    unsafe { libc::clonefile(a.as_ptr(), b.as_ptr(), 0) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn clone(from: &Path, to: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    const FICLONE: libc::c_ulong = 0x4004_9409;
+    let Ok(src) = fs::File::open(from) else { return false };
+    let Ok(dst) = fs::File::create(to) else { return false };
+    let ok = unsafe { libc::ioctl(dst.as_raw_fd(), FICLONE as _, src.as_raw_fd()) } == 0;
+    if !ok {
+        drop(dst);
+        let _ = fs::remove_file(to);
+    }
+    ok
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn clone(_: &Path, _: &Path) -> bool {
+    false
+}
+
+/// The files of a directory in another, as they are (see [`keep_file`]).
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for e in fs::read_dir(from)?.flatten() {
@@ -661,14 +962,45 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
         if path.is_dir() && name != UNDO {
             copy_all(&path, &to.join(&name))?;
         } else if path.is_file() {
-            let target = to.join(&name);
-            let _ = fs::remove_file(&target);
-            if fs::hard_link(&path, &target).is_err() {
-                fs::copy(&path, &target)?;
-            }
+            keep_file(&path, &to.join(&name))?;
         }
     }
     Ok(())
+}
+
+const FILES: &str = ".files";
+
+/// The files of a kept state with their size and time, as they were kept: what tells
+/// later whether a program wrote into one of them in place ([`intact`]).
+fn list_files(dir: &Path, base: &Path, out: &mut String) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        let name = e.file_name();
+        if path.is_dir() {
+            list_files(&path, base, out);
+        } else if !name.to_string_lossy().starts_with('.') {
+            if let Ok(m) = fs::metadata(&path) {
+                let time = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+                let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                out.push_str(&format!("{rel}\t{}\t{time}\n", m.len()));
+            }
+        }
+    }
+}
+
+/// Whether a kept state is as it was kept: no program wrote into one of its files in
+/// place (which, where the files are hard links of the store's, changes the state kept
+/// with them). A state kept before the list was written counts as intact.
+pub fn intact(state: &Path) -> bool {
+    let Ok(listed) = fs::read_to_string(state.join(FILES)) else { return true };
+    let mut now = String::new();
+    list_files(state, state, &mut now);
+    let sorted = |t: &str| {
+        let mut v: Vec<String> = t.lines().map(str::to_string).collect();
+        v.sort();
+        v
+    };
+    sorted(&listed) == sorted(&now)
 }
 
 fn steps_in(dir: &Path) -> Vec<u64> {
@@ -686,7 +1018,13 @@ fn keep(dir: &Path, stack: &Path, what: &str) -> Result<(), String> {
     let steps = steps_in(stack);
     let to = stack.join((steps.last().map_or(0, |n| n + 1)).to_string());
     io(copy_all(dir, &to), "cannot keep a copy in", &to)?;
+    let mut listed = String::new();
+    list_files(&to, &to, &mut listed);
+    let _ = fs::write(to.join(FILES), listed);
     io(fs::write(to.join(".what"), what), "cannot write in", &to)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let _ = fs::write(to.join(".at"), now.to_string());
+    let _ = fs::remove_file(to.join(".by"));
     for old in steps.iter().rev().skip(199) {
         let _ = fs::remove_dir_all(stack.join(old.to_string()));
     }
@@ -703,7 +1041,9 @@ fn bring_back(dir: &Path, stack: &Path) -> Result<Option<String>, String> {
         io(if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }, "cannot remove", &path)?;
     }
     io(copy_all(&from, dir), "cannot bring back", dir)?;
-    let _ = fs::remove_file(dir.join(".what"));
+    for name in [".what", ".at", ".by", FILES] {
+        let _ = fs::remove_file(dir.join(name));
+    }
     let _ = fs::remove_dir_all(&from);
     Ok(Some(what))
 }
@@ -714,7 +1054,9 @@ fn bring_back(dir: &Path, stack: &Path) -> Result<Option<String>, String> {
 /// before cannot be done again after a new change.
 pub fn remember(dir: &Path, what: &str) -> Result<(), String> {
     let _ = fs::remove_dir_all(dir.join(UNDO).join(REDO));
-    keep(dir, &dir.join(UNDO), what)
+    keep(dir, &dir.join(UNDO), what)?;
+    count_up(dir);
+    Ok(())
 }
 
 /// The state of a store before one of its last changes (`back` 1: before the last one),
@@ -751,7 +1093,11 @@ pub fn redoable(dir: &Path) -> Vec<String> {
 pub fn undo(dir: &Path) -> Result<Option<String>, String> {
     let Some(last) = undo_steps(dir).pop() else { return Ok(None) };
     let what = fs::read_to_string(dir.join(UNDO).join(last.to_string()).join(".what")).unwrap_or_default();
+    if !intact(&dir.join(UNDO).join(last.to_string())) {
+        return Err(format!("the state before {what:?} cannot be brought back: another program wrote into the files of the data in place, which changed the state kept with them (this file system keeps no copies of its own)"));
+    }
     keep(dir, &dir.join(UNDO).join(REDO), &what)?;
+    count_up(dir);
     bring_back(dir, &dir.join(UNDO))
 }
 
@@ -761,6 +1107,7 @@ pub fn redo(dir: &Path) -> Result<Option<String>, String> {
     let Some(last) = steps_in(&stack).pop() else { return Ok(None) };
     let what = fs::read_to_string(stack.join(last.to_string()).join(".what")).unwrap_or_default();
     keep(dir, &dir.join(UNDO), &what)?;
+    count_up(dir);
     bring_back(dir, &stack)
 }
 
@@ -896,9 +1243,26 @@ pub fn set_cells(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> 
     run_with(b, dir, cells)
 }
 
+/// With `XL_PROFILE` set, the steps of a run say how long they took (on stderr).
+struct Steps(Option<(std::time::Instant, String)>);
+
+impl Steps {
+    fn new(what: &str) -> Steps {
+        Steps(std::env::var_os("XL_PROFILE").map(|_| (std::time::Instant::now(), what.to_string())))
+    }
+    fn mark(&mut self, step: &str) {
+        if let Some((t, what)) = &mut self.0 {
+            eprintln!("{what}: {step} {:.2} s", t.elapsed().as_secs_f64());
+            *t = std::time::Instant::now();
+        }
+    }
+}
+
 fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Result<RunReport, String> {
+    let mut steps = Steps::new("run");
     let wanted = read_model(dir)?;
     let (mut wb, bytes) = read_workbook(dir)?;
+    steps.mark("read the workbook");
     let mut report = RunReport::default();
     // 1. Logic the model states differently from the workbook.
     let tables = known(&wanted, &wb);
@@ -924,18 +1288,24 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
             }
         }
     }
+    steps.mark("logic of the model");
     // 2. The data: what is not calculated, from the Parquet files.
     let mut items = Vec::new();
+    let mut was = Vec::new();
     for region in regions_like(&wb, &tables) {
         let path = dir.join(file_name(&region.name));
         if path.exists() {
             let df = read_parquet(b, &path)?;
+            let note = b.read_note(&path).ok().flatten().and_then(|n| serde_json::from_str::<J>(&n).ok());
+            was.push((region.name.clone(), note, df.clone()));
             let df = if region.kind == RegionKind::Cells { wide(df).map_err(|why| format!("{}: {why}", region.name))? } else { df };
             items.push((region, df));
         }
     }
     // Where the regions lie afterwards: they stay what they are, by name and by kind.
+    steps.mark("read the data");
     let tables: Vec<Known> = crate::apply::write_regions(&mut wb, &items)?.iter().map(Known::from).collect();
+    steps.mark("data into the workbook");
     let mut typed = Vec::new();
     for (sheet, at, input) in cells {
         let s = wb.sheets.iter().position(|x| x.name.eq_ignore_ascii_case(sheet)).ok_or_else(|| format!("no sheet named {sheet:?}; the sheets are {:?}", wb.sheets.iter().map(|x| x.name.as_str()).collect::<Vec<_>>()))?;
@@ -948,6 +1318,7 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     crate::apply::set_cells(&mut wb, &typed);
     // 3. Calculate, and write everything anew.
     let (done, calc) = crate::lift::calculate_with(b.executor(), &wb);
+    steps.mark("calculate");
     report.formula_cells = calc.formula_cells;
     report.computed = calc.computed;
     report.not_computed = calc.not_computed.into_iter().collect();
@@ -966,14 +1337,18 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     // that come in tear apart what runs beside the table). With new data alone that is
     // not what was asked for, and the store stays as it is.
     let after = regions_like(&done, &tables);
+    steps.mark("regions afterwards");
     let before: Vec<&str> = wanted["regions"].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str()).collect();
     report.regions_gone = before.iter().filter(|n| !after.iter().any(|r| r.name == **n)).map(|n| n.to_string()).collect();
     report.regions_new = after.iter().filter(|r| !before.contains(&r.name.as_str())).map(|r| r.name.clone()).collect();
     if cells.is_empty() && pending(dir) && !(report.regions_gone.is_empty() && report.regions_new.is_empty()) {
         return Err(format!("with this data the workbook would not be built as it was: its regions would be others (no more: {:?}; new: {:?}). A table that gets more or fewer rows moves what lies below it, and here that joins or tears apart what lies beside or below it. Nothing was changed; give the table another number of rows, or make room for it in the workbook", report.regions_gone, report.regions_new));
     }
-    let out = xl_cells::update_bytes(bytes, &done).map_err(|e| e.to_string())?;
-    report.regions = save(b, dir, &done, &out, &after)?;
+    let (out, kept_base) = xl_cells::update_bytes_report(bytes, &done).map_err(|e| e.to_string())?;
+    report.kept_base = kept_base;
+    steps.mark("write the workbook");
+    report.regions = save(b, dir, &done, &out, &after, &was)?;
+    steps.mark("save data, notes and lifted plans");
     // What is no region any more (after cells were typed into) leaves no file behind.
     for gone in &report.regions_gone {
         let _ = fs::remove_file(dir.join(file_name(gone)));
@@ -1149,7 +1524,8 @@ pub fn recalculate(b: &dyn Backend, dir: &Path) -> Result<crate::plans::Recalcul
     if !dir.join(WORKBOOK).exists() {
         return crate::tables::recalculate(b, dir);
     }
-    let report = recalculate_files(b, &noted_files(b, dir)?)?;
+    // (Plans that hold values of the data are made anew where it changed.)
+    let report = crate::tables::recalculate(b, dir)?;
     mark_pending(dir);
     Ok(report)
 }
@@ -1187,3 +1563,93 @@ pub fn set_model_logic(dir: &Path, region: &str, name: &str, logic: Option<&str>
     Ok(())
 }
 
+
+/// Whether a folder is a store of format 1 (docs/FORMAT.md) as other programs read it:
+/// for each table whether its file reads, carries a note whose columns are those of the
+/// file, and what of it is calculated. The lines to show, and whether all holds.
+pub fn check(b: &dyn Backend, dir: &Path) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut ok = true;
+    let data = dir.join("data");
+    let home = if data.is_dir() { data } else { dir.to_path_buf() };
+    let mut files: Vec<PathBuf> = fs::read_dir(&home).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "parquet")).collect();
+    files.sort();
+    if files.is_empty() {
+        return (vec![format!("{}: no Parquet files (looked in {})", dir.display(), home.display())], false);
+    }
+    let mut bad = |out: &mut Vec<String>, line: String| {
+        ok = false;
+        out.push(line);
+    };
+    for path in &files {
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let frame = match b.read_parquet(path) {
+            Ok(f) => f,
+            Err(why) => {
+                bad(&mut out, format!("{name}: NOT READ: {why}"));
+                continue;
+            }
+        };
+        let note: J = match b.read_note(path) {
+            Ok(Some(text)) => match serde_json::from_str(&text) {
+                Ok(n) => n,
+                Err(e) => {
+                    bad(&mut out, format!("{name}: its note is NOT JSON: {e}"));
+                    continue;
+                }
+            },
+            Ok(None) => {
+                bad(&mut out, format!("{name}: NO NOTE (key {NOTE_KEY:?}): written by another program, no table yet"));
+                continue;
+            }
+            Err(why) => {
+                bad(&mut out, format!("{name}: its note is NOT READ: {why}"));
+                continue;
+            }
+        };
+        let mut wrong = Vec::new();
+        if !matches!(note["version"].as_u64(), Some(1 | 2)) {
+            wrong.push(format!("version {} (1 or 2)", note["version"]));
+        }
+        if note["region"].as_str() != Some(name.as_str()) {
+            wrong.push(format!("region {} (the file is {name:?})", note["region"]));
+        }
+        let kind = note["kind"].as_str().unwrap_or("");
+        if !["table", "block", "cells"].contains(&kind) {
+            wrong.push(format!("kind {:?} (table, block or cells)", kind));
+        }
+        let columns: Vec<&J> = note["columns"].as_array().map(|c| c.iter().collect()).unwrap_or_default();
+        let listed: Vec<&str> = columns.iter().filter_map(|c| c["name"].as_str()).collect();
+        if kind == "cells" {
+            for need in ["name", "dtype"] {
+                if frame.column(need).is_none() {
+                    wrong.push(format!("a group of single values without the column {need:?}"));
+                }
+            }
+            let named: Vec<String> = frame.column("name").map(|c| (0..frame.height).filter_map(|k| c.data.text(k)).collect()).unwrap_or_default();
+            if let Some(n) = listed.iter().find(|n| !named.iter().any(|x| x == *n)) {
+                wrong.push(format!("the note names the value {n:?}, which the file has no row of"));
+            }
+        } else {
+            let names = frame.names();
+            if let Some(n) = listed.iter().find(|n| !names.iter().any(|x| x == *n)) {
+                wrong.push(format!("the note names the column {n:?}, which the file does not have"));
+            }
+            if let Some(n) = names.iter().find(|n| !listed.contains(n)) {
+                wrong.push(format!("the file has the column {n:?}, which the note does not name"));
+            }
+        }
+        if let Some(c) = columns.iter().find(|c| c["dtype"].as_str().is_none()) {
+            wrong.push(format!("the column {} says no dtype", c["name"]));
+        }
+        let calculated = columns.iter().filter(|c| c["formula"].is_string() || c["expr"].is_string()).count();
+        let planned = columns.iter().filter(|c| c["plan"].is_u64() || c["expr"].is_string() || c["each"].is_array()).count();
+        let made = if note["derived"].is_object() { ", made from other tables" } else { "" };
+        match wrong.is_empty() {
+            true => out.push(format!("{name}: {kind}, {} {}, {} rows; {calculated} calculated, {planned} of them without the workbook{made}", listed.len(), if kind == "cells" { "values" } else { "columns" }, if kind == "cells" { 1 } else { frame.height })),
+            false => bad(&mut out, format!("{name}: NOT AS PROMISED: {}", wrong.join("; "))),
+        }
+    }
+    out.push(if ok { "format 1: yes".into() } else { "format 1: no".into() });
+    (out, ok)
+}

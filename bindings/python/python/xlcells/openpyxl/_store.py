@@ -70,6 +70,24 @@ class Store:
         plain = os.path.isdir(self.path) and any(n.endswith(".parquet") for n in os.listdir(self.path))
         if not os.path.exists(os.path.join(self.path, "model.json")) and not plain:
             raise FileNotFoundError("{0} is not a store (no model.json) and holds no Parquet files; make a store with Workbook.to_store(path)".format(self.path))
+        self.reload()
+
+    def reload(self):
+        """Take the store as it is now. A change through this object is refused if the
+        store changed elsewhere since it was last read here (by the app, an agent, another
+        program): what the change means (a row by its number, say) may be something else
+        by now. Read again (``read``, ``tables``) or call ``reload``, then change."""
+        self._seen = engine("A store").store_version(self.path)
+        return self
+
+    @property
+    def version(self):
+        """How often the store has changed (a change, an undo and a redo each count one)."""
+        return engine("A store").store_version(self.path)
+
+    def _did(self, result=None):
+        self._seen = engine("A store").store_version(self.path)
+        return result
 
     @property
     def model(self):
@@ -78,9 +96,12 @@ class Store:
             return json.load(f)
 
     def save_model(self, model):
-        """Write a changed model document; ``run`` carries its logic into the workbook."""
-        with open(os.path.join(self.path, "model.json"), "w", encoding="utf-8") as f:
+        """Write a changed model document; ``run`` carries its logic into the workbook.
+        (Written beside, then put in place: the states kept for ``undo`` keep theirs.)"""
+        path = os.path.join(self.path, "model.json")
+        with open(path + ".new~", "w", encoding="utf-8") as f:
             json.dump(model, f, indent=2, ensure_ascii=False)
+        os.replace(path + ".new~", path)
 
     @property
     def regions(self):
@@ -100,7 +121,7 @@ class Store:
         formulas, and its data, to be replaced): one more sheet of a stack. Returns the
         names of the new sheet's regions. Excel tables, pictures and charts of the
         sheet are not copied."""
-        return engine("A store").store_add_sheet(self.path, like, name)
+        return self._did(engine("A store").store_add_sheet(self.path, like, name, self._seen))
 
     def read(self, region):
         """A region's or a stack's data as a Polars DataFrame. A table or block has its
@@ -109,6 +130,7 @@ class Store:
         ``dtype``, ``number`` (the value of a number; of a boolean 1 or 0) and ``text``
         (the value of a text; a date or time as text). ``values`` gives single cells as
         a dict."""
+        self._did()
         return _frames.as_polars(engine("A store").store_read(self.path, region))
 
     def values(self, region):
@@ -126,8 +148,8 @@ class Store:
         given, ``run`` works them out. Single cells: the rows given, by ``name``, with
         their ``number`` or ``text`` (the other cells keep their value); one row with a
         column per cell is taken as well."""
-        engine("A store").store_write(self.path, region, frame)
-        return self
+        engine("A store").store_write(self.path, region, frame, self._seen)
+        return self._did(self)
 
     def patch(self, region, set=None, delete=None, insert=None, at=None):
         """Change some rows of a region without writing it whole: `set` is a list of
@@ -138,32 +160,20 @@ class Store:
         patch = {"set": set or [], "delete": delete or []}
         if insert:
             patch["insert"] = {"rows": insert, **({} if at is None else {"at": at})}
-        e = engine("A store")
-        e.store_remember(self.path, "rows of {0}".format(region))
-        try:
-            e.store_patch(self.path, region, json.dumps(patch, default=str))
-        except Exception:
-            e.store_undo(self.path)
-            raise
-        return self
+        engine("A store").store_patch(self.path, region, json.dumps(patch, default=str), self._seen)
+        return self._did(self)
 
     def rename(self, region, name):
         """Give a region another name (found regions are often named after their sheet with
         a number). Its data and the logic that names it follow; the store is run, the
         workbook itself is not changed. The state before is kept (``undo``)."""
-        e = engine("A store")
-        e.store_remember(self.path, "name of {0}".format(region))
-        try:
-            e.store_rename_region(self.path, region, name)
-        except Exception:
-            e.store_undo(self.path)
-            raise
-        return self
+        engine("A store").store_rename_region(self.path, region, name, self._seen)
+        return self._did(self)
 
     def undo(self):
         """Take back the last change kept (``patch``, ``set_cells``): data, model and
         workbook are as before it. Returns what was undone, or ``None``."""
-        return engine("A store").store_undo(self.path)
+        return self._did(engine("A store").store_undo(self.path, self._seen))
 
     @property
     def tables(self):
@@ -171,18 +181,14 @@ class Store:
         directory of such files): for each its columns with ``dtype`` and, if calculated,
         ``logic``, what it ``reads``, and ``state``: ``calculated`` (worked out from the
         data alone) or ``kept`` (only the workbook can; ``why`` says why)."""
+        self._did()
         return {t["name"]: t for t in json.loads(engine("A store").store_tables(self.path))}
 
     def set_cells(self, sheet, cells):
         """Type into cells of the store's workbook, ``{"B7": 5, "D4": "=B4*2"}``, and run
         the store: data, model and workbook agree afterwards. Returns what ``run`` does."""
-        e = engine("A store")
-        e.store_remember(self.path, "cells of {0}".format(sheet))
-        try:
-            result = e.store_set_cells(self.path, json.dumps([[sheet, at, value] for at, value in cells.items()], default=str))
-        except Exception:
-            e.store_undo(self.path)
-            raise
+        result = engine("A store").store_set_cells(self.path, json.dumps([[sheet, at, value] for at, value in cells.items()], default=str), self._seen)
+        self._did()
         cells_, computed, not_computed, regions, changed = result
         return {"formula_cells": cells_, "computed": computed, "not_computed": dict(not_computed), "regions": dict(regions), "logic_changed": [tuple(c) for c in changed]}
 
@@ -202,27 +208,21 @@ class Store:
             for member in self.stacks[region]["members"]:
                 self.set_logic(member["region"], name, logic)
             return self
-        model = self.model
-        regions = {r["name"]: r for r in model["regions"]}
+        regions = self.regions
         if region not in regions:
             raise KeyError("no region named {0!r}; the regions are {1}".format(region, list(regions)))
         items = regions[region].get("columns") or regions[region].get("cells") or []
-        for item in items:
-            if item["name"] == name:
-                if logic is None:
-                    item.pop("logic", None)
-                else:
-                    item["logic"] = logic.lstrip("=")
-                self.save_model(model)
-                return self
-        raise KeyError("{0!r} has no column or cell {1!r}; it has {2}".format(region, name, [i["name"] for i in items]))
+        if not any(item["name"] == name for item in items):
+            raise KeyError("{0!r} has no column or cell {1!r}; it has {2}".format(region, name, [i["name"] for i in items]))
+        engine("A store").store_set_logic(self.path, region, name, None if logic is None else logic.lstrip("="), self._seen)
+        return self._did(self)
 
     def run(self):
         """Bring the store up to date: the data of the Parquet files and the logic of the
         model go into the workbook, every formula is calculated, and Parquet files,
         workbook and model are written anew. Returns a dict: formula_cells, computed,
         not_computed (reason -> cells), regions (name -> rows), logic_changed."""
-        cells, computed, not_computed, regions, changed = engine("A store").store_run(self.path)
+        cells, computed, not_computed, regions, changed = self._did(engine("A store").store_run(self.path, self._seen))
         return {"formula_cells": cells, "computed": computed, "not_computed": dict(not_computed), "regions": dict(regions), "logic_changed": [tuple(c) for c in changed]}
 
     def recalculate(self):
@@ -235,12 +235,12 @@ class Store:
           the engine has no plan for them or the plan does not hold for the data any more;
         * ``from_kept``: (region, name, what) calculated again, but from something kept.
         """
-        return _report(engine("A store").store_recalculate(self.path))
+        return _report(self._did(engine("A store").store_recalculate(self.path, self._seen)))
 
     # Data alone, without the workbook: the Parquet files with their notes are the document.
 
     def _tables(self, op, **args):
-        return _report(engine("A store").store_change(self.path, op, json.dumps({k: v for k, v in args.items() if v is not None})))
+        return _report(self._did(engine("A store").store_change(self.path, op, json.dumps({k: v for k, v in args.items() if v is not None}), self._seen)))
 
     def detach(self):
         """Let the data go on without its workbook: the workbook leaves the store, and

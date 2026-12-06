@@ -70,7 +70,13 @@ class TestHost implements Host {
   bool yes = true;
 
   @override
-  Future<bool> confirm(String question) async => yes;
+  Future<bool> confirm(String question) async {
+    asked.add(question);
+    return yes;
+  }
+
+  /// The questions of yes or no they were asked.
+  final asked = <String>[];
   @override
   Future<(String, List<int>)?> pickWorkbook() async => file;
   @override
@@ -94,10 +100,11 @@ extension Find on Screen {
   /// The button or link with a label (or the start of one).
   Act act(String label) {
     final acts = parts.whereType<Act>().toList();
-    return acts.where((a) => a.label == label).firstOrNull ?? acts.firstWhere((a) => a.label.startsWith(label), orElse: () => throw StateError('no act "$label" among ${acts.map((a) => a.label).toList()}'));
+    // By what it does ([Act.id]), else by its words ([W]).
+    return acts.where((a) => a.id == label || a.label == label).firstOrNull ?? acts.firstWhere((a) => a.label.startsWith(label), orElse: () => throw StateError('no act "$label" among ${acts.map((a) => a.label).toList()}'));
   }
 
-  bool has(String label) => parts.whereType<Act>().any((a) => a.label.startsWith(label));
+  bool has(String label) => parts.whereType<Act>().any((a) => a.id == label || a.label.startsWith(label));
 
   /// Everything written on the screen outside the grids.
   String get words => parts.whereType<Words>().map((w) => w.text).join('\n');

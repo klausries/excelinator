@@ -2,6 +2,47 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- CI checks what can be checked without the corpus and without a screen: all Rust
+  tests (with the workbooks of tests/m365), the package as released with all Python
+  tests, the app's core against the real server, the page in Chrome and that the page
+  kept in the repository is built from its sources, the module of the page without a
+  server, and (allowed to fail for now) the package and the server on Windows.
+- The app's controls have fixed ids (`Act.id`): the desktop menu bar is ordered by them
+  (it had followed labels that were renamed), the page writes them as `data-id`, the
+  desktop app as keys, and the tests of all three find controls by them or by the words
+  of `words.dart`, where a control is renamed in one line.
+- A plan takes the place of the workbook's values only where it gives them: tried in
+  memory (the files get what holds afterwards), when plans are lifted after a run and
+  when the data goes on without its workbook (which is calculated first if it is behind).
+  A run without a change writes no file anew.
+- The folder of a store as a promise for other programs (`docs/FORMAT.md`, format 1):
+  where the tables are, what a note says, what is private. `xl-mcp check DIR` checks a
+  folder against it. Stores written by the version of `1067b71` are read and worked on.
+- One door for every change of a store, whoever makes it (the app, an agent, the Python
+  package natively and on WebAssembly): it holds the store (a reader waits only for a
+  change, a change waits at most 30 s and says who holds it), refuses a change on an
+  older state, keeps the step and signs it. A change that fails leaves nothing behind.
+  The Python package remembers the state it last read (`Store.reload()`); its
+  `set_logic` goes through the engine. Opening a file again keeps the history. The
+  states kept for undo are clones where the file system has them; where it has not, undo
+  says when another program wrote into a file in place. In the browser without a server,
+  one tab changes a folder, another one beside it reads it.
+- Fixed: after someone else's change, rows picked by their number stayed picked (and
+  could be deleted though they were other rows by then).
+- Measured, and kept: `tools/test_all.sh` runs every test in order (Rust, Python, both
+  WebAssembly modules, the app's core, page and desktop) and says per step what passed;
+  `tools/measure.sh` writes what the gates hold to `measure/` (data calculated from its
+  notes against the workbook, the way back to Excel, the engine against the values Excel
+  stored, a large workbook in the server). `tests/m365` holds 23 small workbooks made as
+  with Microsoft 365 and calculated and saved by Excel itself (`tools/make_m365.py`).
+- A run says whether the workbook could be written onto its old file (`kept_base`); when
+  not, charts, pivot tables and macros it had are gone, and the answer says so.
+- Fixed: two formulas could be given a plan that calculated wrongly once the data
+  changed: one that still read cells by their address, and one that held values of the
+  data without saying which (found by the measurement above).
+- Fixed: on the WebAssembly engine (the Polars of the Python environment) a list, array
+  or struct value was taken leniently where the built-in engine refuses it (`[1, 2]` into
+  a list of text), and a mistyped method of a Polars expression got no suggestion.
 - The bridge (`skills/excel-bridge`): an agent on the person's own machine works through
   the excelinator page in a browser there, with nothing to install. `xl.py` (Python's
   standard library alone) shows the page, passes the agent's calls on to it (as commands
@@ -12,6 +53,37 @@
   command field, formulas with a preview, pasting cells as a start, what a column holds,
   the history of changes, and one sheet instead of four levels.
 - Data without a workbook: formulas by column names, new tables and columns.
+- From the workbook to the data, for people who know Excel: the start is one list of what
+  the folder holds, each with where it stands; a line above the data of a workbook says
+  how far its formulas run here and leads to the one that needs the workbook; a switch
+  »Daten | Mappe« says where one is; after a change everything is calculated at once,
+  as in Excel (a workbook that takes long calculates when asked, and its values are
+  marked until then); going on without the workbook says first what becomes of the
+  formulas; the program page keeps what developers need one step further.
+- A formula that looks something up in a table or counts over one (VLOOKUP, INDEX/MATCH,
+  SUMIF) calculates along with every change though the store has its workbook: it gets
+  the plan it would have without the workbook, where that gives the workbook's values,
+  and the plan is made anew when the data it holds changes. A change of a workbook of
+  500 000 rows calculates in 1 s where the workbook took 75 s.
+- Fixed: a lookup into a column of another table that is named like the formula's own
+  column found no such column.
+- New numbers from a file built like the workbook (next month's file, or a CSV export):
+  its rows come into the tables of the store; formulas, names, types and whatever was
+  changed there stay. What it does is said before it is done.
+- Several at the same data: every change in the history says when it was made and by
+  whom; a page shows within seconds what someone else (a person, an agent) changed; a
+  change made on a state that is no longer the store's is refused instead of hitting
+  another row; programs on the same folder take turns (a lock).
+- Fixed: data that went on without its workbook was no longer listed, and its workbook
+  could be read anew over it without a question.
+- Polars types in the app: an enum proposes its values and takes only those, a struct and
+  a list show what they hold and give their fields as columns, dates are typed as they
+  are written in German too, and what is no date is refused instead of written as empty.
+- From the workbook to Polars: one sentence says how far it is, a formula shows itself as
+  Polars writes it, and the program stands in the head and names the tables as the data does.
+- Without a mouse: a way out of the grid (Escape, F6), the menus of a cell and a column
+  by key, roles and announcements for screen readers on the page; colours with the
+  contrast WCAG 2.1 AA asks for; one message at a time, and only for what went wrong.
 - The desktop app (Flutter) is not part of this release.
 
 ## 0.1.0.dev1 (pre-alpha)

@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "workbook": "workbook.xlsx",
+  "stacks": [],
+  "about": "regions of the workbook; data/*.parquet hold their values. Change the Parquet files and the `logic` of calculated columns and cells, then run the store: the workbook, the Parquet files and this file are written anew. `formula` is the logic as the workbook has it (not read back). `exceptions` are the rows of a column (`row` from 0 in the data) that are not as the column is: a logic of their own, or a plain value in a calculated column; they stay as they are (not read back). `stacks` are tables of several sheets that are built alike (not read back): a stack is read and written by its name as one table with the column `sheet` in front.",
+  "regions": [
+    {
+      "name": "Prices",
+      "kind": "table",
+      "sheet": "Prices",
+      "ref": "A1:E6",
+      "source": "excel table",
+      "data": "data/Prices.parquet",
+      "columns": [
+        {
+          "name": "product",
+          "dtype": "String"
+        },
+        {
+          "name": "net",
+          "dtype": "Float64"
+        },
+        {
+          "name": "tax",
+          "dtype": "Float64",
+          "logic": "Tax_rate",
+          "formula": "Parameters!$B$1"
+        },
+        {
+          "name": "gross",
+          "dtype": "Float64",
+          "logic": "Prices[[#This Row],[net]]*(1+Prices[[#This Row],[tax]])",
+          "formula": "Prices[[#This Row],[net]]*(1+Prices[[#This Row],[tax]])"
+        },
+        {
+          "name": "share",
+          "dtype": "Float64",
+          "logic": "Prices[[#This Row],[gross]]/SUM(Prices[gross])",
+          "formula": "Prices[[#This Row],[gross]]/SUM(Prices[gross])"
+        }
+      ]
+    },
+    {
+      "name": "Parameters",
+      "kind": "cells",
+      "sheet": "Parameters",
+      "ref": "A1:B4",
+      "source": "detected",
+      "data": "data/Parameters.parquet",
+      "cells": [
+        {
+          "name": "Tax rate",
+          "dtype": "Float64",
+          "cell": "B1"
+        },
+        {
+          "name": "Total gross",
+          "dtype": "Float64",
+          "logic": "SUM(Prices[gross])",
+          "formula": "SUM(Prices[gross])",
+          "cell": "B2"
+        },
+        {
+          "name": "As of",
+          "dtype": "Date",
+          "cell": "B3"
+        },
+        {
+          "name": "Items",
+          "dtype": "Int64",
+          "logic": "ROWS(Prices[#Data])",
+          "formula": "ROWS(Prices[#Data])",
+          "cell": "B4"
+        }
+      ]
+    }
+  ]
+}

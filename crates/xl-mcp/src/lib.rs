@@ -102,6 +102,8 @@ impl Config {
         }
     }
 
+    /// The Excel, Parquet and CSV files of the workspace, each with whether it has its
+    /// store (the data taken from it, with or without the workbook by now).
     pub(crate) fn workbooks(&self) -> Result<Vec<(String, bool)>, String> {
         let Some(w) = &self.workspace else {
             return Err("this server works on paths of its machine: name the Excel file by its path in open_workbook".into());
@@ -111,7 +113,7 @@ impl Config {
             let name = e.file_name().to_string_lossy().into_owned();
             let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
             if e.path().is_file() && matches!(ext.as_str(), "xlsx" | "xlsm" | "xls") && !name.starts_with(['.', '~']) {
-                out.push((name.clone(), w.join(format!("{name}.store")).join("model.json").exists()));
+                out.push((name.clone(), is_store(&w.join(format!("{name}.store")))));
             }
             // A Parquet or CSV file is data to open as it is: its store is a folder that holds its table.
             if e.path().is_file() && matches!(ext.as_str(), "parquet" | "csv" | "tsv") && !name.starts_with('.') {
@@ -268,6 +270,18 @@ pub fn launch(args: &[String]) -> Result<Launch, String> {
 #[cfg(feature = "native")]
 pub fn cli() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `xl-mcp check DIR`: whether a folder is a store as other programs read it (docs/FORMAT.md).
+    if args.first().map(String::as_str) == Some("check") {
+        let Some(dir) = args.get(1) else {
+            eprintln!("xl-mcp check DIR");
+            std::process::exit(2)
+        };
+        let (lines, ok) = engine::store::check(&*engine::backend(), Path::new(dir));
+        for line in lines {
+            println!("{line}");
+        }
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     match launch(&args) {
         Err(why) => {
             eprintln!("{why}");
@@ -281,4 +295,13 @@ pub fn cli() {
             }
         }
     }
+}
+
+/// Whether a folder holds data of ours: a store with its workbook (`model.json`), or
+/// Parquet files alone, beside each other or (a store whose workbook left: its name
+/// says that it was one; a program has a folder `data` too) in `data`.
+pub(crate) fn is_store(dir: &Path) -> bool {
+    let parquet = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".parquet"));
+    let was_store = dir.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".store"));
+    dir.join("model.json").exists() || parquet(dir) || (was_store && parquet(&dir.join("data")))
 }
