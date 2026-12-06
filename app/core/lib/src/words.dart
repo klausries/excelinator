@@ -47,6 +47,8 @@ abstract final class W {
   static const sortDown = 'Absteigend sortieren';
   static const unsort = 'Sortierung aufheben';
   static const unfilter = 'Filter aufheben';
+  static const format = 'Format';
+  static const otherFormat = 'Anderes Format …';
   static const filterValues = 'Nach Werten filtern …';
   static const greaterThan = 'Größer als …';
   static const lessThan = 'Kleiner als …';

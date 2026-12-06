@@ -206,7 +206,26 @@ pub fn notes(ex: &dyn Executor, wb: &Workbook) -> Vec<J> {
 
 /// The notes of the regions `found`; `guarded`: plans that do not hold for every value
 /// are noted too (see [`crate::plans::Mapper::guarded`]).
+/// The number format of a cell, where it has one (not `General`).
+fn format_at(wb: &Workbook, at: &crate::frame::CellIndex, sheet: u32, row: u32, col: u32) -> Option<String> {
+    let i = *at.get(&(sheet, row, col))?;
+    let f = &wb.styles.get(wb.cells.style[i] as usize)?.num_format;
+    (!f.is_empty() && f != "General").then(|| f.clone())
+}
+
+/// The number format most cells of a column of a table have (a row of its own that is
+/// formatted otherwise is not said).
+fn format_of_column(wb: &Workbook, at: &crate::frame::CellIndex, r: &Region, col: u32) -> Option<String> {
+    let (first, last) = r.data_rows()?;
+    let mut count: HashMap<Option<String>, usize> = HashMap::new();
+    for row in first..=last {
+        *count.entry(format_at(wb, at, r.area.sheet, row, col)).or_default() += 1;
+    }
+    count.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).and_then(|(f, _)| f)
+}
+
 pub(crate) fn notes_of(ex: &dyn Executor, wb: &Workbook, found: &[Region], guarded: bool) -> Vec<J> {
+    let at = crate::frame::cell_index(wb);
     let context = crate::plans::Context::new(wb, found);
     let mut mapper = crate::plans::Mapper::new(wb, found, &context, Some(ex));
     mapper.mixed = true;
@@ -246,6 +265,9 @@ pub(crate) fn notes_of(ex: &dyn Executor, wb: &Workbook, found: &[Region], guard
                     .iter()
                     .map(|c| {
                         let mut x = json!({ "name": c.name, "dtype": c.dtype, "cell": format!("{}{}", xl_formula::col_name(c.col + 1), c.row + 1) });
+                        if let Some(f) = format_at(wb, &at, r.area.sheet, c.row, c.col) {
+                            x["format"] = json!(f);
+                        }
                         if let Some(f) = &c.formula {
                             said(&mut x, &c.logic, f);
                             planned(&mut x, mapper.map(k, &c.name));
@@ -258,6 +280,9 @@ pub(crate) fn notes_of(ex: &dyn Executor, wb: &Workbook, found: &[Region], guard
                     .iter()
                     .map(|c| {
                         let mut x = json!({ "name": c.name, "dtype": c.dtype });
+                        if let Some(f) = format_of_column(wb, &at, r, c.col) {
+                            x["format"] = json!(f);
+                        }
                         // A column without a translation as a whole is worked out row by
                         // row, where rows of it have one.
                         let mut each = false;
@@ -1148,7 +1173,7 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
     };
     let item = |c: &J| {
         let mut o = json!({ "name": c["name"], "dtype": c["dtype"] });
-        for key in ["cell", "formula", "why", "polars", "expr", "derived"] {
+        for key in ["cell", "formula", "why", "polars", "expr", "derived", "format"] {
             if !c[key].is_null() {
                 o[key] = c[key].clone();
             }

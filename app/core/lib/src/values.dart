@@ -521,3 +521,64 @@ String _formula(String f, Map<String, String> names, {required bool toGerman, bo
   }
   return out.toString();
 }
+
+/// A number as a number format of Excel shows it here (`#,##0.00 "€"` → `19,90 €`, `0.0%`
+/// → `13,2 %`, `#,##0` → `1.234`, `dd.mm.yyyy` → `31.01.2026` for the serial number of a
+/// date); null where there is no format, or one of forms not read here (then the value
+/// is shown as its type says).
+String? formatted(Object? v, Object? format) {
+  if (v is! num || format is! String || format.isEmpty || format == 'General' || !v.isFinite) return null;
+  var f = format.split(';').first;
+  // A currency in brackets (`[$€-407]`); colours and conditions are not shown.
+  String? symbol;
+  final bracket = RegExp(r'\[\$([^\]\-]*)(-[^\]]*)?\]').firstMatch(f);
+  if (bracket != null) {
+    symbol = bracket[1];
+    f = f.replaceFirst(bracket[0]!, symbol!.isEmpty ? '' : '"$symbol"');
+  }
+  f = f.replaceAll(RegExp(r'\[[^\]]*\]'), '');
+  final bare = f.replaceAll(RegExp(r'"[^"]*"'), '').replaceAll(RegExp(r'\\.'), '').replaceAll(RegExp(r'[_*].'), '');
+  // A date or a time.
+  if (RegExp(r'[dyh]|mmm|m+[-./]|[-./]m+', caseSensitive: false).hasMatch(bare) && !bare.contains('0')) {
+    final day = DateTime.utc(1899, 12, 30).add(Duration(milliseconds: (v * 86400000).round()));
+    String two(int n) => n.toString().padLeft(2, '0');
+    final date = '${two(day.day)}.${two(day.month)}.${day.year}';
+    final time = '${two(day.hour)}:${two(day.minute)}';
+    final hasDate = RegExp(r'[dy]', caseSensitive: false).hasMatch(bare) || bare.toLowerCase().contains('mm-dd');
+    final hasTime = RegExp(r'h', caseSensitive: false).hasMatch(bare);
+    return [if (hasDate) date, if (hasTime) time].join(' ');
+  }
+  final number = RegExp(r'[#0,]*[0#](\.[0#]+)?').firstMatch(bare);
+  if (number == null) return null;
+  final percent = bare.contains('%');
+  final places = number[1] == null ? 0 : number[1]!.substring(1).split('').where((c) => c == '0').length;
+  final optional = number[1] == null ? 0 : number[1]!.substring(1).split('').where((c) => c == '#').length;
+  final grouped = number[0]!.split('.').first.contains(',');
+  var n = (percent ? v * 100 : v).abs();
+  var text = n.toStringAsFixed(places + optional);
+  if (optional > 0) text = text.replaceFirst(RegExp(r'0{1,' '$optional' r'}$'), '').replaceFirst(RegExp(r'\.$'), '');
+  final [whole, ...rest] = text.split('.');
+  final out = StringBuffer();
+  for (var k = 0; k < whole.length; k++) {
+    if (grouped && k > 0 && (whole.length - k) % 3 == 0) out.write('.');
+    out.write(whole[k]);
+  }
+  final body = '${(percent ? v * 100 : v) < 0 && double.parse(text) != 0 ? '-' : ''}$out${rest.isEmpty ? '' : ',${rest.first}'}';
+  // What stands before and after the number in the format (a currency, a unit).
+  final at = f.indexOf(RegExp(r'[#0]'));
+  String words(String s) => [for (final m in RegExp(r'"([^"]*)"|([€$£¥])').allMatches(s)) m[1] ?? m[2]!].join().trim();
+  final before = words(f.substring(0, at < 0 ? 0 : at)), after = words(f.substring(at < 0 ? 0 : at));
+  return [if (before.isNotEmpty) before, '$body${percent ? ' %' : ''}', if (after.isNotEmpty) after].join(' ');
+}
+
+/// The number formats offered for a column, in words, as Excel writes them (null: as
+/// the type says).
+const numberFormats = <(String, String?)>[
+  ('Standard', null),
+  ('Zahl: 1.234', '#,##0'),
+  ('Zahl: 1.234,50', '#,##0.00'),
+  ('Euro: 1.234,50 €', '#,##0.00 "€"'),
+  ('Prozent: 12 %', '0%'),
+  ('Prozent: 12,5 %', '0.0%'),
+  ('Datum: 31.01.2026', 'dd.mm.yyyy'),
+];

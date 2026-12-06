@@ -60,6 +60,8 @@ pub(crate) fn tools(remote: bool) -> J {
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string" } }, "required": ["store", "region", "name"] } },
         { "name": "drop_table", "description": "Take a table of data without a workbook away. Refused while a formula of another table names it.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region }, "required": ["store", "region"] } },
+        { "name": "set_format", "description": "How the numbers of a column of data without a workbook (or of an analysis) are shown, as Excel writes a number format: #,##0.00 \"€\", 0.0%, dd.mm.yyyy; for single values `name` is the cell. Omit `format` to show them as their type says. The data stays as it is; export_workbook writes the format. With a workbook, formats are the workbook's (describe shows them).",
+          "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string" }, "format": { "type": "string" } }, "required": ["store", "region", "name"] } },
         { "name": "rename_region", "description": "Give a region another name (found regions are often named after their sheet with a number: Sheet1_3). Its data and the logic that names it follow; the workbook itself is not changed.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string", "description": "The new name." } }, "required": ["store", "region", "name"] } },
         { "name": "run", "description": "Bring the store up to date: data and logic go into the workbook, every formula is calculated as Excel does, and data, model and workbook are written anew. Reports what could not be calculated.",
@@ -221,7 +223,7 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
     let through = |op: &str, args: J| crate::api::call(cfg, op, &args).map(|v| v.to_string());
     match name {
         "change_rows" => through("patch", json!({ "store": args["store"], "region": args["region"], "patch": { "set": args["set"], "delete": args["delete"], "insert": args["insert"] }, "then": args["then"] })),
-        "recalculate" | "undo" | "detach" | "new_table" | "add_column" | "rename_column" | "move_column" | "drop_column" | "rename_table" | "drop_table" => through(name, args.clone()),
+        "recalculate" | "undo" | "detach" | "new_table" | "add_column" | "rename_column" | "move_column" | "drop_column" | "rename_table" | "drop_table" | "set_format" => through(name, args.clone()),
         "derive_table" => through("derive", args.clone()),
         "app_call" => through(text_arg(args, "op")?, if args["args"].is_object() { args["args"].clone() } else { json!({}) }),
         "show_app" => {

@@ -81,23 +81,32 @@ fn style_of(wb: &mut Workbook, format: &str) -> u32 {
 }
 
 /// The values of a column as cells from row `first` down.
-fn put_column(wb: &mut Workbook, s: u32, col: u32, first: u32, data: &crate::data::Data) -> Result<(), String> {
+fn put_column(wb: &mut Workbook, s: u32, col: u32, first: u32, data: &crate::data::Data, format: Option<&str>) -> Result<(), String> {
     use crate::apply::Put;
+    let shown = format.map(|f| style_of(wb, f)).unwrap_or(0);
     for (k, put) in crate::apply::puts(data, false)?.into_iter().enumerate() {
         let r = first + k as u32;
         match put {
             Put::Blank => {}
-            Put::Number(n) => wb.cells.push(s, r, col, Value::Number(n), None, 0),
+            Put::Number(n) => wb.cells.push(s, r, col, Value::Number(n), None, shown),
             Put::Bool(v) => wb.cells.push(s, r, col, Value::Bool(v), None, 0),
             Put::Text(t) => wb.cells.push(s, r, col, Value::Text(t), None, 0),
-            Put::Moment(n, format) => {
+            Put::Moment(n, kind) => {
                 // (A date as Excel shows dates where it is opened: its short date, number 14.)
-                let style = style_of(wb, if format == "yyyy-mm-dd" { "mm-dd-yy" } else { format });
+                let style = match format {
+                    Some(_) => shown,
+                    None => style_of(wb, if kind == "yyyy-mm-dd" { "mm-dd-yy" } else { kind }),
+                };
                 wb.cells.push(s, r, col, Value::Number(n), None, style);
             }
         }
     }
     Ok(())
+}
+
+/// The number format the note gives a column or single value.
+fn format_of<'a>(note: &'a J, name: &str) -> Option<&'a str> {
+    note["columns"].as_array()?.iter().find(|c| c["name"] == name)?["format"].as_str()
 }
 
 /// Why a calculated column goes into the file as its values (`None`: it can be a formula).
@@ -158,12 +167,12 @@ pub fn built(b: &dyn Backend, dir: &Path, which: Which) -> Result<(Workbook, Val
             let wide = if crate::long::is_long(&frame) { store::wide(frame)? } else { frame };
             for (r, c) in wide.columns.iter().enumerate() {
                 wb.cells.push(s, r as u32, 0, Value::Text(c.name.clone()), None, 0);
-                put_column(&mut wb, s, 1, r as u32, &c.data)?;
+                put_column(&mut wb, s, 1, r as u32, &c.data, format_of(note, &c.name))?;
             }
         } else {
             for (k, c) in frame.columns.iter().enumerate() {
                 wb.cells.push(s, 0, k as u32, Value::Text(c.name.clone()), None, 0);
-                put_column(&mut wb, s, k as u32, 1, &c.data)?;
+                put_column(&mut wb, s, k as u32, 1, &c.data, format_of(note, &c.name))?;
             }
             let names: Vec<String> = frame.columns.iter().map(|c| c.name.clone()).collect();
             let id = wb.sheets.iter().map(|x| x.tables.len()).sum::<usize>() + 1;

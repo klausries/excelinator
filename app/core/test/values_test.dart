@@ -48,4 +48,19 @@ void main() {
     expect(formulaGerman("IF(A1>0,'Mein Blatt'!B2,Sum_total)", german), "WENN(A1>0;'Mein Blatt'!B2;Sum_total)");
     expect(formulaEnglish('summewenn(a;b)', german), 'SUMIF(a,b)');
   });
+
+  test('numbers as their format in Excel shows them here', () {
+    expect(formatted(19.9, '#,##0.00 "€"'), '19,90 €');
+    expect(formatted(1250, '#,##0.00 "€"'), '1.250,00 €');
+    expect(formatted(0.132, '0.0%'), '13,2 %');
+    expect(formatted(0.19, '0%'), '19 %');
+    expect(formatted(1234, '#,##0'), '1.234');
+    expect(formatted(-1234.567, '#,##0.00'), '-1.234,57');
+    expect(formatted(12.5, '[\$€-407] #,##0.00'), '€ 12,50');
+    expect(formatted(46053, 'dd.mm.yyyy'), '31.01.2026');
+    expect(formatted(46053, 'mm-dd-yy'), '31.01.2026');
+    expect(formatted(46053.5, 'dd.mm.yyyy hh:mm'), '31.01.2026 12:00');
+    expect(formatted(3.14159, '0.0#'), '3,14');
+    expect((formatted(3, 'General'), formatted('x', '0.0'), formatted(3, null)), (null, null, null));
+  });
 }

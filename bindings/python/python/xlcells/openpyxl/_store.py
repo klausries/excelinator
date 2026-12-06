@@ -298,6 +298,13 @@ class Store:
         """A new, empty column of data in a table (data alone)."""
         self._tables("add_column", table=table, column=column, dtype=dtype)
 
+    def set_format(self, table, column, format=None):
+        """How the numbers of a column are shown (data alone, or an analysis; of single
+        values: of the cell named `column`), as Excel writes a number format:
+        ``'#,##0.00 "€"'``, ``"0.0%"``, ``"dd.mm.yyyy"``; None as their type says. The data
+        stays as it is; ``to_excel`` writes the format. ``tables`` names it as ``format``."""
+        return self._tables("set_format", table=table, column=column, format=format)
+
     def set_type(self, table, column, dtype):
         """Give a column of data another type (data alone): any type of Polars, written
         as Polars names it (``Int32``, ``Decimal(10, 2)``, ``Datetime(us, Europe/Berlin)``,

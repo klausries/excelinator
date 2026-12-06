@@ -83,6 +83,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("codes", Class::Other, "app_call", "- the ids of refusals, for a program that translates them"),
     ("sample", Class::Other, "app_call", "- a workbook to try the app on: xlcells.openpyxl.load_workbook of any"),
     ("set_type", Class::Change, "app_call", "set_type"),
+    ("set_format", Class::Change, "set_format", "set_format"),
     ("rename_column", Class::Change, "rename_column", "rename_column"),
     ("drop_column", Class::Change, "drop_column", "drop_column"),
     ("drop_table", Class::Change, "drop_table", "drop_table"),
@@ -859,6 +860,11 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         // The ids of refusals, with their arguments: what the app has a text of its own for.
         "codes" => Ok(json!({ "codes": xl_engine::said::IDS.iter().map(|(id, args)| json!({ "id": id, "args": args })).collect::<Vec<_>>() })),
+        "set_format" => {
+            let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
+            free(&dir, region)?;
+            change(&dir, &format!("format of {region}[{name}]"), || tables::set_format(&dir, region, name, args["format"].as_str()).map(|_| json!({})))
+        }
         "set_type" => {
             let (dir, region, name, dtype) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "dtype")?);
             free(&dir, region)?;

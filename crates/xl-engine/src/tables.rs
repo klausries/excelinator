@@ -533,7 +533,13 @@ fn noted(note: &mut J, mut entry: J, plan: Option<J>) {
     }
     let mut columns = note["columns"].as_array().cloned().unwrap_or_default();
     match columns.iter_mut().find(|c| c["name"] == column) {
-        Some(c) => *c = entry,
+        Some(c) => {
+            // How its numbers are shown stays the column's.
+            if entry["format"].is_null() && !c["format"].is_null() {
+                entry["format"] = c["format"].clone();
+            }
+            *c = entry
+        }
         None => columns.push(entry),
     }
     // The numbers of the plans in use, in the order of their first use.
@@ -849,6 +855,23 @@ pub fn add_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype:
     };
     noted(&mut files[at].1, entry, None);
     store::write_parquet(b, &files[at].0, &frame, Some(&files[at].1))
+}
+
+/// How the numbers of a column (of single values: of one, by its name) are shown: a number
+/// format as Excel writes it (`#,##0.00 "€"`, `0.0%`, `dd.mm.yyyy`); `None` as their type
+/// says. The data stays as it is; the file for Excel takes it.
+pub fn set_format(b: &dyn Backend, dir: &Path, table: &str, column: &str, format: Option<&str>) -> Result<(), String> {
+    let mut files = store::noted_files(b, dir)?;
+    let at = table_at(&files, table)?;
+    changeable(dir, &files[at].1)?;
+    let entry = files[at].1["columns"].as_array_mut().into_iter().flatten().find(|c| c["name"] == column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?;
+    match format.map(str::trim).filter(|f| !f.is_empty() && *f != "General") {
+        Some(f) => entry["format"] = json!(f),
+        None => {
+            entry.as_object_mut().map(|o| o.remove("format"));
+        }
+    }
+    store::write_parquet(b, &files[at].0, &store::read_parquet(b, &files[at].0)?, Some(&files[at].1))
 }
 
 /// Give a column of data another type: its values are cast (what is no value of the
@@ -1330,8 +1353,10 @@ pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
         // and the rows that are not as the column is (they keep the values they have).
         let plain = |c: &J| {
             let mut o = json!({ "name": c["name"], "dtype": c["dtype"] });
-            if !c["cell"].is_null() {
-                o["cell"] = c["cell"].clone();
+            for key in ["cell", "format"] {
+                if !c[key].is_null() {
+                    o[key] = c[key].clone();
+                }
             }
             if let Some(rows) = c["exceptions"].as_array() {
                 // A row with a formula of its own keeps it, written with names and translated
@@ -1366,7 +1391,7 @@ pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
     for (k, name, why) in differing(b, &items, &notes, &planned_now) {
         let Some(c) = files[k].1["columns"].as_array().and_then(|cs| cs.iter().find(|c| c["name"] == name.as_str())).cloned() else { continue };
         let mut entry = json!({ "name": c["name"], "dtype": c["dtype"], "formula": c["logic"].as_str().or(c["formula"].as_str()), "why": why });
-        for key in ["cell", "exceptions"] {
+        for key in ["cell", "exceptions", "format"] {
             if !c[key].is_null() {
                 entry[key] = c[key].clone();
             }
@@ -1391,7 +1416,7 @@ pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
 /// * `set_formula` `{table, column, formula}` (no `formula`: data again);
 /// * `add_column` `{table, column, dtype}`, `rename_column` `{table, column, to}`,
 ///   `move_column` `{table, column, at}`, `drop_column` `{table, column}`,
-///   `rename_table` `{table, to}`, `drop_table` `{table}`;
+///   `rename_table` `{table, to}`, `drop_table` `{table}`, `set_format` `{table, column, format}`;
 /// * `derive` `{table, spec}`: a table made from others (see [`derive`]);
 /// * `detach` and `recalculate`, without arguments.
 pub fn call(b: &dyn Backend, dir: &Path, op: &str, a: &J) -> Result<Recalculation, String> {
@@ -1407,6 +1432,7 @@ pub fn call(b: &dyn Backend, dir: &Path, op: &str, a: &J) -> Result<Recalculatio
         "set_formula" => set_formula(b, dir, text("table")?, text("column")?, a["formula"].as_str()),
         "add_column" => nothing(add_column(b, dir, text("table")?, text("column")?, a["dtype"].as_str().unwrap_or("Float64"))),
         "set_type" => set_type(b, dir, text("table")?, text("column")?, text("dtype")?),
+        "set_format" => nothing(set_format(b, dir, text("table")?, text("column")?, a["format"].as_str())),
         "adopt" => nothing(adopt(b, dir).map(|_| ())),
         "rename_column" => rename_column(b, dir, text("table")?, text("column")?, text("to")?),
         "drop_column" => nothing(drop_column(b, dir, text("table")?, text("column")?)),
@@ -1416,7 +1442,7 @@ pub fn call(b: &dyn Backend, dir: &Path, op: &str, a: &J) -> Result<Recalculatio
         "derive" => derive(b, dir, text("table")?, &a["spec"]),
         "detach" => detach(b, dir),
         "recalculate" => recalculate(b, dir),
-        other => Err(format!("{other:?} is no change of tables; there are new_table, set_formula, add_column, set_type, rename_column, move_column, drop_column, rename_table, drop_table, derive, adopt, detach, recalculate")),
+        other => Err(format!("{other:?} is no change of tables; there are new_table, set_formula, add_column, set_type, set_format, rename_column, move_column, drop_column, rename_table, drop_table, derive, adopt, detach, recalculate")),
     }
 }
 

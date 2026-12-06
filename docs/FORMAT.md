@@ -51,6 +51,7 @@ of its own, "files from outside").
 | `columns[].why` | where it has none: why (only the workbook calculates it) |
 | `columns[].exceptions` | rows that are not as the column is: `row` (from 0), and their own `formula` or a plain value |
 | `columns[].each` | a plan for each row, where the column has none as a whole |
+| `columns[].format` | the number format of the column as Excel writes it (`#,##0.00 "€"`, `0.0%`, `dd.mm.yyyy`): of a workbook's table the format most of its cells have (a row formatted otherwise is not said); of single values each cell's; of data alone what was given it |
 | `columns[].polars` | the column's own type, where it is not one of the nine kinds (`Int16`, `Decimal(10, 2)`, `List(String)`) |
 | `columns[].expr` | a column written as an expression of Polars (`pl.col("a").rolling_mean(3)`) |
 | `columns[].baked`, `reads`, `seen` | a plan that holds values of the data: what it read, and a mark of the values it was made from |

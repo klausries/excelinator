@@ -496,7 +496,8 @@ extension _Data on App {
         return Cell(shown(tried[number]), number: tried[number] is num, ground: Ground.preview, tip: 'Vorschau: Das ergäbe die Formel, die gerade getippt wird', tap: () => pick(item, except));
       }
       return Cell(
-        shownAs(value, typeOf(meta)),
+        // (As the workbook's number format shows it, where it has one.)
+        formatted(value, meta['format']) ?? shownAs(value, typeOf(meta)),
         number: value is num,
         suggest: switch (fixed || cells ? null : choicesOf(typeOf(meta))) {
           final choices? => (text, cursor) => proposeChoice(text, cursor, choices, (t, c) => propose(t, c, known)),
@@ -655,6 +656,16 @@ extension _Data on App {
               if (to != null) await _renameColumn(name, to);
             })),
             if (types(c) case final all when all.isNotEmpty) Act(W.type, id: 'type', null, menu: all),
+            // How its numbers are shown (with a workbook, the workbook says it).
+            if (byNames && const ['Int64', 'Float64'].contains(c['dtype']))
+              Act(W.format, id: 'format', null, menu: [
+                for (final (words, code) in numberFormats)
+                  Act(words, () => _do(() => _change('set_format', {'region': place.item, 'name': name, 'format': ?code}, (_) => 'Spalte $name: $words.')), on: c['format'] == code),
+                Act(W.otherFormat, id: 'other.format', () => _do(() async {
+                  final code = await host.ask('Zahlenformat der Spalte $name, wie Excel es schreibt (z. B. #,##0.00 "€", 0.0%, dd.mm.yyyy):', initial: '${c['format'] ?? ''}');
+                  if (code != null) await _change('set_format', {'region': place.item, 'name': name, 'format': code.trim()}, (_) => 'Spalte $name: $code.');
+                })),
+              ]),
             if (!made)
               if (fieldsOf(typeOf(c)) case final fields?)
                 Act(W.fieldsAsColumns, id: 'fields.as.columns', () => _do(() async {
@@ -933,7 +944,7 @@ extension _Data on App {
           for (final c in columns)
             () {
               final s = summary[c['name']] as Map?;
-              return Cell(s == null ? '' : shown(s['sum']), number: true, tip: s == null ? null : 'Anzahl ${s['count']}, Minimum ${shown(s['min'])}, Maximum ${shown(s['max'])}');
+              return Cell(s == null ? '' : formatted(s['sum'], c['format']) ?? shown(s['sum']), number: true, tip: s == null ? null : 'Anzahl ${s['count']}, Minimum ${shown(s['min'])}, Maximum ${shown(s['max'])}');
             }(),
           if (built) const Cell(''),
         ],

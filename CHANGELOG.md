@@ -2,6 +2,12 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Numbers in the format of the workbook: the notes carry `format` (of a column the format
+  most of its cells have, of single values each cell's), kept by run, rename, move and
+  detach; the app reads the frequent forms (places, thousands, percent, currency, dates)
+  as Excel shows them here (`19,90 €`, `13,2 %`, `1.234`, `31.01.2026`). Without a
+  workbook a number column gets a »Format« (`set_format`, `Store.set_format`), and the
+  file for Excel writes it.
 - Few things first: a new person sees a simple head (the file with »Gespeichert«,
   Daten | Mappe, undo and redo, »Daten aktualisieren …«, »Als Excel-Datei speichern …«,
   »Mehr«, »?«); the rest is under »Mehr«, »Alle Funktionen zeigen« is remembered. »?«

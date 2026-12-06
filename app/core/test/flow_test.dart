@@ -1002,6 +1002,35 @@ void main() {
     expect(filterOf('n', '= 1.000; 2,5; leer'), {'column': 'n', 'op': 'in', 'value': ['1000', '2.5', null]});
   });
 
+  test('numbers as the workbook formats them, single values each as its cell; kept when the data goes on alone, and given there', () async {
+    File('$root/app/core/test/data/formats.xlsx').copySync('${server.workspace.path}/formats.xlsx');
+    final store = (await app.backend.call('open', {'file': 'formats.xlsx'}))['store'] as String;
+    await app.backend.call('run', {'store': store});
+    await after(() => app.go(Place(store, Level.data, 'Sales')));
+    expect(app.screen.grid.column('price'), ['19,90 €', '5,50 €', '1.250,00 €']);
+    expect(app.screen.grid.column('share'), ['13,2 %', '25,0 %', '61,8 %']);
+    expect(app.screen.grid.column('qty'), ['1.234', '20', '99']);
+    expect(app.screen.grid.column('total').first, '24.556,60 €');
+    expect(app.screen.grid.column('due').first, '31.01.2026');
+    await after(() => app.go(Place(store, Level.data, 'Model')));
+    expect(app.screen.grid.column('value'), ['19 %', '1.234,50 €', '31.01.2026'], reason: 'each single value as its cell is formatted');
+    // The data goes on alone: the formats stay, through a new name and another place.
+    await after(() => app.go(Place(store, Level.data, 'Sales')));
+    expect(app.press('detach'), isTrue);
+    await app.settled;
+    expect(app.hasBook, isFalse);
+    host.answers.add('preis');
+    await after(() => app.screen.grid.ofColumn('price', 'Umbenennen').run!());
+    await after(() => app.screen.grid.ofColumn('preis', W.left).run!());
+    expect(app.screen.grid.column('preis'), ['19,90 €', '5,50 €', '1.250,00 €']);
+    // And given here, from the menu of a column.
+    await after(() => pick(app.screen.grid.ofColumn('qty', W.format).menu, 'Euro: 1.234,50 €').run!());
+    expect(app.screen.grid.column('qty').first, '1.234,00 €');
+    expect(list(app.table!['columns']).firstWhere((c) => c['name'] == 'qty')['format'], '#,##0.00 "€"');
+    await after(() => pick(app.screen.grid.ofColumn('qty', W.format).menu, 'Standard').run!());
+    expect(app.screen.grid.column('qty').first, '1.234');
+  });
+
   test('rows are filtered, sorted, searched, added and deleted', () async {
     await open();
     await after(() => app.screen.grid.cols[1].filter!.done!('>= 3'));

@@ -1087,3 +1087,37 @@ fn the_data_goes_to_someone_who_has_only_excel() {
     let names: Vec<String> = zip.file_names().map(|n| n.unwrap().to_string()).collect();
     assert!(names.iter().any(|n| n.ends_with("Orders.parquet")) && !names.iter().any(|n| n.starts_with(".undo")), "{names:?}");
 }
+
+#[test]
+fn numbers_keep_the_format_of_the_workbook_on_every_way() {
+    let app = App::start("formats");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/core/test/data/formats.xlsx"), app.dir.join("formats.xlsx")).unwrap();
+    let s = app.call("open", json!({ "file": "formats.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+    app.call("run", json!({ "store": s }));
+    let format = |table: &str, name: &str| {
+        let t = app.call("tables", json!({ "store": s }))["tables"].as_array().unwrap().iter().find(|t| t["name"] == table).cloned().unwrap();
+        t["columns"].as_array().unwrap().iter().find(|c| c["name"] == name).map(|c| c["format"].clone()).unwrap_or(J::Null)
+    };
+    // Of a column the format of its cells; of single values each cell's.
+    assert_eq!((format("Sales", "price"), format("Sales", "share"), format("Sales", "qty"), format("Sales", "item")), (json!("#,##0.00 \"€\""), json!("0.0%"), json!("#,##0"), J::Null));
+    assert_eq!((format("Model", "Tax rate"), format("Model", "Fee"), format("Model", "Due")), (json!("0%"), json!("#,##0.00 \"€\""), json!("dd.mm.yyyy")));
+    // A run, a new name, the data going on alone: the format stays.
+    app.call("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 0, "column": "price", "value": 20 }] }, "then": "run" }));
+    app.call("rename", json!({ "store": s, "region": "Model", "name": "Inputs" }));
+    app.call("detach", json!({ "store": s }));
+    assert_eq!((format("Sales", "price"), format("Inputs", "Tax rate")), (json!("#,##0.00 \"€\""), json!("0%")));
+    // Given here, and taken to Excel.
+    app.call("set_format", json!({ "store": s, "region": "Sales", "name": "qty", "format": "0.00" }));
+    app.call("set_logic", json!({ "store": s, "region": "Sales", "name": "total", "logic": "price*qty" }));
+    assert_eq!((format("Sales", "qty"), format("Sales", "total")), (json!("0.00"), json!("#,##0.00 \"€\"")));
+    let file = app.call("export", json!({ "store": s }))["file"].as_str().unwrap().to_string();
+    let wb = xl_compat::read_any(std::fs::read(app.dir.join(file)).unwrap()).unwrap();
+    let shown = |sheet: &str, at: &str| {
+        let k = wb.sheets.iter().position(|x| x.name == sheet).unwrap() as u32;
+        let r = xl_formula::parse_cell_ref(at).unwrap();
+        let i = (0..wb.cells.len()).find(|&i| (wb.cells.sheet[i], wb.cells.row[i] + 1, wb.cells.col[i] + 1) == (k, r.row, r.col)).unwrap();
+        wb.styles[wb.cells.style[i] as usize].num_format.clone()
+    };
+    assert_eq!((shown("Sales", "B2"), shown("Sales", "D2"), shown("Inputs", "B1")), ("#,##0.00 \"€\"".to_string(), "0.00".to_string(), "0%".to_string()));
+}

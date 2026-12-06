@@ -177,3 +177,15 @@ def test_the_tables_go_to_someone_who_has_only_excel(tmp_path):
     assert back.read("Sales")["double"].to_list() == store.read("Sales")["double"].to_list()
     store.to_excel(tmp_path / "one.xlsx", "Sales")
     assert xo.load_workbook(tmp_path / "one.xlsx").sheetnames == ["Sales"]
+
+
+def test_the_number_formats_of_the_workbook_are_in_the_notes(tmp_path):
+    store = xo.load_workbook(DATA / "formats.xlsx").to_store(tmp_path / "formats.store")
+    store.run()
+    columns = {c["name"]: c for c in store.tables["Sales"]["columns"]}
+    assert columns["price"]["format"] == '#,##0.00 "€"' and "format" not in columns["item"]
+    store.detach()
+    store.set_format("Sales", "qty", "0.00")
+    assert {c["name"]: c.get("format") for c in store.tables["Sales"]["columns"]}["qty"] == "0.00"
+    store.to_excel(tmp_path / "out.xlsx")
+    assert xo.load_workbook(tmp_path / "out.xlsx")["Sales"]["D2"].number_format == "0.00"

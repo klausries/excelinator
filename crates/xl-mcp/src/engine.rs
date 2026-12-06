@@ -221,6 +221,10 @@ pub mod tables {
         xl_engine::tables::foreign(&*backend(), dir)
     }
 
+    pub fn set_format(dir: &Path, table: &str, column: &str, format: Option<&str>) -> Result<(), String> {
+        xl_engine::tables::set_format(&*backend(), dir, table, column, format)
+    }
+
     pub fn set_type(dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
         xl_engine::tables::set_type(&*backend(), dir, table, column, dtype)
     }

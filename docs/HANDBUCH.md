@@ -334,6 +334,13 @@ wie die Blätter in Excel.
   Vorschläge für das Wort, das er gerade schreibt: die Spalten der Tabelle, andere Tabellen und nach `Tabelle[` deren
   Spalten, Excel-Funktionen, bei `pl.` die Funktionen und Methoden von Polars. Pfeiltasten wählen, Tab übernimmt
   (Enter auch, wenn mit den Pfeilen gewählt wurde), Esc schließt die Liste.
+- **Zahlen im Format der Mappe.** Eine Spalte zeigt ihre Zahlen, wie die Mappe sie formatiert: `19,90 €`, `13,2 %`,
+  `1.234`, `31.01.2026`; Einzelwerte jeder in seinem Format (`19 %`, ein Betrag und ein Datum in derselben Spalte).
+  Gelesen werden die häufigen Formen (Dezimalstellen, Tausender, Prozent, Währung, Datum und Uhrzeit), sonst zeigt
+  die Zahl sich nach ihrem Typ. Das Format steht in der Notiz (`format`) und bleibt beim Rechnen, Umbenennen,
+  Verschieben und Ablösen; ohne Mappe gibt das Menü einer Zahlenspalte ein »Format« (Agenten: `set_format`, Python:
+  `Store.set_format`), und »Als Excel-Datei speichern« schreibt es mit. Nicht gedeckt: einzelne Zeilen einer
+  Tabellenspalte, die anders formatiert sind als die meisten.
 - **Formeln auf Deutsch.** Formeln stehen da, wie Excel auf Deutsch sie schreibt: `=SUMMEWENN(Sales[Region];"Nord";
   Sales[Umsatz])`, `0,19`. So werden sie auch getippt; englische Namen (`SUMIF`) und Kommas zwischen den Argumenten
   (wenn kein `;` vorkommt) nimmt die App ebenso. Gespeichert wird die Formel, wie Excel sie in der Datei hält
