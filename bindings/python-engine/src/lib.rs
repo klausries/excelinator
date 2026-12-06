@@ -597,6 +597,20 @@ fn store_tables(py: Python<'_>, dir: &str) -> PyResult<String> {
     py.detach(|| reading(dir, |d| xl_engine::store::tables(&*engine::backend(), d))).map(|t| serde_json::Value::Array(t).to_string()).map_err(PyValueError::new_err)
 }
 
+/// The tables of a store as an Excel file of their own (all; `table`: one), and where
+/// it has values for formulas of the store ([table, column, why], as JSON); see
+/// `xl_engine::excel`.
+#[pyfunction]
+#[pyo3(signature = (dir, table=None))]
+fn store_to_excel<'py>(py: Python<'py>, dir: &str, table: Option<&str>) -> PyResult<(Bound<'py, PyBytes>, String)> {
+    let which = match table {
+        Some(t) => xl_engine::excel::Which::One(t, None),
+        None => xl_engine::excel::Which::All,
+    };
+    let (bytes, values) = py.detach(|| reading(dir, |d| xl_engine::excel::workbook(&*engine::backend(), d, which))).map_err(PyValueError::new_err)?;
+    Ok((PyBytes::new(py, &bytes), serde_json::json!(values).to_string()))
+}
+
 /// Give a region of a store another name and run the store; returns what `store_run` returns.
 #[pyfunction]
 #[allow(clippy::type_complexity)]
@@ -730,6 +744,7 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(store_patch, m)?)?;
     m.add_function(wrap_pyfunction!(store_rename_region, m)?)?;
     m.add_function(wrap_pyfunction!(store_tables, m)?)?;
+    m.add_function(wrap_pyfunction!(store_to_excel, m)?)?;
     m.add_function(wrap_pyfunction!(store_remember, m)?)?;
     m.add_function(wrap_pyfunction!(store_version, m)?)?;
     m.add_function(wrap_pyfunction!(store_set_logic, m)?)?;

@@ -16,6 +16,7 @@
 pub mod apply;
 pub mod codegen;
 pub mod data;
+pub mod excel;
 pub mod frame;
 pub mod ir;
 pub mod lift;

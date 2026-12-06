@@ -55,6 +55,8 @@ extension _Frame on App {
       if (info != null) const Gap(rule: true),
       if (info != null) Act(W.formulas, id: 'formulas', () => go(Place(place.store, Level.model, place.level == Level.data ? place.item : null)), on: place.level == Level.model, tip: 'Alle berechneten Spalten und Zellen der Tabellen mit ihrer Logik, auf einen Blick'),
       if (hasBook) Act(W.program, id: 'program', () => go(Place(place.store, Level.program)), on: place.level == Level.program, tip: 'Die Formeln als Python-Projekt auf Polars: wie weit es ohne die Mappe rechnet, zum Mitnehmen und Weiterbauen'),
+      // Data alone: its tables as an Excel file of their own.
+      if (info != null && !hasBook && place.level == Level.data) Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: 'Jede Tabelle ein Blatt mit einer Excel-Tabelle, Formeln, wo Excel sie haben kann'),
       if (hasBook)
         Act(W.excel, id: 'excel', null, tip: 'Die Mappe mit den Daten von jetzt nach Excel zurückgeben, sie rechnen oder ohne sie weiterarbeiten', menu: [
           Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt'),
@@ -183,6 +185,20 @@ extension _Frame on App {
     host.deliver(r);
   }
 
+  /// Where an Excel file has values for formulas: said, the first few.
+  String _asValues(List<Json> values) {
+    if (values.isEmpty) return '';
+    String why(Object? w) => switch ('$w') {
+      'a table made from others' => 'Auswertung',
+      'an expression of Polars' => 'Polars-Ausdruck',
+      'rows with formulas or values of their own' => 'Zeilen mit eigener Formel',
+      'the rows of a view' => 'Zeilen einer Ansicht',
+      _ => 'Formel, die Excel so nicht hat',
+    };
+    final shown = [for (final v in values.take(4)) '${v['table']}[${v['column']}] (${why(v['why'])})'];
+    return ' Als Werte statt als Formel: ${shown.join(', ')}${values.length > 4 ? ' und ${values.length - 4} weitere' : ''}.';
+  }
+
   /// The workbook with the data of now as an Excel file, under a name the person
   /// chooses: never the file it was opened from, which stays as it was.
   Future<void> _toExcel() async {
@@ -195,8 +211,10 @@ extension _Frame on App {
       return;
     }
     final r = await _api('export', {'store': place.store, 'path': name.toLowerCase().endsWith('.xlsx') ? name : '$name.xlsx'});
-    say('Als Excel-Datei gespeichert: ${r['file']}${r['run'] != null ? ' (vorher gerechnet)' : ''}');
+    final analyses = r['analyses'] as Map?;
+    say('Als Excel-Datei gespeichert: ${r['file']}${r['run'] != null ? ' (vorher gerechnet)' : ''}.${analyses == null ? '' : ' Die Auswertungen stehen in ${analyses['file']}.'}${_asValues([...list(r['values']), ...list(analyses?['values'])])}');
     host.deliver(r);
+    if (analyses != null) host.deliver(analyses.cast());
     written = ('${r['file']}', r, DateTime.now());
     await _show();
   }

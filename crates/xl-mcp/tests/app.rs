@@ -246,8 +246,8 @@ fn parquet_files_with_their_notes_are_data_to_work_on_without_a_workbook() {
     assert_eq!(app.value("plain", "Orders totals", "Total"), json!(34));
     assert_eq!(app.call("undo", json!({ "store": "plain" }))["undone"], "rows of Orders");
     assert_eq!(app.value("plain", "Orders totals", "Total"), json!(12));
-    // What needs the workbook says so.
-    for (op, args) in [("sheets", json!({})), ("export", json!({}))] {
+    // What needs the workbook says so (saved as Excel, it is a workbook of its own).
+    for (op, args) in [("sheets", json!({}))] {
         let mut args = args;
         args["store"] = json!("plain");
         let (status, why) = app.ask(op, args);
@@ -1034,4 +1034,56 @@ fn an_analysis_stands_beside_the_workbook_and_follows_it() {
     app.call("undo", json!({ "store": s }));
     assert!(app.dir.join(s).join("workbook.xlsx").exists());
     assert!(table("ByItem").is_some());
+}
+
+#[test]
+fn the_data_goes_to_someone_who_has_only_excel() {
+    let app = App::start("to-excel");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+    app.call("run", json!({ "store": s }));
+    let tables = |store: &str| app.call("tables", json!({ "store": store }))["tables"].as_array().unwrap().clone();
+
+    // Beside the workbook: the workbook as it was, and an analysis as a file of its own.
+    app.call("derive", json!({ "store": s, "name": "ByItem", "spec": { "source": "Orders", "group": ["item"], "values": [{ "name": "qty", "column": "qty", "how": "sum" }] } }));
+    let done = app.call("export", json!({ "store": s }));
+    assert_eq!((done["file"].as_str(), done["analyses"]["file"].as_str()), (Some("report.new.xlsx"), Some("report.new.Auswertungen.xlsx")));
+    let analyses = xl_compat::read_any(std::fs::read(app.dir.join("report.new.Auswertungen.xlsx")).unwrap()).unwrap();
+    assert_eq!((cell(&analyses, "ByItem", "A1"), cell(&analyses, "ByItem", "B4")), ("item".to_string(), "3".to_string()));
+
+    // Data alone: its tables as a workbook, each a sheet with an Excel table, single values
+    // as rows of name and value, formulas where Excel can have them.
+    app.call("detach", json!({ "store": s }));
+    app.call("set_logic", json!({ "store": s, "region": "Orders", "name": "amount", "logic": "qty*price*Factor+1" }));
+    let done = app.call("export", json!({ "store": s }));
+    let file = done["file"].as_str().unwrap();
+    let wb = xl_compat::read_any(std::fs::read(app.dir.join(file)).unwrap()).unwrap();
+    assert_eq!(wb.sheets.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Orders", "Orders totals", "Rates", "ByItem"]);
+    assert_eq!(cell(&wb, "Orders", "D2"), "3 =B2*C2*'Rates'!$B$1+1");
+    assert_eq!(cell(&wb, "Rates", "A1"), "Factor");
+    // (`Stamp` is empty: NOW() has no value in this file, and an empty value is no cell there.)
+    assert_eq!(done["values"].as_array().unwrap().iter().map(|v| format!("{}[{}]", v["table"].as_str().unwrap(), v["column"].as_str().unwrap())).collect::<Vec<_>>(), ["Rates[Stamp]"]);
+    // Read back, it is the same data with the same formulas.
+    let back = app.call("open", json!({ "file": file }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": back }));
+    let orders = tables(&back).into_iter().find(|t| t["name"] == "Orders").unwrap();
+    assert_eq!(orders["columns"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["item", "qty", "price", "amount"]);
+    assert_eq!(orders["columns"][3]["state"], "calculated");
+    assert_eq!(app.column(&back, "Orders", "amount"), app.column(s, "Orders", "amount"));
+    assert_eq!(app.value(&back, "Rates", "Factor"), json!(1));
+    assert!(tables(&back).iter().any(|t| t["name"] == "ByItem"));
+
+    // One table, the rows of a view; CSV as Excel in German opens it; the folder as Zip.
+    let done = app.call("export", json!({ "store": s, "what": "xlsx", "region": "Orders", "view": { "filter": [{ "column": "qty", "op": ">", "value": 1 }] } }));
+    let one = xl_compat::read_any(std::fs::read(app.dir.join(done["file"].as_str().unwrap())).unwrap()).unwrap();
+    assert_eq!((one.sheets.len(), cell(&one, "Orders", "A2"), cell(&one, "Orders", "A4")), (1, "b".to_string(), String::new()));
+    app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "price", "value": 2.5 }] } }));
+    let done = app.call("export", json!({ "store": s, "what": "csv_excel", "region": "Orders" }));
+    let text = std::fs::read_to_string(app.dir.join(done["file"].as_str().unwrap())).unwrap();
+    assert!(text.starts_with("\u{feff}item;qty;price;amount\r\na;1;2,5;3,5\r\n"), "{text}");
+    let done = app.call("export", json!({ "store": s, "what": "zip" }));
+    let zip = zip::ZipArchive::new(std::fs::File::open(app.dir.join(done["file"].as_str().unwrap())).unwrap()).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().to_string()).collect();
+    assert!(names.iter().any(|n| n.ends_with("Orders.parquet")) && !names.iter().any(|n| n.starts_with(".undo")), "{names:?}");
 }

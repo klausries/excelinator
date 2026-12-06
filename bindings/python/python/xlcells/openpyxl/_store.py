@@ -188,6 +188,18 @@ class Store:
         workbook are as before it. Returns what was undone, or ``None``."""
         return self._did(engine("A store").store_undo(self.path, self._seen))
 
+    def to_excel(self, path, table=None):
+        """Write the tables as an Excel file of their own, for someone who has only Excel
+        (all of them; `table`: one): a sheet with an Excel table for each table, single
+        values as rows of name and value, formulas where Excel can have them. Returns
+        where the file has values for formulas of the store: ``[(table, column, why)]``
+        (a column written in Polars, a table made from others, rows of their own). A
+        store with its workbook gives that back with ``save``."""
+        data, values = engine("A store").store_to_excel(self.path, table)
+        with open(path, "wb") as f:
+            f.write(bytes(data))
+        return [tuple(v) for v in json.loads(values)]
+
     @property
     def tables(self):
         """The tables as the notes of the Parquet files describe them (also of a plain

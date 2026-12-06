@@ -64,4 +64,7 @@ abstract class Host {
   /// What an export wrote (`file`, and `url` where the server gives one): a browser
   /// fetches it, a desktop shows where it is.
   void deliver(Json written);
+
+  /// A text into the clipboard (cells as Excel pastes them).
+  Future<void> copy(String text);
 }

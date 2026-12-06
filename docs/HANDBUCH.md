@@ -210,7 +210,14 @@ die hier nicht gerechnet werden (ihre Werte bleiben, wie Excel sie gespeichert h
 `arrival.json` fest (Python: `store.arrival`). Im Kopf steht »Gespeichert«: Jede Änderung ist sofort gespeichert, die
 geöffnete Datei bleibt, wie sie war. »Als Excel-Datei speichern …« (auch Strg/⌘ S) schreibt die Mappe mit den Daten von
 jetzt unter einem eigenen Namen (vorgeschlagen: »<Name> (bearbeitet).xlsx«; den Namen des Originals nimmt es nicht);
-die geschriebene Datei steht bis zur nächsten Änderung als Verweis im Kopf. Ein leerer Ordner zeigt beim ersten Start
+die geschriebene Datei steht bis zur nächsten Änderung als Verweis im Kopf. Gibt es Auswertungen, kommen sie als eigene
+Datei mit (`<Name>.Auswertungen.xlsx`); die Mappe selbst bleibt gebaut, wie sie war. Daten ohne Mappe speichert
+derselbe Knopf als neue Excel-Datei: je Tabelle ein Blatt mit einer Excel-Tabelle (Name wie die Tabelle, Kopf
+fixiert), Einzelwerte als Zeilen aus Name und Wert, Datumswerte im kurzen Datum des Ortes. Berechnete Spalten werden
+Formeln, wo Excel sie haben kann (so übersetzt wie beim Rechnen der Mappe: Spalten der eigenen Zeile, andere Tabellen
+als `Tabelle[Spalte]`, Einzelwerte über ihre Zelle); als Werte kommen Auswertungen, Polars-Ausdrücke, Spalten mit
+Zeilen eigener Formel und Formeln, die etwas nennen, das nicht in der Datei ist; die Meldung nennt sie. Ein
+Rücklesetest öffnet die Datei wieder und vergleicht Tabellen, Formeln und Werte. Ein leerer Ordner zeigt beim ersten Start
 drei Sätze und »Beispielmappe öffnen«.
 
 **Wenn etwas nicht geht.** Der Rechenkern lehnt in Englisch ab (Agenten lesen es) und stellt den häufigen Ablehnungen
@@ -355,8 +362,13 @@ wie die Blätter in Excel.
   `leer`. Sortiert wird über das Menü des Spaltenkopfs. »Suchen« findet in allen Spalten.
   Die Fußzeile summiert die Zahlenspalten des Ansichts.
 - Unter »Mehr« in der Leiste der Tabelle steht, was man seltener braucht: »Ersetzen …«, »Ansicht merken«
-  (speichert Filter und Sortierung unter einem Namen; links unter »Ansichten«, sobald es welche gibt), »CSV«
-  (schreibt den Ansicht) und »Parquet« (die Datei der Tabelle mit ihrer Notiz).
+  (speichert Filter und Sortierung unter einem Namen; links unter »Ansichten«, sobald es welche gibt), »Als
+  Excel-Datei …« (diese Tabelle allein; mit Filter, Suche oder Sortierung die Zeilen der Ansicht, dann als Werte),
+  »Tabelle kopieren« (alle Zeilen der Ansicht in die Zwischenablage, so dass Excel sie als Zahlen einfügt), »CSV für
+  Excel« (Strichpunkt, Dezimalkomma, Datum als 31.01.2026, mit UTF-8-Kennung: Excel öffnet sie mit Doppelklick
+  richtig), »CSV« (Komma, Punkt: für Programme) und »Parquet« (die Datei der Tabelle mit ihrer Notiz). Agenten und
+  Seiten rufen dasselbe über `export` mit `what`: `workbook`, `xlsx` (mit `region`, [`view`]), `csv`, `csv_excel`,
+  `parquet` oder `zip` (der Ordner ohne den Verlauf); Python: `Store.to_excel(pfad, table=None)`.
 - »+ Zeile« und, sobald Zeilennummern angeklickt sind, »− Zeilen« ändern die Zeilenzahl.
 
 **Modell.** Der Was sofort rechnet (wie viele berechnete Spalten und Zellen ohne Mappe gerechnet werden, der Rest

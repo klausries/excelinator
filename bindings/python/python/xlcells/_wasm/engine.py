@@ -122,6 +122,10 @@ def store_tables(dir):
     return call("store_tables", _path(dir))
 
 
+def store_to_excel(dir, table=None):
+    return tuple(call("store_to_excel", _path(dir), table))
+
+
 def store_rename_region(dir, region, name, seen=None):
     return _report(call("store_rename_region", _path(dir), region, name, seen))
 

@@ -2,6 +2,15 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- To someone who has only Excel: data without a workbook is saved as an Excel file of
+  its own (»Als Excel-Datei speichern …«, `export`, `export_workbook`,
+  `Store.to_excel`): a sheet with an Excel table for each table, single values as rows
+  of name and value, formulas where Excel can have them (translated as `run` does),
+  values where not, and the answer names those. Beside a workbook the analyses come as a
+  file of their own. One table or a view as `.xlsx`, »CSV für Excel« (`;`, decimal
+  comma, BOM), the whole table into the clipboard as Excel pastes it, the folder as Zip.
+  A test reads the file back and compares tables, formulas and values;
+  `tools/excel_export.py` checks it in Excel.
 - An analysis needs no detach: a table made from others (grouped, filtered, joined)
   stands beside the workbook's tables in `data/`, follows them after every run
   (`tables::rederive`), and is changed like data alone (formula columns by names,

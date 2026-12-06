@@ -60,6 +60,10 @@ abstract final class W {
   static const refresh = 'Daten aktualisieren …';
   static const saveView = 'Ansicht merken';
   static const csv = 'CSV';
+  static const csvExcel = 'CSV für Excel';
+  static const tableToExcel = 'Als Excel-Datei …';
+  static const copyTable = 'Tabelle kopieren';
+  static const folderZip = 'Ordner als Zip';
   static const parquet = 'Parquet';
   static const deriveFrom = 'Auswertung daraus …';
   static const checkData = 'Daten gegen die Mappe prüfen';

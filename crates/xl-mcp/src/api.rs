@@ -371,32 +371,131 @@ fn csv(df: &crate::engine::data::Frame) -> String {
     out
 }
 
-/// Write the workbook of a store (run first, if data or logic changed), a region as CSV
-/// (the rows of a view, if one is given) or its Parquet file with its note.
+/// A table as Excel in German opens a CSV file: `;` between the fields, a decimal comma,
+/// dates as 31.01.2026, WAHR and FALSCH, and a mark in front that says UTF-8.
+fn csv_for_excel(df: &crate::engine::data::Frame) -> String {
+    use crate::engine::data::Data;
+    let field = |t: &str| if t.contains([';', '"', '\n', '\r']) { format!("\"{}\"", t.replace('"', "\"\"")) } else { t.to_string() };
+    let date = |t: &str| match (t.get(0..4), t.get(5..7), t.get(8..10)) {
+        (Some(y), Some(m), Some(d)) => format!("{d}.{m}.{y}{}", t.get(10..).unwrap_or("").replacen('T', " ", 1)),
+        _ => t.to_string(),
+    };
+    let mut out = String::from("\u{feff}") + &df.names().iter().map(|n| field(n)).collect::<Vec<_>>().join(";") + "\r\n";
+    for k in 0..df.height {
+        let row: Vec<String> = df
+            .columns
+            .iter()
+            .map(|c| {
+                let t = c.data.text(k).unwrap_or_default();
+                field(&match &c.data {
+                    Data::Float64(_) => t.replace('.', ","),
+                    Data::Bool(v) => v[k].map_or(String::new(), |b| if b { "WAHR".into() } else { "FALSCH".into() }),
+                    Data::Date(_) | Data::Datetime(_) => date(&t),
+                    _ => t,
+                })
+            })
+            .collect();
+        out += &row.join(";");
+        out += "\r\n";
+    }
+    out
+}
+
+/// The files of a store's folder in a Zip file (not the history kept for undo).
+fn zipped(dir: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let mut entries: Vec<_> = std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let path = e.path();
+            let name = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                zip.start_file(name, options).map_err(|e| e.to_string())?;
+                zip.write_all(&std::fs::read(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// Where the file has values for formulas of the store, as the answer says it.
+fn values_json(values: &crate::engine::excel::Values) -> J {
+    json!(values.iter().map(|(t, c, why)| json!({ "table": t, "column": c, "why": why })).collect::<Vec<_>>())
+}
+
+/// Write the workbook of a store (run first, if data or logic changed; data alone: its
+/// tables as a workbook of their own; beside a workbook, its analyses as a file of their
+/// own), one table as an Excel file (`xlsx`, the rows of a view if one is given), as CSV
+/// (`csv`; `csv_excel` as Excel in German opens it), its Parquet file with its note, or
+/// the folder as a Zip file.
 fn export(cfg: &Config, dir: &Path, args: &J) -> Result<J, String> {
     let stem = cfg.shown(dir).trim_end_matches(".store").rsplit(['/', '\\']).next().unwrap_or("data").to_string();
     let what = args["what"].as_str().unwrap_or("workbook");
     let region = || text_arg(args, "region");
+    let bare = stem.rsplit_once('.').map_or(stem.as_str(), |x| x.0).to_string();
     let default = match what {
-        "workbook" => format!("{}.new.xlsx", stem.rsplit_once('.').map_or(stem.as_str(), |x| x.0)),
+        "workbook" => format!("{bare}.new.xlsx"),
+        "xlsx" => format!("{bare}.{}.xlsx", region()?),
         "csv" | "parquet" => format!("{stem}.{}.{what}", region()?),
-        other => return Err(format!("`what` is workbook, csv or parquet, not {other:?}")),
+        "csv_excel" => format!("{stem}.{}.csv", region()?),
+        "zip" => format!("{stem}.zip"),
+        other => return Err(format!("`what` is workbook, xlsx, csv, csv_excel, parquet or zip, not {other:?}")),
     };
     let name = args["path"].as_str().map_or(default, str::to_string);
     let path = cfg.place(&name)?;
     let write = |data: &[u8]| std::fs::write(&path, data).map_err(|e| format!("cannot write {name}: {e}"));
     let mut out = json!({ "file": name });
+    use crate::engine::excel::{self, Which};
     match what {
+        // Data alone: its tables as a workbook of their own.
+        "workbook" if alone(dir).is_ok() => {
+            let (bytes, values) = excel::workbook(dir, Which::All)?;
+            write(&bytes)?;
+            out["values"] = values_json(&values);
+        }
         "workbook" => {
             workbook(dir)?;
             if store::pending(dir) {
                 out["run"] = change(dir, "run", || store::run(dir)).map(|r| run_report(&r))?;
             }
             write(&std::fs::read(store::paths(dir).1).map_err(|e| e.to_string())?)?;
+            // The analyses beside it are not in it: they come as a file of their own.
+            if store::tables(dir)?.iter().any(|t| t["derived"].is_object()) {
+                let file = format!("{}.Auswertungen.xlsx", name.trim_end_matches(".xlsx"));
+                let (bytes, values) = excel::workbook(dir, Which::Derived)?;
+                std::fs::write(cfg.place(&file)?, bytes).map_err(|e| format!("cannot write {file}: {e}"))?;
+                out["analyses"] = json!({ "file": file, "values": values_json(&values) });
+            }
         }
+        "xlsx" => {
+            let df = store::read_region(dir, region()?)?;
+            // (A stack has no file of its own: its rows are what goes in.)
+            let stack = store::tables(dir)?.iter().all(|t| t["name"] != region().unwrap_or(""));
+            let rows = match (args["view"].is_null(), stack) {
+                (true, false) => None,
+                _ => Some(view::taken(&df, &view::rows(&df, &args["view"])?)),
+            };
+            let (bytes, values) = excel::workbook(dir, Which::One(region()?, rows))?;
+            write(&bytes)?;
+            out["values"] = values_json(&values);
+        }
+        "zip" => write(&zipped(dir)?)?,
         "csv" => {
             let df = store::read_region(dir, region()?)?;
             write(csv(&view::taken(&df, &view::rows(&df, &args["view"])?)).as_bytes())?;
+        }
+        "csv_excel" => {
+            let df = store::read_region(dir, region()?)?;
+            write(csv_for_excel(&view::taken(&df, &view::rows(&df, &args["view"])?)).as_bytes())?;
         }
         _ => {
             let file = store::tables(dir)?.iter().find(|t| t["name"] == region().unwrap_or("")).and_then(|t| t["file"].as_str().map(str::to_string)).ok_or_else(|| format!("no table named {:?} (a stack has no file of its own: export its sheets, or CSV)", region().unwrap_or("")))?;

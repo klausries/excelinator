@@ -228,6 +228,14 @@ pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             json!(changing(a, 3, &format!("rows of {}", a.str(1)?), |d| xl_engine::store::patch(&*b(), d, a.str(1)?, &patch))?)
         }
         "store_tables" => json!(J::Array(reading(a, |d| xl_engine::store::tables(&*b(), d))?).to_string()),
+        "store_to_excel" => {
+            let which = match a.arg(1).as_str() {
+                Some(t) => xl_engine::excel::Which::One(t, None),
+                None => xl_engine::excel::Which::All,
+            };
+            let (bytes, values) = reading(a, |d| xl_engine::excel::workbook(&*b(), d, which))?;
+            json!([out.bytes(bytes), json!(values).to_string()])
+        }
         "store_rename_region" => report(changing(a, 3, &format!("name of {}", a.str(1)?), |d| xl_engine::store::rename_region(&*b(), d, a.str(1)?, a.str(2)?))?),
         "store_version" => json!(xl_engine::store::version(&dir(a, 0)?)),
         "store_set_logic" => {

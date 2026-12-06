@@ -144,6 +144,17 @@ pub mod store {
 }
 
 /// Tables without a workbook (see `xl_engine::tables`) on the backend set.
+/// The tables of a store as an Excel file of their own (see `xl_engine::excel`).
+pub mod excel {
+    use super::backend;
+    use std::path::Path;
+    pub use xl_engine::excel::{Values, Which};
+
+    pub fn workbook(dir: &Path, which: Which) -> Result<(Vec<u8>, Values), String> {
+        xl_engine::excel::workbook(&*backend(), dir, which)
+    }
+}
+
 pub mod tables {
     use super::backend;
     use std::path::Path;

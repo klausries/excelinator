@@ -160,3 +160,20 @@ def test_an_analysis_stands_beside_the_workbook_and_follows_it(tmp_path):
     # The workbook's tables are the workbook's.
     with pytest.raises(Exception, match="has_workbook"):
         store.set_formula("Sales", "double", "qty*2")
+
+
+def test_the_tables_go_to_someone_who_has_only_excel(tmp_path):
+    store = xo.load_workbook(DATA / "model.xlsx").to_store(tmp_path / "model.store")
+    store.run()
+    store.detach()
+    store.set_formula("Sales", "double", "qty*2")
+    values = store.to_excel(tmp_path / "out.xlsx")
+    assert ("Sales", "amount", "rows with formulas or values of their own") in values
+    wb = xo.load_workbook(tmp_path / "out.xlsx")
+    assert wb["Sales"]["E1"].value == "double"
+    assert wb["Sales"]["E2"].value == "=B2*2"
+    back = wb.to_store(tmp_path / "back.store")
+    back.run()
+    assert back.read("Sales")["double"].to_list() == store.read("Sales")["double"].to_list()
+    store.to_excel(tmp_path / "one.xlsx", "Sales")
+    assert xo.load_workbook(tmp_path / "one.xlsx").sheetnames == ["Sales"]

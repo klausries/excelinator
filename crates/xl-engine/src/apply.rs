@@ -27,7 +27,7 @@ use xl_cells::{Kind, Workbook};
 
 /// The value of a cell to be.
 #[derive(Debug, Clone, PartialEq)]
-enum Put {
+pub(crate) enum Put {
     Blank,
     Number(f64),
     Bool(bool),
@@ -37,7 +37,7 @@ enum Put {
 }
 
 /// The values of a column of a frame as cells.
-fn puts(data: &Data, date1904: bool) -> Result<Vec<Put>, String> {
+pub(crate) fn puts(data: &Data, date1904: bool) -> Result<Vec<Put>, String> {
     let epoch = if date1904 { 24_107.0 } else { 25_569.0 };
     // The 1900 system counts a 29 February 1900: days before March 1900 are one less.
     let serial = move |days: f64| {

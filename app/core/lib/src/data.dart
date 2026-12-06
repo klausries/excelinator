@@ -730,6 +730,18 @@ extension _Data on App {
               final name = await host.ask('Name der Ansicht (Filter und Sortierung von jetzt):');
               if (name != null && name.isNotEmpty) await _change('save_view', {'name': name, 'region': place.item, 'view': view.saved}, (_) => 'Ansicht »$name« gespeichert.');
             }), tip: 'Filter und Sortierung unter einem Namen merken'),
+            Act(W.tableToExcel, id: 'table.to.excel', () => _do(() => _export({'what': 'xlsx', 'region': place.item, if (view.filter.isNotEmpty || view.search.isNotEmpty || view.sort.isNotEmpty) 'view': view.spec}, (r) => 'Als Excel-Datei gespeichert: ${r['file']}.${_asValues(list(r['values']))}')), tip: 'Diese Tabelle (die Zeilen der Ansicht) als Excel-Datei mit einer Excel-Tabelle'),
+            Act(W.copyTable, id: 'copy.table', () => _do(() async {
+              final r = await _api('rows', {'store': place.store, 'region': place.item, 'view': view.spec, 'limit': 100000});
+              final rows = list(r['rows']);
+              final names = [for (final c in columns) c['name'] as String];
+              await host.copy([
+                names.join('\t'),
+                for (final row in rows) [for (final c in columns) switch (row[c['name']]) { final num v => germanNumber(v), final bool v => shown(v), null => '', final v => shownAs(v, typeOf(c)) }].join('\t'),
+              ].join('\n'));
+              say('${counted(rows.length, 'Zeile', 'Zeilen')} kopiert: In Excel einfügen (Strg+V).');
+            }), tip: 'Die ganze Tabelle (die Zeilen der Ansicht) in die Zwischenablage, wie Excel sie einfügt'),
+            Act(W.csvExcel, id: 'csv.excel', () => _do(() => _export({'what': 'csv_excel', 'region': place.item, 'view': view.spec}, (r) => 'Geschrieben: ${r['file']} (Strichpunkt, Dezimalkomma: Excel öffnet sie mit einem Doppelklick)')), tip: 'Eine CSV-Datei, wie Excel auf Deutsch sie öffnet'),
             Act(W.csv, id: 'csv', () => _do(() => _export({'what': 'csv', 'region': place.item, 'view': view.spec}, (r) => 'Geschrieben: ${r['file']}'))),
             if (!stack) Act(W.parquet, id: 'parquet', () => _do(() => _export({'what': 'parquet', 'region': place.item}, (r) => 'Geschrieben: ${r['file']}')), tip: 'Die Parquet-Datei mit ihrer Notiz'),
         ]),

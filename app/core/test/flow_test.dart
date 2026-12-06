@@ -699,7 +699,7 @@ void main() {
     await after(() => field().done!('betrag = menge*preis'));
     expect(app.screen.grid.column('betrag'), ['3', '7,5', '7,5']);
     expect(offered('formeln'), contains('Formeln'));
-    expect(offered('csv'), ['CSV']);
+    expect(offered('csv'), ['CSV für Excel', 'CSV']);
     await after(() => field().done!('nichts davon'));
     expect(app.messages.last.text, contains('Dazu gibt es hier nichts'));
 
@@ -1098,6 +1098,17 @@ void main() {
     expect(app.screen.words, isNot(contains('Mappe nicht aktuell')));
     await after(() => app.screen.act(W.csv).run!());
     expect(File('${server.workspace.path}/${host.delivered.last['file']}').readAsStringSync(), startsWith('item,qty,price,amount\nitem0,10,2,23.8\n'));
+    // As Excel in German opens it; the whole table as Excel pastes it; this table alone.
+    await after(() => app.screen.act(W.csvExcel).run!());
+    final excelCsv = File('${server.workspace.path}/${host.delivered.last['file']}');
+    expect(excelCsv.readAsBytesSync().take(3), [0xEF, 0xBB, 0xBF], reason: 'a mark in front that says UTF-8');
+    expect(excelCsv.readAsStringSync(), startsWith('item;qty;price;amount\r\nitem0;10;2;23,8\r\n'));
+    await after(() => app.screen.act(W.copyTable).run!());
+    expect(host.copied.single.split('\n').take(2), ['item\tqty\tprice\tamount', 'item0\t10\t2\t23,8']);
+    expect(app.messages.last.text, startsWith('4 Zeilen kopiert'));
+    await after(() => app.screen.act(W.tableToExcel).run!());
+    expect(host.delivered.last['file'], 'model.Sales.xlsx');
+    expect(app.messages.last.text, contains('Als Werte statt als Formel: Sales[amount] (Zeilen mit eigener Formel)'));
   });
 
   test('the data of a new file built alike is taken, after saying what that does; what was done here stays', () async {
@@ -1343,7 +1354,7 @@ void moreTests() {
     expect(app.screen.head.whereType<Pick>().single.options.map((o) => o.$2), ['model.xlsx', 'plain (nur Daten)']);
     // No workbook: nothing to run or to give back, and its level cannot be gone to.
     expect(app.screen.has(W.run), isFalse);
-    expect(app.screen.has(W.toExcel), isFalse);
+    expect(app.screen.has(W.toExcel), isTrue, reason: 'its tables as an Excel file of their own');
     expect(app.screen.has(W.book), isFalse);
     // Changed and calculated again, as in a store.
     await after(() => app.screen.grid.at(0, 'qty').edit!('10'));

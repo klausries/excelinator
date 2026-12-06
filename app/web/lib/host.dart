@@ -63,6 +63,11 @@ class PageHost implements Host {
   }
 
   @override
+  Future<void> copy(String text) async {
+    await web.window.navigator.clipboard.writeText(text).toDart;
+  }
+
+  @override
   void deliver(Json written) {
     if (written['url'] case final String url) open(url);
   }
@@ -84,6 +89,9 @@ class AloneHost implements Host {
 
   @override
   Future<(String, List<int>)?> pickWorkbook() => page.pickWorkbook();
+
+  @override
+  Future<void> copy(String text) => page.copy(text);
 
   @override
   void deliver(Json written) async {

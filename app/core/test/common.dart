@@ -81,6 +81,12 @@ class TestHost implements Host {
   Future<(String, List<int>)?> pickWorkbook() async => file;
   @override
   void deliver(Json written) => delivered.add(written);
+
+  /// What was put into the clipboard.
+  final copied = <String>[];
+
+  @override
+  Future<void> copy(String text) async => copied.add(text);
 }
 
 /// Every part of a list of parts, those inside others too.
