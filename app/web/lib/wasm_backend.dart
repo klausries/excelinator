@@ -26,6 +26,7 @@ extension type _Answer(JSObject _) implements JSObject {
   external int? get id;
   external String? get changed;
   external bool? get readOnly;
+  external String? get saveError;
   external JSAny? get ok;
   external String? get err;
 }
@@ -40,6 +41,7 @@ class WasmBackend extends Backend {
         readOnly = true;
         return;
       }
+      if (a.saveError != null) return onSaveError?.call(a.saveError!);
       if (a.id == null) return onChanged?.call(a.changed ?? '');
       final done = _waiting.remove(a.id);
       a.err == null ? done?.complete(a.ok) : done?.completeError(Failure(a.err!));
@@ -111,6 +113,9 @@ class WasmBackend extends Backend {
 
   /// After a line of the bridge: the folder of the machine it was done on.
   void Function(String folder)? onChanged;
+
+  /// Told when what changed could not be written where the files are kept.
+  void Function(String why)? onSaveError;
 
   /// Done when everything that changed is written where the files are kept.
   Future<void> saved() => _send({'kind': 'saved'});

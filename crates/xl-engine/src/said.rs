@@ -22,6 +22,9 @@ pub const IDS: &[(&str, &[&str])] = &[
     ("regions_change", &[]),
     ("damaged_step", &["what"]),
     ("derive_cells", &["table"]),
+    ("version_name", &["name"]),
+    ("version_exists", &["name"]),
+    ("no_version", &["name"]),
 ];
 
 /// A refusal with its id and arguments (see the module).

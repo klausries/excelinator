@@ -57,6 +57,7 @@ void _alone() {
   app.place = Place.parse(where.hash);
   runApp(Surface(app, host));
   _installable(at);
+  engine.onSaveError = (why) => app.say('Nicht gespeichert: Der Browser hat die Änderung nicht ablegen können ($why). Bitte die Seite nicht schließen und »Als Excel-Datei speichern« nutzen.', error: true);
   _bridge(at.resolve('bridge/')).then((bridge) {
     if (bridge == null) {
       // The files of last time, kept in the browser for this site; the app starts on them.

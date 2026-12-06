@@ -246,6 +246,19 @@ pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             xl_engine::store::remember(&dir(a, 0)?, a.str(1)?)?;
             J::Null
         }
+        "store_journal" => json!(reading(a, |d| Ok(json!(xl_engine::store::journal_of(d, a.arg(1).as_u64().unwrap_or(200) as usize)).to_string()))?),
+        "store_versions" => json!(reading(a, |d| Ok(json!(xl_engine::store::versions(d)).to_string()))?),
+        "store_mark" => {
+            let d = dir(a, 0)?;
+            xl_engine::store::guarded(&d, xl_engine::store::Access::Alone, &by(), None, || xl_engine::store::mark(&d, a.str(1)?, &by()))?;
+            J::Null
+        }
+        "store_restore" => {
+            let d = dir(a, 0)?;
+            let name = a.str(1)?;
+            xl_engine::store::changed(&d, &by(), a.arg(2).as_u64(), &format!("version {name}"), || xl_engine::store::restore(&d, name))?;
+            J::Null
+        }
         "store_undo" => {
             let d = dir(a, 0)?;
             json!(xl_engine::store::guarded(&d, xl_engine::store::Access::Alone, &by(), a.arg(1).as_u64(), || xl_engine::store::undo(&d))?)

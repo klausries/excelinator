@@ -286,6 +286,8 @@ class Runtime:
         store = wt.Store(self.engine)
         wasi = wt.WasiConfig()
         wasi.inherit_stderr()
+        # The settings of the engine (XL_UNDO_BYTES, XL_NO_CLONE, …) as the program has them.
+        wasi.env = [(k, v) for k, v in os.environ.items() if k.startswith("XL_")]
         for here, there in _drives():
             try:
                 wasi.preopen_dir(here, there)

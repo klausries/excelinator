@@ -189,3 +189,17 @@ def test_the_number_formats_of_the_workbook_are_in_the_notes(tmp_path):
     assert {c["name"]: c.get("format") for c in store.tables["Sales"]["columns"]}["qty"] == "0.00"
     store.to_excel(tmp_path / "out.xlsx")
     assert xo.load_workbook(tmp_path / "out.xlsx")["Sales"]["D2"].number_format == "0.00"
+
+
+def test_versions_come_back_and_the_journal_says_what_was_done(tmp_path):
+    store = xo.load_workbook(DATA / "model.xlsx").to_store(tmp_path / "model.store")
+    store.run()
+    store.mark("Anfang")
+    store.patch("Sales", set=[{"row": 0, "column": "qty", "value": 9}])
+    store.restore("Anfang")
+    assert store.read("Sales")["qty"].to_list()[0] == 1
+    assert [v["name"] for v in store.versions()] == ["Anfang"]
+    assert [j["kind"] for j in store.journal(3)] == ["restore", "change", "change"]
+    store.undo()
+    assert store.read("Sales")["qty"].to_list()[0] == 9
+    assert store.journal(1)[0]["kind"] == "undo"

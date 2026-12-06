@@ -217,7 +217,13 @@ void main() {
     await second.mount('kept-test');
     expect(await second.list(), containsAll(['model.xlsx', store]));
     expect((await second.call('rows', {'store': store, 'region': 'Sales'}))['rows'][0]['qty'], 77);
-    expect(await second.list('$store/.undo'), isNull, reason: 'what undo keeps is of the session');
+    // The history came along: what was done, by whom, and undo brings the old rows.
+    final kept = await second.call('tables', {'store': store});
+    expect((kept['undo'] as List).first, 'rows of Sales');
+    expect([for (final j in list(kept['journal'])) j['kind']].take(3), ['redo', 'undo', 'change']);
+    expect((await second.call('undo', {'store': store}))['undone'], 'rows of Sales');
+    expect((await second.call('rows', {'store': store, 'region': 'Sales'}))['rows'][0]['qty'], 1);
+    await second.call('redo', {'store': store});
     // What is removed is gone there too.
     await second.call('detach', {'store': store});
     await second.saved();

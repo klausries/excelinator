@@ -2,6 +2,14 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- A history that holds: a journal (`.undo/journal`, only added to) says what was done,
+  undone, redone, restored or taken in from outside, by whom and when; `state` and the
+  app read it. Versions under a name (`mark`, `versions`, `restore`; tools
+  `save_version`, `list_versions`, `restore_version`; `Store.mark/versions/restore/
+  journal`; »Version speichern …« in the app), restored as a change undo takes back.
+  Undoing someone else's change asks first. The history takes at most 200 steps and
+  2 GB (`XL_UNDO_BYTES`), versions apart, and says how much it takes; the page without
+  a server keeps history and versions in the browser (100 MB) and says when it cannot.
 - Numbers in the format of the workbook: the notes carry `format` (of a column the format
   most of its cells have, of single values each cell's), kept by run, rename, move and
   detach; the app reads the frequent forms (places, thousands, percent, currency, dates)

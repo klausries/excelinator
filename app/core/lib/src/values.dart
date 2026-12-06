@@ -582,3 +582,10 @@ const numberFormats = <(String, String?)>[
   ('Prozent: 12,5 %', '0.0%'),
   ('Datum: 31.01.2026', 'dd.mm.yyyy'),
 ];
+
+/// A size in bytes as it is said here: `850 KB`, `12 MB`, `1,2 GB`.
+String megabytes(num bytes) => bytes < 1e6
+    ? '${(bytes / 1e3).ceil()} KB'
+    : bytes < 1e9
+    ? '${(bytes / 1e6).round()} MB'
+    : '${germanNumber((bytes / 1e8).round() / 10)} GB';

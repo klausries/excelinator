@@ -634,6 +634,33 @@ fn store_undo(dir: &str, seen: Option<u64>) -> PyResult<Option<String>> {
     xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), seen, || xl_engine::store::undo(d)).map_err(PyValueError::new_err)
 }
 
+/// What was done to a store, the last first (JSON; see `xl_engine::store::journal_of`).
+#[pyfunction]
+fn store_journal(dir: &str, most: usize) -> PyResult<String> {
+    reading(dir, |d| Ok(serde_json::json!(xl_engine::store::journal_of(d, most)).to_string())).map_err(PyValueError::new_err)
+}
+
+/// The versions of a store kept under a name (JSON).
+#[pyfunction]
+fn store_versions(dir: &str) -> PyResult<String> {
+    reading(dir, |d| Ok(serde_json::json!(xl_engine::store::versions(d)).to_string())).map_err(PyValueError::new_err)
+}
+
+/// Keep the store as it is under a name.
+#[pyfunction]
+fn store_mark(dir: &str, name: &str) -> PyResult<()> {
+    let d = std::path::Path::new(dir);
+    xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), None, || xl_engine::store::mark(d, name, &by())).map_err(PyValueError::new_err)
+}
+
+/// Bring back a version kept under a name, as a change (undo takes it back).
+#[pyfunction]
+#[pyo3(signature = (dir, name, seen=None))]
+fn store_restore(dir: &str, name: &str, seen: Option<u64>) -> PyResult<()> {
+    let d = std::path::Path::new(dir);
+    xl_engine::store::changed(d, &by(), seen, &format!("version {name}"), || xl_engine::store::restore(d, name)).map_err(PyValueError::new_err)
+}
+
 /// Set cells of a store's workbook as typed into them (`[[sheet, address, input], …]` as
 /// JSON) and run the store; returns what `store_run` returns.
 #[pyfunction]
@@ -745,6 +772,10 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(store_rename_region, m)?)?;
     m.add_function(wrap_pyfunction!(store_tables, m)?)?;
     m.add_function(wrap_pyfunction!(store_to_excel, m)?)?;
+    m.add_function(wrap_pyfunction!(store_journal, m)?)?;
+    m.add_function(wrap_pyfunction!(store_versions, m)?)?;
+    m.add_function(wrap_pyfunction!(store_mark, m)?)?;
+    m.add_function(wrap_pyfunction!(store_restore, m)?)?;
     m.add_function(wrap_pyfunction!(store_remember, m)?)?;
     m.add_function(wrap_pyfunction!(store_version, m)?)?;
     m.add_function(wrap_pyfunction!(store_set_logic, m)?)?;

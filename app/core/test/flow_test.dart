@@ -95,6 +95,35 @@ void main() {
     expect(app.back, isNull);
     expect(app.messages.map((m) => m.text), contains('Der Verlauf hat sich inzwischen geändert.'));
     expect(app.screen.grid.column('menge'), ['30', '40']);
+
+    // Anna takes Ben's change back: she is asked first, and the history says it was her.
+    host.yes = false;
+    await after(() => app.screen.act(W.undo).run!());
+    expect(host.asked.last, startsWith('Das nimmt die Änderung von Ben zurück: '));
+    expect(app.screen.grid.column('menge'), ['30', '40']);
+    host.yes = true;
+    await after(() => app.screen.act(W.undo).run!());
+    expect(app.screen.grid.column('menge'), ['20', '30', '40']);
+    final done = app.screen.side.whereType<Words>().firstWhere((w) => w.text.startsWith('Zurückgenommen: '));
+    expect(done.tip, startsWith('Anna, '));
+  });
+
+  test('a version is kept under a name and comes back; the history says how much room it takes', () async {
+    await open();
+    await after(() => app.screen.grid.at(0, 'qty').edit!('5'));
+    expect(app.press('history'), isTrue);
+    await app.settled;
+    host.answers.add('Monatsende');
+    await after(() => app.screen.act(W.saveVersion).run!());
+    expect(app.messages.last.text, 'Version »Monatsende« gespeichert.');
+    await after(() => app.screen.grid.at(0, 'qty').edit!('9'));
+    expect(app.screen.words, contains('belegt '));
+    await after(() => app.screen.act('Monatsende').run!());
+    expect(host.asked.last, startsWith('Version »Monatsende« wiederherstellen?'));
+    expect(app.screen.grid.column('qty').first, '5');
+    expect(app.screen.words, contains('Version »Monatsende« wiederhergestellt'));
+    await after(() => app.screen.act(W.undo).run!());
+    expect(app.screen.grid.column('qty').first, '9');
   });
 
   test('a long table comes page by page as it is shown, and a formula typed into a cell is its column\'s', () async {

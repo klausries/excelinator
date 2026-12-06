@@ -188,6 +188,26 @@ class Store:
         workbook are as before it. Returns what was undone, or ``None``."""
         return self._did(engine("A store").store_undo(self.path, self._seen))
 
+    def journal(self, most=200):
+        """What was done to the store, the last first: each a dict with ``version``,
+        ``at`` (seconds since 1970), ``by``, ``what`` and ``kind`` (``change``, ``undo``,
+        ``redo``, ``restore``, ``outside``). Undo does not take lines out."""
+        return json.loads(engine("A store").store_journal(self.path, most))
+
+    def versions(self):
+        """The versions kept under a name (``mark``), the last first: ``name``, ``at``, ``by``."""
+        return json.loads(engine("A store").store_versions(self.path))
+
+    def mark(self, name):
+        """Keep the store as it is under `name`, to come back to with ``restore``. Versions
+        are not steps of undo and stay when old steps go."""
+        engine("A store").store_mark(self.path, name)
+
+    def restore(self, name):
+        """Bring back the version `name` in place of what the store holds: a change like
+        any other, which ``undo`` takes back; the version stays."""
+        self._did(engine("A store").store_restore(self.path, name, self._seen))
+
     def to_excel(self, path, table=None):
         """Write the tables as an Excel file of their own, for someone who has only Excel
         (all of them; `table`: one): a sheet with an Excel table for each table, single

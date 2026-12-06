@@ -2,6 +2,15 @@ part of 'app.dart';
 
 /// The frame around every level: the head, the list at the side, and the start.
 extension _Frame on App {
+  /// Takes the last change back; one of someone else's after asking.
+  Future<void> _undo() async {
+    final undo = (info?['undo'] as List?) ?? const [];
+    final by = '${list(info?['steps']).firstOrNull?['by'] ?? ''}';
+    if (undo.isEmpty) return;
+    if (me != null && by.isNotEmpty && by != me && !await host.confirm('Das nimmt die Änderung von $by zurück: ${App.named(undo.first)}. Zurücknehmen?')) return;
+    await _change('undo', {}, (r) => 'Zurückgenommen: ${App.named(r['undone'])}');
+  }
+
   /// Whether the head shows the few things looked for first (»einfach«, the default:
   /// someone who comes from Excel), or all.
   bool get simple => (host.recall('detail') ?? 'einfach') == 'einfach';
@@ -46,7 +55,7 @@ extension _Frame on App {
       if (written != null) Act(written!.$1, () => host.deliver(written!.$2), link: true, tip: 'Die Excel-Datei, die eben geschrieben wurde'),
       if (stale) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Die Daten wurden geändert. Werte, die nur die Mappe rechnet, sind noch auf dem Stand davor (im Raster kursiv).'),
       if (stale) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Alles so rechnen, wie Excel es tut'),
-      Act(W.undo, id: 'undo', undo.isEmpty ? null : () => _do(() => _change('undo', {}, (r) => 'Zurückgenommen: ${App.named(r['undone'])}')), tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}'),
+      Act(W.undo, id: 'undo', undo.isEmpty ? null : () => _do(_undo), tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}'),
       Act(W.redo, id: 'redo', redo.isEmpty ? null : () => _do(() => _change('redo', {}, (r) => 'Wiederholt: ${App.named(r['redone'])}')), tip: redo.isEmpty ? 'Nichts zu wiederholen' : 'Wiederholen: ${App.named(redo.first)}'),
       if (takes.isNotEmpty) Act(W.refresh, id: 'refresh', null, menu: takes, tip: 'Die Zeilen einer Datei, die gebaut ist wie diese Daten (die Datei vom nächsten Monat): Formeln und alles, was hier geändert wurde, bleiben'),
       if (place.level == Level.data || hasBook) Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: hasBook ? 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt' : 'Jede Tabelle ein Blatt mit einer Excel-Tabelle, Formeln, wo Excel sie haben kann'),
@@ -103,7 +112,7 @@ extension _Frame on App {
       if (info != null)
         Act(
           W.undo, id: 'undo',
-          undo.isEmpty ? null : () => _do(() => _change('undo', {}, (r) => 'Zurückgenommen: ${App.named(r['undone'])}')),
+          undo.isEmpty ? null : () => _do(_undo),
           tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}',
         ),
       if (info != null)

@@ -93,6 +93,10 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("detach_preview", Class::Alone, "app_call", "- a preview: app_call"),
     ("undo", Class::Alone, "undo", "undo"),
     ("redo", Class::Alone, "app_call", "- redo: app_call"),
+    ("journal", Class::Read, "app_call", "journal"),
+    ("versions", Class::Read, "list_versions", "versions"),
+    ("mark", Class::Alone, "save_version", "mark"),
+    ("restore", Class::Change, "restore_version", "restore"),
     ("verify", Class::Read, "verify", "- Region.verify of the workbook"),
     ("sheets", Class::Read, "describe", "workbook"),
     ("cells", Class::Read, "read_range", "workbook"),
@@ -673,6 +677,11 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 "steps": store::steps(&dir).iter().map(|(at, by)| json!({ "at": at, "by": by })).collect::<Vec<_>>(),
                 "undo": store::undoable(&dir),
                 "redo": store::redoable(&dir),
+                // What the history takes, whether each step is a whole copy, the versions kept.
+                "kept": store::kept_bytes(&dir),
+                "copies": store::copies(&dir),
+                "versions": store::versions(&dir),
+                "journal": store::journal_of(&dir, 30),
                 "views": views(&dir),
                 "layout": layout(&dir),
             }))
@@ -709,8 +718,14 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         // What a page asks again and again to see whether someone else changed the store.
         "state" => {
             let dir = dir()?;
-            let last = store::steps(&dir).into_iter().next();
-            Ok(json!({ "version": store::version(&dir), "what": store::undoable(&dir).into_iter().next(), "by": last.as_ref().map(|s| s.1.as_str()), "at": last.as_ref().map(|s| s.0) }))
+            // (What was done last, by whom and when: the journal's last line.)
+            let last = store::journal_of(&dir, 1).into_iter().next().unwrap_or(J::Null);
+            let what = match last["kind"].as_str() {
+                Some("undo") => last["what"].as_str().map(|w| format!("undo of {w}")),
+                Some("redo") => last["what"].as_str().map(|w| format!("redo of {w}")),
+                _ => last["what"].as_str().map(str::to_string),
+            };
+            Ok(json!({ "version": store::version(&dir), "what": what, "by": last["by"], "at": last["at"], "kind": last["kind"] }))
         }
         "step" => {
             let (dir, back) = (dir()?, args["back"].as_u64().unwrap_or(1) as usize);
@@ -930,6 +945,25 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 let _ = store::put(&dir.join(VIEWS), views);
             }
             Ok(json!({ "redone": redone }))
+        }
+        // What was done to the store, the last first: change, undo, redo, restore, outside.
+        "journal" => Ok(json!({ "journal": store::journal_of(&dir()?, args["most"].as_u64().unwrap_or(200) as usize) })),
+        // Versions kept under a name, to come back to.
+        "versions" => Ok(json!({ "versions": store::versions(&dir()?) })),
+        "mark" => {
+            let (dir, name) = (dir()?, text_arg(args, "name")?);
+            store::mark(&dir, name, args["by"].as_str().unwrap_or(""))?;
+            Ok(json!({ "versions": store::versions(&dir) }))
+        }
+        "restore" => {
+            let (dir, name) = (dir()?, text_arg(args, "name")?);
+            // (The views are the person's: not part of what comes back.)
+            let kept = std::fs::read(dir.join(VIEWS)).ok();
+            let done = change(&dir, &format!("version {name}"), || store::restore(&dir, name).map(|_| json!({ "restored": name })))?;
+            if let Some(views) = kept {
+                let _ = store::put(&dir.join(VIEWS), views);
+            }
+            Ok(done)
         }
         "verify" => Ok(json!({ "text": crate::tools::call(cfg, "verify", args)? })),
         "sheets" => {

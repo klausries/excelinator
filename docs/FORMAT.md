@@ -89,7 +89,7 @@ A group of single values (`kind` `cells`, `form` `rows`) is a file with a row pe
 | `arrival.json` | what the first run said of the workbook: values that agree with what Excel stored, those that do not, charts, pivot tables, macros, queries in the file | read |
 | `views.json`, `layout.json` | views kept and how the app lays tables out | none |
 | `.pending` | the workbook is not calculated with the data of now | none |
-| `.undo/` | the history: states kept, `.lock`, `.version` | private |
+| `.undo/` | the history: states kept, `.lock`, `.version`, `journal` (a line of JSON for each thing done, only added to), `versions/` (states kept under a name) | private |
 
 ## Checking a folder
 

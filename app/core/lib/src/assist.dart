@@ -330,8 +330,18 @@ extension Assist on App {
   List<Part> _historySide() {
     final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [], steps = list(info?['steps']);
     String who(int k) => [if (steps.elementAtOrNull(k) case final s?) ...['${s['by'] ?? ''}', App.when(s['at'])]].where((t) => t.isNotEmpty).join(', ');
+    final kept = (info?['kept'] as num?) ?? 0;
+    final versions = list(info?['versions']), journal = list(info?['journal']);
+    String done(Json j) => switch (j['kind']) {
+      'undo' => 'Zurückgenommen: ${App.named(j['what'])}',
+      'redo' => 'Wiederholt: ${App.named(j['what'])}',
+      'restore' => 'Version »${'${j['what']}'.replaceFirst('version ', '')}« wiederhergestellt',
+      'outside' => 'Dateien von außen übernommen',
+      _ => App.named(j['what']),
+    };
     return [
       const Words('Verlauf', Tone.heading),
+      if (kept > 0) Words('belegt ${megabytes(kept)}${info?['copies'] == true ? ' (jeder Stand eine ganze Kopie: dieses Laufwerk kann Dateien nicht teilen)' : ''}', Tone.soft),
       if (undo.isEmpty && redo.isEmpty) const Words('Noch nichts geändert. Jede Änderung steht hier und lässt sich ansehen und zurücknehmen.', Tone.hint),
       for (final (k, r) in redo.indexed.toList().reversed)
         Act(
@@ -344,6 +354,23 @@ extension Assist on App {
       if (undo.isNotEmpty || redo.isNotEmpty) Act(W.stateNow, id: 'state.now', back == null ? null : () => _do(() => _look(null)), link: true, on: back == null),
       for (final (k, u) in undo.indexed)
         Act(App.named(u), () => _do(() => _look(k + 1)), link: true, on: back == k + 1, note: ['${undo.length - k}', who(k)].where((t) => t.isNotEmpty).join(' · '), tip: 'Zeigt den Stand nach diesem Schritt und was er geändert hat'),
+      // Versions kept under a name: they stay when old steps go.
+      const Words('Versionen', Tone.heading),
+      Act(W.saveVersion, id: 'save.version', () => _do(() async {
+        final name = await host.ask('Name der Version (z. B. »Monatsende«): Sie bleibt, auch wenn alte Schritte gehen.');
+        if (name == null || name.trim().isEmpty) return;
+        await _api('mark', {'store': place.store, 'name': name.trim(), 'by': ?me});
+        say('Version »${name.trim()}« gespeichert.');
+        await _show();
+      }), tip: 'Den Stand von jetzt unter einem Namen behalten'),
+      for (final v in versions)
+        Act('${v['name']}', () => _do(() async {
+          if (!await host.confirm('Version »${v['name']}« wiederherstellen? Die Daten sind danach wie zu dieser Version; »Rückgängig« nimmt das zurück.')) return;
+          await _change('restore', {'name': v['name']}, (_) => 'Version »${v['name']}« wiederhergestellt.');
+        }), link: true, note: [if ('${v['by']}'.isNotEmpty) '${v['by']}', App.when(v['at'])].join(', '), tip: 'Diese Version wiederherstellen'),
+      // All that was done, also what was taken back, with who did it.
+      if (journal.isNotEmpty) const Words('Alle Änderungen', Tone.heading),
+      for (final j in journal) Words(done(j), Tone.plain, [if ('${j['by']}'.isNotEmpty) '${j['by']}', App.when(j['at'])].join(', ')),
     ];
   }
 

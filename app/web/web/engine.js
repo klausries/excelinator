@@ -142,6 +142,11 @@ class Engine {
     for (const at of [40, 48, 56]) v.setBigUint64(ptr + at, time, true);
   }
 
+  /// The environment as the module reads it: `NAME=value`, encoded.
+  environ() {
+    return Object.entries(this.env ?? {}).map(([k, v]) => new TextEncoder().encode(`${k}=${v}`));
+  }
+
   wasi() {
     const e = this;
     return {
@@ -149,12 +154,24 @@ class Engine {
         for (let at = 0; at < len; at += 65536) crypto.getRandomValues(e.bytes.subarray(ptr + at, ptr + Math.min(len, at + 65536)));
         return OK;
       },
+      // The environment of the module: what the history of undo may take here (each step
+      // is a whole copy where the files are kept in the browser).
       environ_sizes_get(count, size) {
-        e.view.setUint32(count, 0, true);
-        e.view.setUint32(size, 0, true);
+        const lines = e.environ();
+        e.view.setUint32(count, lines.length, true);
+        e.view.setUint32(size, lines.reduce((n, l) => n + l.length + 1, 0), true);
         return OK;
       },
-      environ_get: () => OK,
+      environ_get(ptrs, buf) {
+        let at = buf;
+        for (const [k, line] of e.environ().entries()) {
+          e.view.setUint32(ptrs + 4 * k, at, true);
+          e.bytes.set(line, at);
+          e.bytes[at + line.length] = 0;
+          at += line.length + 1;
+        }
+        return OK;
+      },
       clock_time_get(id, _precision, ptr) {
         const ms = id === 0 ? Date.now() : performance.now();
         e.view.setBigUint64(ptr, BigInt(Math.round(ms * 1000)) * 1000n, true);
@@ -440,14 +457,19 @@ class Engine {
 }
 
 /// The files of the engine kept outside the page, in a place: a directory of the
-/// browser ([Handles]) or a folder of the machine behind the bridge ([Far]). What undo
-/// keeps (`.undo`) is of the session and stays in the page.
+/// browser ([Handles]) or a folder of the machine behind the bridge ([Far]). Where the
+/// place keeps the history (`history`), what undo keeps (`.undo`: steps, journal,
+/// versions) is kept with the data; else it is of the session and stays in the page.
 class Kept {
   constructor(place) {
     this.place = place;
   }
-  static skip(path) {
-    return path.split("/").includes(".undo") || path.endsWith(".new~");
+  static skip(path, history) {
+    const parts = path.split("/"), at = parts.indexOf(".undo");
+    if (path.endsWith(".new~")) return true;
+    if (at < 0) return false;
+    // (Scratch places of a call are never kept.)
+    return !history || ["try", "file"].includes(parts[at + 1]);
   }
   /// Everything kept, into the files of the engine under `base`.
   async load(files, base) {
@@ -458,7 +480,7 @@ class Kept {
   }
   /// What changed in the files of the engine under `base`, written out.
   async save(files, base) {
-    const inside = (p) => p.startsWith(base + "/") && !Kept.skip(p);
+    const inside = (p) => p.startsWith(base + "/") && !Kept.skip(p, this.place.history);
     const gone = [...files.gone].filter(inside), written = [...files.written].filter(inside);
     files.gone.clear();
     files.written.clear();
@@ -475,6 +497,8 @@ class Kept {
 class Handles {
   constructor(root, own) {
     this.root = root;
+    // The history is kept with the data here.
+    this.history = true;
     // The browser's own store is written through handles that only a worker has.
     this.own = own;
   }
@@ -487,7 +511,6 @@ class Handles {
     const walk = async (dir, path) => {
       for await (const [name, handle] of dir.entries()) {
         if (handle.kind === "directory") {
-          if (name === ".undo") continue;
           files.mkdirs(`${path}/${name}`);
           await walk(handle, `${path}/${name}`);
         } else {
@@ -578,7 +601,14 @@ if (typeof self !== "undefined" && typeof importScripts === "function") {
   let kept = null;
   // One writing out at a time, each after what was asked before it.
   let saving = Promise.resolve();
-  const save = () => (saving = saving.then(() => kept?.save(engine.files, "/work")).catch((err) => console.error("the files could not be kept:", err)));
+  // What cannot be written out is said to the page (the person should know).
+  const save = () =>
+    (saving = saving
+      .then(() => kept?.save(engine.files, "/work"))
+      .catch((err) => {
+        console.error("the files could not be kept:", err);
+        self.postMessage({ saveError: String(err.message ?? err) });
+      }));
   // One tab changes a folder, others beside it read only: each tab holds its own copy of
   // the files, so two that changed one folder would undo each other's changes. The tab
   // that mounted a folder first holds it (a lock of the browser) until it goes elsewhere.
@@ -648,6 +678,9 @@ if (typeof self !== "undefined" && typeof importScripts === "function") {
       let ok;
       switch (m.kind) {
         case "init":
+          // (Each step of undo is a whole copy in the browser: the history takes at most
+          // this much there, besides its 200 steps.)
+          engine.env = { XL_UNDO_BYTES: String(m.undoBytes ?? 100000000), XL_WHOLE_COPIES: "1" };
           ok = await engine.start(await fetch(m.wasm));
           break;
         case "call":

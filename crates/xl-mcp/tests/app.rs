@@ -1121,3 +1121,53 @@ fn numbers_keep_the_format_of_the_workbook_on_every_way() {
     };
     assert_eq!((shown("Sales", "B2"), shown("Sales", "D2"), shown("Inputs", "B1")), ("#,##0.00 \"€\"".to_string(), "0.00".to_string(), "0%".to_string()));
 }
+
+#[test]
+fn the_history_holds_who_did_what_versions_come_back_and_its_room_has_a_limit() {
+    let dir = std::env::temp_dir().join(format!("xl-app-history-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = App::at(dir, &[("XL_UNDO_BYTES", "400000")]);
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+    app.call("run", json!({ "store": s, "by": "Anna" }));
+    let qty = |app: &App| app.column(s, "Orders", "qty")[0].clone();
+    let set = |by: &str, v: i64| app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": v }] }, "by": by }));
+
+    // A version under a name; 250 changes later it comes back, as a change undo takes back.
+    set("Anna", 7);
+    app.call("mark", json!({ "store": s, "name": "Monatsende", "by": "Anna" }));
+    for v in 0..250 {
+        set("Anna", 100 + v);
+    }
+    let t = app.call("tables", json!({ "store": s }));
+    assert!(t["undo"].as_array().unwrap().len() <= 200);
+    assert_eq!(t["versions"][0]["name"], "Monatsende");
+    assert!(t["kept"].as_u64().unwrap() <= 400_000, "{}", t["kept"]);
+    app.call("restore", json!({ "store": s, "name": "Monatsende", "by": "Ben" }));
+    assert_eq!(qty(&app), json!(7));
+    app.call("undo", json!({ "store": s, "by": "Ben" }));
+    assert_eq!(qty(&app), json!(349));
+    let (status, why) = app.ask("mark", json!({ "store": s, "name": "Monatsende" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().starts_with("version_exists(Monatsende)"), "{why}");
+
+    // Ben takes back a change of Anna's: the journal says it was Ben; Anna's earlier
+    // change stays hers.
+    set("Anna", 1);
+    app.call("undo", json!({ "store": s, "by": "Ben" }));
+    let journal = app.call("journal", json!({ "store": s, "most": 4 }))["journal"].clone();
+    assert_eq!((journal[0]["kind"].as_str(), journal[0]["by"].as_str(), journal[0]["what"].as_str()), (Some("undo"), Some("Ben"), Some("rows of Orders")));
+    assert_eq!((journal[1]["kind"].as_str(), journal[1]["by"].as_str()), (Some("change"), Some("Anna")));
+    assert_eq!((journal[2]["kind"].as_str(), journal[2]["by"].as_str()), (Some("undo"), Some("Ben")));
+    assert_eq!((journal[3]["kind"].as_str(), journal[3]["by"].as_str(), journal[3]["what"].as_str()), (Some("restore"), Some("Ben"), Some("version Monatsende")));
+    let state = app.call("state", json!({ "store": s }));
+    assert_eq!((state["by"].as_str(), state["what"].as_str()), (Some("Ben"), Some("undo of rows of Orders")));
+    assert_eq!(app.call("tables", json!({ "store": s }))["steps"][0]["by"], "Anna", "the step before stays Anna's");
+
+    // 50 runs that change data stay under the limit of the room the history takes.
+    for v in 0..50 {
+        app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 1, "column": "price", "value": v }] }, "then": "run" }));
+    }
+    assert!(app.call("tables", json!({ "store": s }))["kept"].as_u64().unwrap() <= 400_000);
+}

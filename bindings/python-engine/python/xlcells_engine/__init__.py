@@ -11,7 +11,7 @@ installed in this environment (`_shim` is all there is in between), so there is 
 Polars: the one the rest of the program uses. `xlcells-engine-bundled` is the same
 engine with a Polars of its own built in.
 """
-from ._engine import Book, Frame, Looker, calculate, engine_info, looks, recalculation, NOTE_KEY, read_note, recalculate_files, store_create, store_read, store_read_wide, store_add_sheet, store_patch, store_rename_region, store_tables, store_remember, store_undo, store_version, store_set_logic, store_set_cells, store_recalculate, store_change, store_run, store_write, store_port, store_to_excel
+from ._engine import Book, Frame, Looker, calculate, engine_info, looks, recalculation, NOTE_KEY, read_note, recalculate_files, store_create, store_read, store_read_wide, store_add_sheet, store_patch, store_rename_region, store_tables, store_remember, store_undo, store_version, store_set_logic, store_set_cells, store_recalculate, store_change, store_run, store_write, store_port, store_to_excel, store_journal, store_versions, store_mark, store_restore
 
 #: The versions of Polars the engine's results were checked against.
 TESTED_POLARS = (2, 1)
@@ -36,4 +36,4 @@ def _check_polars():
 
 _check_polars()
 
-__all__ = ["Book", "Frame", "Looker", "calculate", "engine_info", "looks", "recalculation", "NOTE_KEY", "read_note", "recalculate_files", "store_create", "store_read", "store_read_wide", "store_add_sheet", "store_patch", "store_rename_region", "store_tables", "store_remember", "store_undo", "store_version", "store_set_logic", "store_set_cells", "store_recalculate", "store_change", "store_run", "store_write", "store_port", "store_to_excel"]
+__all__ = ["Book", "Frame", "Looker", "calculate", "engine_info", "looks", "recalculation", "NOTE_KEY", "read_note", "recalculate_files", "store_create", "store_read", "store_read_wide", "store_add_sheet", "store_patch", "store_rename_region", "store_tables", "store_remember", "store_undo", "store_version", "store_set_logic", "store_set_cells", "store_recalculate", "store_change", "store_run", "store_write", "store_port", "store_to_excel", "store_journal", "store_versions", "store_mark", "store_restore"]

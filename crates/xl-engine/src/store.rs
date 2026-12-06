@@ -807,6 +807,8 @@ fn now_secs() -> u64 {
 
 thread_local! {
     static GUARDED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// What a call did, for the journal: written when it is done, with who did it.
+    static DONE: std::cell::RefCell<Vec<(PathBuf, &'static str, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A call on the store `dir`, by one program at a time where it changes the store (see
@@ -843,6 +845,18 @@ pub fn guarded<T>(dir: &Path, access: Access, by: &str, seen: Option<u64>, f: im
     };
     if version(dir) != before {
         sign(dir, by);
+    }
+    // What it did goes into the journal, if it did it (a change that failed did nothing).
+    let done: Vec<(&str, String)> = DONE.with(|p| {
+        let mut p = p.borrow_mut();
+        let (mine, others): (Vec<_>, Vec<_>) = p.drain(..).partition(|(d, _, _)| d == dir);
+        *p = others;
+        mine.into_iter().map(|(_, kind, what)| (kind, what)).collect()
+    });
+    if version(dir) != before {
+        for (kind, what) in done {
+            write_journal(dir, kind, &what, by);
+        }
     }
     GUARDED.with(|g| g.borrow_mut().retain(|d| d != dir));
     drop(held);
@@ -964,6 +978,7 @@ fn keep_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::hard_link(from, to).is_ok() {
         return Ok(());
     }
+    COPIED.store(true, std::sync::atomic::Ordering::Relaxed);
     fs::copy(from, to).map(|_| ())
 }
 
@@ -1032,6 +1047,11 @@ fn list_files(dir: &Path, base: &Path, out: &mut String) {
 /// place (which, where the files are hard links of the store's, changes the state kept
 /// with them). A state kept before the list was written counts as intact.
 pub fn intact(state: &Path) -> bool {
+    // (Where every state is a whole copy of its own, as in the browser, nothing else
+    // writes into it; and there times are those of loading.)
+    if whole_copies() {
+        return true;
+    }
     let Ok(listed) = fs::read_to_string(state.join(FILES)) else { return true };
     let mut now = String::new();
     list_files(state, state, &mut now);
@@ -1068,8 +1088,20 @@ fn keep(dir: &Path, stack: &Path, what: &str) -> Result<(), String> {
     for old in steps.iter().rev().skip(199) {
         let _ = fs::remove_dir_all(stack.join(old.to_string()));
     }
+    if COPIED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        let _ = fs::write(dir.join(UNDO).join(".copies"), "");
+    }
+    // What the steps take, under its limit: the oldest go first (the last stays).
+    let limit = undo_limit();
+    let mut left = steps_in(stack);
+    while left.len() > 1 && kept_bytes(dir) > limit {
+        let _ = fs::remove_dir_all(stack.join(left.remove(0).to_string()));
+    }
     Ok(())
 }
+
+/// That a file of a kept state had to be copied whole (see [`copies`]).
+static COPIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The last step of `stack` in place of what `dir` holds; what the step was.
 fn bring_back(dir: &Path, stack: &Path) -> Result<Option<String>, String> {
@@ -1096,7 +1128,146 @@ pub fn remember(dir: &Path, what: &str) -> Result<(), String> {
     let _ = fs::remove_dir_all(dir.join(UNDO).join(REDO));
     keep(dir, &dir.join(UNDO), what)?;
     count_up(dir);
+    let kind = if what.starts_with("version ") {
+        "restore"
+    } else if what == "files from outside" {
+        "outside"
+    } else {
+        "change"
+    };
+    journal(dir, kind, what);
     Ok(())
+}
+
+const JOURNAL: &str = "journal";
+
+/// A line of the journal of `dir` (see [`journal_of`]): at once where no call holds the
+/// store, else when the call is done (with who did it, and only if it did change it).
+fn journal(dir: &Path, kind: &'static str, what: &str) {
+    if GUARDED.with(|g| g.borrow().iter().any(|d| d == dir)) {
+        DONE.with(|p| p.borrow_mut().push((dir.to_path_buf(), kind, what.to_string())));
+    } else {
+        write_journal(dir, kind, what, &user());
+    }
+}
+
+fn write_journal(dir: &Path, kind: &str, what: &str, by: &str) {
+    use std::io::Write;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let line = json!({ "version": version(dir), "at": now, "by": by, "what": what, "kind": kind }).to_string();
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join(UNDO).join(JOURNAL)) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// What was done to the store, the last first (at most `most`): each with the `version`
+/// it made, when (`at`, seconds since 1970), `by` whom, `what`, and its `kind`: `change`,
+/// `undo`, `redo`, `restore` (a version brought back) or `outside` (files another
+/// program wrote, taken in). The journal is only added to; undo does not take lines out.
+pub fn journal_of(dir: &Path, most: usize) -> Vec<J> {
+    let text = fs::read_to_string(dir.join(UNDO).join(JOURNAL)).unwrap_or_default();
+    text.lines().rev().filter_map(|l| serde_json::from_str(l).ok()).take(most).collect()
+}
+
+const VERSIONS: &str = "versions";
+
+/// Keep the store as it is under a name, to come back to with [`restore`] (not one of
+/// the steps of undo, and not counted in what they may take).
+pub fn mark(dir: &Path, name: &str, by: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 60 || name.starts_with('.') || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+        return Err(crate::said::said("version_name", &[name], format!("{name:?} cannot be the name of a version: 1 to 60 characters, none of / \\ : * ? \" < > |, not a point first")));
+    }
+    let to = dir.join(UNDO).join(VERSIONS).join(name);
+    if to.exists() {
+        return Err(crate::said::said("version_exists", &[name], format!("there is a version {name:?} already")));
+    }
+    io(copy_all(dir, &to), "cannot keep a copy in", &to)?;
+    let mut listed = String::new();
+    list_files(&to, &to, &mut listed);
+    let _ = fs::write(to.join(FILES), listed);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let _ = fs::write(to.join(".at"), now.to_string());
+    let _ = fs::write(to.join(".by"), by);
+    let _ = fs::write(to.join(".what"), name);
+    Ok(())
+}
+
+/// The versions kept of the store (see [`mark`]), the last first: `name`, `at`, `by`.
+pub fn versions(dir: &Path) -> Vec<J> {
+    let root = dir.join(UNDO).join(VERSIONS);
+    let read = |n: &Path, f: &str| fs::read_to_string(n.join(f)).unwrap_or_default();
+    let mut out: Vec<J> = fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| json!({ "name": e.file_name().to_string_lossy(), "at": read(&e.path(), ".at").trim().parse::<u64>().unwrap_or(0), "by": read(&e.path(), ".by") }))
+        .collect();
+    out.sort_by(|a, b| b["at"].as_u64().cmp(&a["at"].as_u64()).then_with(|| a["name"].as_str().cmp(&b["name"].as_str())));
+    out
+}
+
+/// The version `name` in place of what the store holds. Call it as a change ([`changed`]
+/// with the step `version <name>`): it can be undone, and the version stays.
+pub fn restore(dir: &Path, name: &str) -> Result<(), String> {
+    let from = dir.join(UNDO).join(VERSIONS).join(name);
+    if !from.is_dir() {
+        let have: Vec<String> = versions(dir).iter().filter_map(|v| v["name"].as_str().map(str::to_string)).collect();
+        return Err(crate::said::said("no_version", &[name], format!("there is no version {name:?}; there are {have:?}")));
+    }
+    if !intact(&from) {
+        return Err(crate::said::said("damaged_step", &[name], format!("the version {name:?} cannot be brought back: another program wrote into the files of the data in place")));
+    }
+    for e in io(fs::read_dir(dir), "cannot read", dir)?.flatten().filter(|e| e.file_name() != UNDO) {
+        let path = e.path();
+        io(if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }, "cannot remove", &path)?;
+    }
+    io(copy_all(&from, dir), "cannot bring back", dir)?;
+    for name in [".what", ".at", ".by", FILES] {
+        let _ = fs::remove_file(dir.join(name));
+    }
+    Ok(())
+}
+
+/// How many bytes the steps kept for undo and redo take (versions not counted): each file
+/// once, however many states share it (a clone or a link costs nothing more; a file of
+/// the same name, size and time is taken to be shared).
+pub fn kept_bytes(dir: &Path) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0u64;
+    let undo = dir.join(UNDO);
+    for stack in [undo.clone(), undo.join(REDO)] {
+        for n in steps_in(&stack) {
+            for line in fs::read_to_string(stack.join(n.to_string()).join(FILES)).unwrap_or_default().lines() {
+                let parts: Vec<&str> = line.split('\t').collect();
+                if let [rel, size, time] = parts.as_slice() {
+                    if seen.insert((rel.to_string(), size.to_string(), time.to_string())) {
+                        total += size.parse::<u64>().unwrap_or(0);
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+/// What the steps of undo may take at most (`XL_UNDO_BYTES`, else 2 GB), besides the
+/// count of 200.
+fn undo_limit() -> u64 {
+    std::env::var("XL_UNDO_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000_000_000)
+}
+
+/// Whether the history of `dir` keeps whole copies of its files (the file system has
+/// neither clones nor links): then each step takes as much as the data.
+pub fn copies(dir: &Path) -> bool {
+    whole_copies() || dir.join(UNDO).join(".copies").exists()
+}
+
+/// Whether the place the files are kept in holds each state as a whole copy of its own
+/// (`XL_WHOLE_COPIES`, as the page in the browser says).
+fn whole_copies() -> bool {
+    std::env::var_os("XL_WHOLE_COPIES").is_some()
 }
 
 /// The state of a store before one of its last changes (`back` 1: before the last one),
@@ -1138,6 +1309,7 @@ pub fn undo(dir: &Path) -> Result<Option<String>, String> {
     }
     keep(dir, &dir.join(UNDO).join(REDO), &what)?;
     count_up(dir);
+    journal(dir, "undo", &what);
     bring_back(dir, &dir.join(UNDO))
 }
 
@@ -1148,6 +1320,7 @@ pub fn redo(dir: &Path) -> Result<Option<String>, String> {
     let what = fs::read_to_string(stack.join(last.to_string()).join(".what")).unwrap_or_default();
     keep(dir, &dir.join(UNDO), &what)?;
     count_up(dir);
+    journal(dir, "redo", &what);
     bring_back(dir, &stack)
 }
 

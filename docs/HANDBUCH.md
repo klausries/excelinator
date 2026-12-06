@@ -290,7 +290,15 @@ Bedingungen mit »und«: `>= 2 und < 5`.
 wurde. Ein Klick auf eine Änderung zeigt den Stand danach, nur zum Ansehen: geänderte Zellen sind hinterlegt, der
 Wert davor steht im Hinweis der Zelle; je Tabelle steht, was sich getan hat (Zellen, Zeilen, Spalten). »Zu diesem
 Stand zurück« nimmt zurück, was danach kam; »Wiederholen« holt es wieder. Bei jeder Änderung steht, wann sie gemacht
-wurde und von wem.
+wurde und von wem. Darunter stehen »Versionen« (»Version speichern …« behält den Stand von jetzt unter einem Namen,
+etwa »Monatsende«; ein Klick auf eine Version stellt sie wieder her, als Änderung, die »Rückgängig« zurücknimmt) und
+»Alle Änderungen«: das Tagebuch des Speichers (`.undo/journal`), auch was zurückgenommen, wiederholt oder
+wiederhergestellt wurde, jeweils mit Person und Zeit; Rückgängig streicht dort nichts. Nimmt jemand die Änderung
+eines anderen zurück, fragt die App vorher (»Das nimmt die Änderung von Ben zurück: …«). Oben steht, wie viel Platz
+der Verlauf belegt: höchstens 200 Schritte und 2 GB (`XL_UNDO_BYTES`), die ältesten gehen zuerst; Versionen zählen
+nicht dazu. Kann das Laufwerk Dateien weder teilen noch verknüpfen, ist jeder Stand eine ganze Kopie, und das steht
+dabei. Die Seite ohne Server legt Verlauf und Versionen mit den Daten im Browser ab (jeder Schritt eine ganze Kopie,
+Grenze 100 MB; ein Stand der Beispielmappe hat 28 KB), und kann sie etwas nicht ablegen, sagt sie es.
 
 **Neue Zahlen aus einer Datei.** Kommt jeden Monat eine neue Datei, die gebaut ist wie die Mappe, übernimmt
 »Daten aus … übernehmen …« (Menü »Excel«) ihre Zeilen in die Tabellen hier; am Start tut »Daten aktualisieren …«
@@ -506,8 +514,8 @@ fester Wert. Parquet-Dateien mit LZ4 liest die Fassung ohne Server nicht (zstd, 
 
 **Oben rechts.** »Mappe nicht aktuell« (nur bei Mappen, die lange rechnen) heißt: Die Daten sind geändert, und was
 nur die Mappe rechnet, ist noch auf dem alten Stand. »Mappe rechnen« trägt beides ein und rechnet wie Excel. »Rückgängig« nimmt die letzte Änderung zurück,
-»Wiederholen« holt sie wieder (bis zur nächsten neuen Änderung). Die letzten 200 Stände werden gehalten; jeder teilt
-die Dateien, die sich nicht geändert haben, mit dem Daten, statt sie zu kopieren. »Zurück nach Excel« schreibt die Mappe als `<Name>.new.xlsx` in den Arbeitsordner und
+»Wiederholen« holt sie wieder (bis zur nächsten neuen Änderung). Die letzten 200 Stände werden gehalten (höchstens 2 GB);
+jeder teilt die Dateien, die sich nicht geändert haben, mit den Daten, statt sie zu kopieren. »Zurück nach Excel« schreibt die Mappe als `<Name>.new.xlsx` in den Arbeitsordner und
 lädt sie herunter; vorher wird gerechnet, falls nötig.
 
 ### Aufbau und Bauen der App

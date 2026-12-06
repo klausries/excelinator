@@ -138,6 +138,22 @@ def store_undo(dir, seen=None):
     return call("store_undo", _path(dir), seen)
 
 
+def store_journal(dir, most):
+    return call("store_journal", _path(dir), most)
+
+
+def store_versions(dir):
+    return call("store_versions", _path(dir))
+
+
+def store_mark(dir, name):
+    return call("store_mark", _path(dir), name)
+
+
+def store_restore(dir, name, seen=None):
+    return call("store_restore", _path(dir), name, seen)
+
+
 def store_version(dir):
     return call("store_version", _path(dir))
 
