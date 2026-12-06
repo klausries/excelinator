@@ -42,7 +42,7 @@ fn compare(wb: &Workbook, seen: &mut std::collections::BTreeMap<String, u64>) ->
 fn workbooks_come_out_as_with_polars() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
-    for dir in ["app/core/test/data", "docs/demo", "corpus/lo-enron", "corpus/src-poi", "corpus/src-calamine"] {
+    for dir in ["app/core/test/data", "docs/demo", "tests/m365", "corpus/lo-enron", "corpus/src-poi", "corpus/src-calamine"] {
         walk(&root.join(dir), &mut files);
     }
     files.sort();

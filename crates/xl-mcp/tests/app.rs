@@ -717,6 +717,12 @@ fn a_reading_changes_nothing_and_a_folder_that_cannot_be_written_is_read() {
     }
     assert_eq!(listing(&store), before, "a reading changed the store");
     // A folder that cannot be written: read without a lock; a change is refused.
+    #[cfg(unix)]
+    read_only(&app, s, &store);
+}
+
+#[cfg(unix)]
+fn read_only(app: &App, s: &str, store: &std::path::Path) {
     let lock = store.join(".undo/.lock");
     let _ = std::fs::remove_file(&lock);
     set_writable(&store, false);
@@ -741,6 +747,7 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 /// Every folder of a store writable or not (its files stay as they are).
+#[cfg(unix)]
 fn set_writable(dir: &std::path::Path, yes: bool) {
     use std::os::unix::fs::PermissionsExt;
     let mut dirs = vec![dir.to_path_buf()];
