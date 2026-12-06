@@ -781,9 +781,11 @@ class _GridState extends State<Grid> {
 
     return h(
       'div.grid',
-      {'id': 'grid', 'tabindex': nav == null ? null : 0, 'class': set ? 'long' : '', 'role': 'group', 'aria-label': 'Tabelle: Pfeiltasten wählen eine Zelle, Eingabe ändert sie, Umschalt+F10 öffnet ihr Menü, Alt+Pfeil unten das der Spalte, Escape verlässt die Tabelle'},
+      {'id': 'grid', 'tabindex': nav == null ? null : 0, 'class': set ? 'long' : '', 'aria-label': 'Tabelle: Pfeiltasten wählen eine Zelle, Eingabe ändert sie, Umschalt+F10 öffnet ihr Menü, Alt+Pfeil unten das der Spalte, Escape verlässt die Tabelle'},
       [
-        h('table', {}, [
+        // A grid as a reader of the screen knows it: all its rows counted, though only those
+        // in sight are there (the head and the filters are rows 1 and 2).
+        h('table', {'role': 'grid', 'aria-rowcount': '${g.rows + 3}', 'aria-colcount': '${g.cols.length + 1}'}, [
           h('thead', {}, [
             h('tr', {}, [
               h('th.corner', {}, ['#']),
@@ -812,7 +814,7 @@ class _GridState extends State<Grid> {
                           key: ValueKey('name of $k'),
                         )
                       else
-                        h('span', {}, [c.fresh ? '+' : '${c.calc ? 'ƒ ' : ''}${c.name}${c.mark}']),
+                        h('span', {}, [c.fresh ? '+' : '${c.calc ? 'ƒ ' : ''}${c.label ?? c.name}${c.mark}']),
                       // The type: pressed, it offers the types the column can be given.
                       h('small', {'class': c.types.isEmpty ? '' : 'type'}, [c.type], {
                         if (c.types.isNotEmpty)
@@ -851,7 +853,7 @@ class _GridState extends State<Grid> {
             if (from > 0)
               h(
                 'tr.room',
-                {'style': 'height:${from * _rowHeight}px'},
+                {'style': 'height:${from * _rowHeight}px', 'role': 'presentation'},
                 [
                   h('td', {'colspan': g.cols.length + 1}),
                 ],
@@ -861,9 +863,9 @@ class _GridState extends State<Grid> {
                 final head = g.head(r);
                 return h(
                   'tr',
-                  {'class': '${head.picked ? 'picked' : ''} ${g.fresh && r == g.rows - 1 ? 'fresh' : ''}'},
+                  {'class': '${head.picked ? 'picked' : ''} ${g.fresh && r == g.rows - 1 ? 'fresh' : ''}', 'aria-rowindex': '${r + 3}', 'aria-selected': head.picked ? 'true' : null},
                   [
-                    h('th', {'title': head.tip}, [head.label], {...click(head.pick), if (g.menu != null) ...asks(() => component.grid.menu!(r, -1))}),
+                    h('th', {'title': head.tip, 'scope': 'row'}, [head.label], {...click(head.pick), if (g.menu != null) ...asks(() => component.grid.menu!(r, -1))}),
                     for (var k = 0; k < g.cols.length; k++) cell(r, k),
                   ],
                   null,
@@ -873,15 +875,15 @@ class _GridState extends State<Grid> {
             if (to < g.rows)
               h(
                 'tr.room',
-                {'style': 'height:${(g.rows - to) * _rowHeight}px'},
+                {'style': 'height:${(g.rows - to) * _rowHeight}px', 'role': 'presentation'},
                 [
                   h('td', {'colspan': g.cols.length + 1}),
                 ],
               ),
           ]),
           h('tfoot', {}, [
-            h('tr', {}, [
-              h('th', {}, ['Σ']),
+            h('tr', {'aria-rowindex': '${g.rows + 3}'}, [
+              h('th', {'scope': 'row'}, ['Σ']),
               for (final c in g.foot) h('td.num', {'title': c.tip}, [c.text]),
             ]),
           ]),

@@ -1,6 +1,6 @@
 part of 'app.dart';
 
-const _how = {'polars': 'in Polars', 'plan': 'in Polars', 'rest': 'braucht die Mappe'};
+const _how = {'polars': W.runsHere, 'plan': W.runsHere, 'rest': W.runsInBook};
 const _written = {'polars': 'Lesbar geschrieben, wie man es von Hand schriebe', 'plan': 'Als Übersetzung des Rechenkerns: richtig, aber nicht zum Lesen gedacht'};
 const _state = {'ok': 'richtig', 'differs': 'weicht ab', 'kept': 'nicht berechnet', 'of the moment': 'zeitabhängig'};
 
@@ -26,7 +26,7 @@ extension _Program on App {
         Parts(Lay.page, [
           const Words('Programm', Tone.title),
           const Words('Die Formeln dieser Mappe als Programm zum Mitnehmen: Es rechnet dieselben Werte ohne Excel und prüft sie Wert für Wert gegen die Mappe. Gedacht für alle, die die Rechnung in eine Anwendung übernehmen oder einem Agenten zum Weiterbauen geben; zum Arbeiten mit den Daten braucht man es nicht.'),
-          if (hasBook) Act(W.makeProgram, id: 'make.program', () => _do(() => _makePort(false)), tip: 'Schreibt ein Python-Projekt auf Polars in den Ordner ${p['folder']}') else const Words('Dieser Datensatz hat keine Mappe: ein Programm wird aus einer Mappe erzeugt.', Tone.hint),
+          if (hasBook) Act(W.makeProgram, id: 'make.program', () => _do(() => _makePort(false)), tip: 'Schreibt ein Python-Projekt auf Polars in den Ordner ${p['folder']}') else const Words('Diese Daten haben keine Mappe: ein Programm wird aus einer Mappe erzeugt.', Tone.hint),
         ]),
       ];
     }
@@ -70,7 +70,7 @@ extension _Program on App {
             const Words('Was die Mappe noch braucht, wird in port/calc.py an seiner Zeile durch eigenen Polars-Code ersetzt; check.py sagt danach, ob die Werte stimmen. Die Anleitung für Agenten liefert das Werkzeug port_guide.', Tone.hint),
           ]),
         Listing(
-          ['Tabelle', 'Spalte oder Zelle', 'Logik', 'Stand', 'Geprüft', if (portDetail) 'Zeile'],
+          ['Tabelle', 'Spalte oder Zelle', 'Formel', 'Stand', 'Geprüft', if (portDetail) 'Zeile'],
           [
             for (final i in shown)
               ListRow([

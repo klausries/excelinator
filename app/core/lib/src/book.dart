@@ -65,7 +65,7 @@ extension _Book on App {
         Words(address, Tone.strong),
         const Words('ƒx', Tone.soft),
         if (at == null)
-          const Words('Eine Zelle anklicken: hier steht ihr Wert oder ihre Formel und lässt sich ändern. Farbige Rahmen sind die erkannten Tabellen und Einzelzellen.', Tone.hint)
+          const Words('Eine Zelle anklicken: hier steht ihr Wert oder ihre Formel und lässt sich ändern. Farbige Rahmen sind die erkannten Tabellen und Einzelwerte.', Tone.hint)
         else ...[
           Entry(
             pickedCell == null ? '' : '${pickedCell[3] ?? pickedCell[2]}',

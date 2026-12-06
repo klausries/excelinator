@@ -11,7 +11,7 @@ extension _Model on App {
     final stacks = list(info!['stacks']);
     return [
       Parts(Lay.page, [
-        const Words('Stand der Überführung', Tone.title),
+        const Words('Was sofort rechnet', Tone.title),
         Words(progress(polars, calcs, rest: reasons)),
         Parts(Lay.line, [
           if (hasBook)
@@ -20,7 +20,7 @@ extension _Model on App {
               _changed();
             }))
           else
-            const Words('Dieser Datensatz hat keine Mappe: Die Daten mit ihren Formeln sind das Dokument. Formeln schreibt man mit den Namen der Spalten.'),
+            const Words('Diese Daten haben keine Mappe: Die Daten mit ihren Formeln sind das Dokument. Formeln schreibt man mit den Namen der Spalten.'),
           if (hasBook && stacks.isNotEmpty) Act(W.addSheet, id: 'add.sheet', () => _do(() => _addSheet(list(stacks.first['members']).last['sheet'] as String))),
         ]),
         if (report.isNotEmpty) Words(report, Tone.report),
@@ -68,7 +68,7 @@ extension _Model on App {
         if (hasBook && !stack) Act(W.renameItem, id: 'rename.item', () => _do(() => _rename(name)), tip: 'Der Region einen Namen geben, der sagt, was sie ist. Die Mappe selbst ändert sich dadurch nicht.'),
       ]),
       Listing(
-        [t['kind'] == 'cells' ? 'Zelle' : 'Spalte', 'Typ', 'Logik', 'Stand', 'liest', 'Ausnahmen'],
+        [t['kind'] == 'cells' ? 'Zelle' : 'Spalte', 'Typ', 'Formel', 'Stand', 'liest', 'Ausnahmen'],
         [
           for (final c in list(t['columns']))
             () {
@@ -84,7 +84,7 @@ extension _Model on App {
                   if (differs != null)
                     Words('nicht in jedem Blatt gleich: ${[for (final (i, l) in (differs['logic'] as List).indexed) '${members[i]['sheet']}: ${l != null ? '= $l' : 'Daten'}'].join(' · ')}', Tone.warn),
                 ]),
-                if (logic == null) const Words('Daten') else if (c['state'] == 'kept') Words('braucht die Mappe', Tone.badgeWarn, reasonShown(c['why'])) else const Words('in Polars', Tone.badgeOk, 'Wird aus den Daten allein berechnet, ohne die Mappe'),
+                if (logic == null) const Words('Daten') else if (c['state'] == 'kept') Words(W.runsInBook, info?['pending'] == true ? Tone.badgeWarn : Tone.soft, reasonShown(c['why'])) else const Words(W.runsHere, Tone.badgeOk, 'Wird aus den Daten allein berechnet, ohne die Mappe, mit demselben Ergebnis'),
                 Parts(Lay.line, [for (final r in (c['reads'] as List?) ?? const []) _reads('$r')]),
                 Parts(Lay.lines, [
                   for (final e in exceptions.take(8)) Words('Zeile ${(e['row'] as int) + 1}: ${e['logic'] != null ? '= ${e['logic']}' : 'fester Wert'}'),

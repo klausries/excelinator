@@ -52,12 +52,12 @@ void main() {
     // What became of the workbook stands above its data and stays; the way on to Polars
     // stands in the head, and a switch there says where one is.
     expect(textOf('#status'), 'model.xlsx ist geöffnet.');
-    expect(the('.bar').textContent, allOf(contains('Aus model.xlsx:'), contains('2 von 3 Formeln laufen in Polars (67 %); eine braucht die Mappe.')));
+    expect(the('.bar').textContent, allOf(contains('Aus model.xlsx:'), contains('2 von 3 Formeln rechnen sofort (67 %); eine rechnet über die Excel-Mappe.')));
     expect([for (final b in all('header button.on')) b.textContent], ['Daten']);
     expect(has('header button[data-id="program"]'), isTrue);
     // A formula says where it runs, and shows itself as Polars writes it when asked.
     press(cell(0, 3));
-    await until(() => has('.badge', 'in Polars'), what: 'how far the formula is');
+    await until(() => has('.badge', W.runsHere), what: 'how far the formula is');
     press(the('.formula button[data-id="as.polars"]'));
     await until(() => has('pre', 'pl.col("qty") * pl.col("price")'), what: 'the formula as Polars writes it');
     press(the('.formula button[data-id="as.polars"]'));
@@ -130,7 +130,7 @@ void main() {
 
   test('the model level renames a table through a dialog on the page', () async {
     press(the('header button[data-id="formulas"]'));
-    await until(() => has('h2', 'Stand der Überführung'), what: 'the model');
+    await until(() => has('h2', 'Was sofort rechnet'), what: 'the model');
     press(the('#sheets .tab', 'Sales'));
     await until(() => has('button[data-id="rename.item"]'));
     press(the('button[data-id="rename.item"]'));
@@ -305,9 +305,9 @@ void main() {
     app.go(const Place('arten', Level.data, 'T'));
     await app.settled;
     await until(() => has('#grid th[data-col="pair"]'), what: 'the table');
-    expect([the('#grid th[data-col="region"] small').textContent, the('#grid th[data-col="pair"] small').textContent], ['Enum · 3 Werte', 'Struct · 2 Felder']);
+    expect([the('#grid th[data-col="region"] small').textContent, the('#grid th[data-col="pair"] small').textContent], ['Auswahl · 3 Werte', 'Felder · 2']);
     await until(() => cell(0, 0).textContent == 'Nord', what: 'the row');
-    expect((the('#grid th[data-col="region"]').title, cell(0, 1).textContent), ('Daten · Auswahl aus: Nord, Süd, West', 'a 3 · tags [x, y]'));
+    expect((the('#grid th[data-col="region"]').title, cell(0, 1).textContent), ('Daten · Auswahl aus: Nord, Süd, West\nIn Polars: Enum(Nord, Süd, West)', 'a 3 · tags [x, y]'));
     // A key begins the cell, and the values that begin so are there at once; Tab takes one.
     press(cell(0, 0));
     keyIn(the('#grid'), 'w');
@@ -395,7 +395,7 @@ void main() {
       typeIn(the('#grid td input.edit'), text);
       await until(() => cell(at.$1, at.$2).textContent == text, what: 'the value $text');
     }
-    expect(textOf('#grid th[data-col="preis"] small'), 'Float64', reason: 'the first value says what the column is');
+    expect(textOf('#grid th[data-col="preis"] small'), 'Zahl', reason: 'the first value says what the column is');
     expect(all('#grid tbody tr:not(.fresh)').length, 2);
 
     // A formula typed into the column to be: what it could go on with is proposed.
@@ -425,10 +425,10 @@ void main() {
     press(the('#grid th[data-col="menge"] .more'));
     await until(() => has('.menu button[data-id="type"]'), what: 'the menu from the head');
     press(the('.menu button[data-id="type"]'));
-    await until(() => has('.menu button', 'Ganze Zahl (Int64)'), what: 'the types');
-    expect(the('.menu button.on').textContent, contains('Zahl (Float64)'));
-    press(the('.menu button', 'Ganze Zahl (Int64)'));
-    await until(() => textOf('#grid th[data-col="menge"] small') == 'Int64', what: 'the type');
+    await until(() => has('.menu button[data-id="type.Int64"]'), what: 'the types');
+    expect(the('.menu button.on').getAttribute('data-id'), 'type.Float64');
+    press(the('.menu button[data-id="type.Int64"]'));
+    await until(() => textOf('#grid th[data-col="menge"] small') == 'Zahl (ganz)', what: 'the type');
     // A press beside a menu closes it.
     menuAt(the('#grid tbody tr th'));
     await until(() => has('.menu button[data-id="row.below"]'), what: 'the menu of a row');
@@ -495,7 +495,7 @@ void main() {
     // What it is grouped by and the values taken stand in two places above it; a column
     // dragged into »Werte« is a value more, and taken another way from its menu there.
     List<String?> held(String name) => [for (final b in all('.bar .well button')) if (well(name).contains(b)) b.textContent];
-    expect(held('je'), ['artikel ×']);
+    expect(held('Zeilen'), ['artikel ×']);
     expect(held('Werte'), ['Summe menge ▾', 'Summe preis ▾', 'Summe wert ▾', 'Anzahl ▾']);
     drag('menge', well('Werte'));
     await until(() => has('#grid th[data-col="menge_2"]'), what: 'the value');
@@ -598,5 +598,28 @@ void main() {
     web.document.body!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
     await until(() => has('#grid th[data-col="einwohner"]'), what: 'the table pasted');
     expect((cell(0, 0).textContent, cell(0, 1).textContent, cell(1, 1).textContent), ('Kiel', '247.5', '330'));
+  });
+
+  test('the gallery: every kind of part is drawn with its words, in a window as low as a chat gives it', () async {
+    web.document.head!.append(web.HTMLStyleElement()..textContent = 'html, body { height: 640px; }');
+    app.show(gallery);
+    await until(() => has('*', 'Ton brand'), what: 'the gallery');
+    final text = web.document.body!.textContent!;
+    final typed = [for (final e in all('input')) (e as web.HTMLInputElement).value];
+    for (final word in galleryWords()) {
+      expect(text.contains(word) || typed.contains(word), isTrue, reason: 'not drawn: $word');
+    }
+    for (final id in ['gallery.on', 'gallery.off', 'gallery.menu']) {
+      expect(has('button[data-id="$id"]'), isTrue, reason: 'no button $id');
+    }
+    expect(the('button[data-id="gallery.off"]').hasAttribute('disabled'), isTrue);
+    expect(has('#grid'), isTrue, reason: 'the grid');
+    // As a reader of the screen knows a grid: rows counted, each row with its place.
+    expect(the('table[role="grid"]').getAttribute('aria-rowcount'), '${2 + 3}');
+    expect([for (final tr in all('table[role="grid"] tr[aria-rowindex]')) tr.getAttribute('aria-rowindex')], ['3', '4', '5']);
+    expect(all('table[role="grid"] th[scope="row"]').length, 3);
+    expect(has('#landing'), isTrue, reason: 'the landing');
+    app.show(null);
+    await until(() => !has('*', 'Ton brand'), what: 'the app again');
   });
 }

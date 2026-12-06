@@ -129,7 +129,7 @@ extension _Data on App {
   }
 
   Future<void> _askColumn({int? at}) async {
-    final text = await host.ask('Neue Spalte: ihr Name. Mit »= Formel« dahinter ist sie berechnet (betrag = menge*preis, oder ein Polars-Ausdruck: anteil = pl.col("menge") / pl.col("menge").sum()); mit »: Typ« hat sie den Typ von Anfang an (sonst den des ersten Werts).', initial: _freshName());
+    final text = await host.ask('Neue Spalte: ihr Name. Mit »= Formel« dahinter ist sie berechnet (betrag = menge*preis); mit »: Typ« hat sie den Typ von Anfang an (sonst den des ersten Werts).', initial: _freshName());
     if (text != null && text.trim().isNotEmpty) await _addColumn(text, at: at);
   }
 
@@ -292,7 +292,7 @@ extension _Data on App {
               return Act(name, () => number && group.isNotEmpty ? addValue(name) : addGroup(name), drag: name, tip: 'Ziehen: in »je« (eine Zeile je Wert) oder in »Werte« (zusammengefasst je Gruppe)');
             }(),
         Parts(Lay.well, [
-          const Words('je', Tone.soft, 'Wonach gruppiert wird: je Wert eine Zeile'),
+          const Words('Zeilen', Tone.soft, 'Wonach gruppiert wird, wie die Zeilen einer Pivot-Tabelle: je Wert eine Zeile'),
           if (group.isEmpty) const Words('jede Zeile für sich', Tone.hint),
           for (final g in group)
             Act('$g ×', () => set({
@@ -519,7 +519,7 @@ extension _Data on App {
 
       return [
         for (final (type, words) in commonTypes)
-          if (!isLogic(c) || const ['Float64', 'Int64', 'Date', 'Datetime', 'Time', 'Duration'].contains(type)) Act('$words ($type)', () => _do(() => set(type)), on: type == now),
+          if (!isLogic(c) || const ['Float64', 'Int64', 'Date', 'Datetime', 'Time', 'Duration'].contains(type)) Act(words, id: 'type.$type', () => _do(() => set(type)), on: type == now, tip: 'In Polars: $type'),
         if (!isLogic(c))
           Act(W.enumOf, id: 'enum.of', () => _do(() async {
             const most = 50;
@@ -686,7 +686,7 @@ extension _Data on App {
             },
           }, (_) => 'Zeile angefügt.')), tip: 'Eine Zeile am Ende; in die leere Zeile unter der Tabelle zu tippen legt auch eine an'),
         if (built) Act(W.addColumn, id: 'add.column', () => _do(_askColumn), tip: made ? 'Eine berechnete Spalte (name = Formel) über die Zeilen der Auswertung' : 'Eine Spalte für Daten oder eine berechnete; in den leeren Kopf rechts der Tabelle zu tippen legt auch eine an'),
-        if (t['kind'] == 'table') Act(W.derive, id: 'derive', () => _do(() => _deriveNew('${t['name']}_Auswertung', {'source': t['name']})), tip: 'Eine neue Tabelle, die sich aus dieser ergibt und ihr folgt: Spalten in »je« und »Werte« ziehen, filtern, mit einer anderen Tabelle verbinden'),
+        if (t['kind'] == 'table') Act(W.derive, id: 'derive', () => _do(() => _deriveNew('${t['name']}_Auswertung', {'source': t['name']})), tip: 'Wie eine Pivot-Tabelle: eine neue Tabelle, die sich aus dieser ergibt und ihr folgt; Spalten in »Zeilen« und »Werte« ziehen, filtern, mit einer anderen Tabelle verbinden'),
         if (plain && picked.isNotEmpty)
           Act(W.dropRows(picked.length), id: 'rows.drop', () => _do(() {
             final gone = picked.toList();
@@ -694,7 +694,7 @@ extension _Data on App {
             return _patch({'delete': gone});
           })),
         // What is needed less often.
-        Act(more, null, id: 'more', tip: 'Ersetzen, Ausschnitt merken, als Datei geben', menu: [
+        Act(more, null, id: 'more', tip: 'Ersetzen, Ansicht merken, als Datei geben', menu: [
             if (plain && !stack)
               Act(W.replace, id: 'replace', () => _do(() async {
                 final column = pickedName != null && byName[pickedName]?['logic'] == null ? pickedName : null;
@@ -705,8 +705,8 @@ extension _Data on App {
                 await _change('replace', {'region': place.item, 'find': find, 'with': to, 'column': ?column}, (r) => r['changed'] == 0 ? '»$find« kommt nicht vor.' : '${r['changed']} Werte ersetzt. ${r['then'] == null ? '' : outcome(r)}');
               }), tip: 'In den Daten der Tabelle suchen und ersetzen (die gewählte Spalte, sonst alle)'),
             Act(W.saveView, id: 'save.view', () => _do(() async {
-              final name = await host.ask('Name des Ausschnitts (Filter und Sortierung von jetzt):');
-              if (name != null && name.isNotEmpty) await _change('save_view', {'name': name, 'region': place.item, 'view': view.saved}, (_) => 'Ausschnitt »$name« gespeichert.');
+              final name = await host.ask('Name der Ansicht (Filter und Sortierung von jetzt):');
+              if (name != null && name.isNotEmpty) await _change('save_view', {'name': name, 'region': place.item, 'view': view.saved}, (_) => 'Ansicht »$name« gespeichert.');
             }), tip: 'Filter und Sortierung unter einem Namen merken'),
             Act(W.csv, id: 'csv', () => _do(() => _export({'what': 'csv', 'region': place.item, 'view': view.spec}, (r) => 'Geschrieben: ${r['file']}'))),
             if (!stack) Act(W.parquet, id: 'parquet', () => _do(() => _export({'what': 'parquet', 'region': place.item}, (r) => 'Geschrieben: ${r['file']}')), tip: 'Die Parquet-Datei mit ihrer Notiz'),
@@ -729,14 +729,17 @@ extension _Data on App {
               final s = sortOf(name);
               return Col(
                 name,
-                // The type as Polars names it, where it is not one of the plain ones.
+                // The columns of single values in words (the name stays the key of a row).
+                label: cells ? const {'name': 'Name', 'cell': 'Zelle', 'value': 'Wert', 'sheet': 'Blatt', 'dtype': 'Typ'}[name] : null,
+                // The type in words; as Polars names it, in the tip.
                 type: cells && name == 'value' ? '' : typeShown(c['polars'] ?? c['dtype']),
                 calc: logic,
                 ground: !logic ? Ground.plain : c['state'] == 'kept' ? Ground.kept : Ground.calc,
                 tip: logic
-                    ? '= ${c['logic']}${c['why'] != null ? '\nBraucht die Mappe: ${c['why']}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
+                    ? '= ${c['logic']}${c['why'] != null ? '\nRechnet über die Excel-Mappe: ${reasonShown(c['why'])}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
                     : c['derived'] != true
-                    ? (typeWords(typeOf(c)).isEmpty ? 'Daten' : 'Daten · ${typeWords(typeOf(c))}')
+                    // (The type as Polars names it, one step deeper.)
+                    ? '${typeWords(typeOf(c)).isEmpty ? 'Daten' : 'Daten · ${typeWords(typeOf(c))}'}${'${typeOf(c) ?? ''}'.isEmpty || typeOf(c) == 'Null' ? '' : '\nIn Polars: ${typeOf(c)}'}'
                     : group.contains(name)
                     ? 'Gruppe: je Wert eine Zeile'
                     : switch (values.where((v) => v['name'] == name).firstOrNull) {
@@ -913,7 +916,7 @@ extension _Data on App {
         Words(
           '${counted(list(info!['tables']).length, 'Tabelle', 'Tabellen')}. ${progress(polars, all)}',
           Tone.plain,
-          'In Polars: Die Formel rechnet hier sofort mit, ohne Excel. Braucht die Mappe: Sie wird gerechnet, wie Excel es tut; das geschieht nach jeder Änderung von selbst, solange es schnell geht.',
+          'Rechnet sofort: Die Formel rechnet hier mit, ohne Excel, mit demselben Ergebnis. Rechnet über die Excel-Mappe: Sie wird gerechnet, wie Excel es tut; das geschieht nach jeder Änderung von selbst, solange es schnell geht.',
         ),
         if (first case (final table, final c))
           Act(W.show, id: 'show', () => _do(() async {
@@ -939,7 +942,7 @@ extension _Data on App {
     final meta = byName[name];
     if (name == null || meta == null) {
       return const [
-        Parts(Lay.formula, [Words('Eine Spalte oder Zelle anklicken: hier steht ihre Logik. Tippen ändert einen Wert; = beginnt eine Formel für die ganze Spalte.', Tone.hint)]),
+        Parts(Lay.formula, [Words('Eine Spalte oder Zelle anklicken: hier steht ihre Formel. Tippen ändert einen Wert; = beginnt eine Formel für die ganze Spalte.', Tone.hint)]),
       ];
     }
     final logic = meta['logic'] as String?;
@@ -957,7 +960,7 @@ extension _Data on App {
           typing: (text, cursor) => _typing(name, text, cursor, stored),
           put: _put,
           cancel: typing ? () => _drop(stored) : null,
-          hint: hasBook ? 'keine Logik (Daten) – eine Formel eintragen, z. B. = [@qty]*[@price]' : 'Daten – eine Formel eintragen, z. B. = menge*preis, = SUMIF(Andere[schlüssel], schlüssel, Andere[wert]) oder ein Polars-Ausdruck: pl.col("menge").cum_sum()',
+          hint: hasBook ? 'keine Formel (Daten) – eine Formel eintragen, z. B. = [@qty]*[@price]' : 'Daten – eine Formel eintragen, z. B. = menge*preis, = SUMIF(Andere[schlüssel], schlüssel, Andere[wert]) oder ein Polars-Ausdruck: pl.col("menge").cum_sum()',
           mono: true,
           wide: true,
           enterOnly: true,
@@ -968,7 +971,12 @@ extension _Data on App {
         if (typing)
           ..._preview(stored)
         else ...[
-          if (meta['state'] == 'kept') Words(hasBook ? 'braucht die Mappe' : 'nicht berechnet', Tone.badgeWarn, reasonShown(meta['why'])) else if (logic != null) const Words('in Polars', Tone.badgeOk, 'Wird aus den Daten allein berechnet, ohne die Mappe'),
+          // While the workbook is current, what it calculates is as it should be: said
+          // plainly; only what waits for it (data changed since) is a warning.
+          if (meta['state'] == 'kept')
+            Words(!hasBook ? W.notCalculated : info?['pending'] == true ? W.waitsForBook : W.runsInBook, !hasBook || info?['pending'] == true ? Tone.badgeWarn : Tone.soft, reasonShown(meta['why']))
+          else if (logic != null)
+            const Words(W.runsHere, Tone.badgeOk, 'Wird aus den Daten allein berechnet, ohne die Mappe, mit demselben Ergebnis'),
           if (logic != null && hasBook)
             Act(W.asPolars, id: 'as.polars', () => _do(() async {
               asPolars = !asPolars;

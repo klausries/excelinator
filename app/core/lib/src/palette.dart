@@ -28,6 +28,19 @@ const dark = {
   'preview': '#1d2f44', 't0': '#62abf5', 't1': '#f59e5b', 't2': '#c084fc', 't3': '#5ec58a', 't4': '#f1707b', 't5': '#e0b341',
 };
 
+/// The colours the surfaces draw on each other: (ink, ground, the contrast WCAG asks
+/// for: 4.5 to 1 for text, 3 to 1 for the edge of a control). Every pair a surface draws
+/// belongs here; a test holds each of them in both themes.
+const drawn = [
+  ('text', 'bg', 4.5), ('text', 'panel', 4.5), ('text', 'head', 4.5), ('soft', 'bg', 4.5), ('soft', 'head', 4.5), ('soft', 'panel', 4.5),
+  // The grounds of cells: calculated, kept by the workbook, a row of its own, picked, a preview.
+  ('text', 'calc', 4.5), ('text', 'kept', 4.5), ('text', 'own', 4.5), ('text', 'pick', 4.5), ('text', 'preview', 4.5), ('soft', 'kept', 4.5),
+  ('link', 'bg', 4.5), ('warn', 'kept', 4.5), ('warn', 'bg', 4.5), ('ok', 'bg', 4.5),
+  ('errorText', 'bg', 4.5), ('errorText', 'panel', 4.5), ('onAccent', 'accent', 4.5), ('onBrand', 'brand', 4.5),
+  ('edge', 'bg', 3.0), ('edge', 'panel', 3.0),
+  ('t0', 'head', 4.5), ('t1', 'head', 4.5), ('t2', 'head', 4.5), ('t3', 'head', 4.5), ('t4', 'head', 4.5), ('t5', 'head', 4.5),
+];
+
 /// The text on a cell that brings a fill of its own but no colour of its text: the
 /// fills of workbooks are made for dark text.
 const onFill = '#1c2026';

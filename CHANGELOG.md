@@ -2,6 +2,17 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- The words of the app are those of Excel: a formula »rechnet sofort« or »rechnet über die
+  Excel-Mappe« (calm while the workbook is current, a warning only while values wait for
+  it), types are Text, Zahl, Zahl (ganz), Wahr/Falsch, Datum (as Polars names them, in the
+  tip), Formel for Logik, Ansicht for Ausschnitt, Einzelwerte, gleiche Blätter, Ordner;
+  »Auswerten« is said to be like a pivot table, with »Zeilen« and »Werte«. A test (T8)
+  walks the screens and fails on a word of the technique beneath.
+- A gallery of the app's parts (every kind, layout, tone and ground of a cell), drawn in
+  tests of the page (also in a window as low as a chat gives it) and of the desktop app.
+  The page's grid says to readers of the screen what it is (role grid, rows counted and
+  placed), the desktop app's cells say their column, row and value; the colours the
+  surfaces draw on each other are listed once and hold the contrast WCAG asks for.
 - CI checks what can be checked without the corpus and without a screen: all Rust
   tests (with the workbooks of tests/m365), the package as released with all Python
   tests, the app's core against the real server, the page in Chrome and that the page

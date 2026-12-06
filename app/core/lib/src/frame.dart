@@ -15,7 +15,7 @@ extension _Frame on App {
         ],
         place.store,
         (store) => go(Place(store, place.level)),
-        hint: 'Datensatz …',
+        hint: 'Daten …',
       ),
       _commandField(),
       Act(W.start, id: 'start', () {
@@ -54,7 +54,7 @@ extension _Frame on App {
       if (hasBook)
         Act(W.excel, id: 'excel', null, tip: 'Die Mappe mit den Daten von jetzt nach Excel zurückgeben, sie rechnen oder ohne sie weiterarbeiten', menu: [
           Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt'),
-          Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Daten und Logik in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
+          Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Daten und Formeln in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
           Act.line,
           // (The file the store is from first; a folder of many files is not listed whole.)
           for (final f in [...list(ws?['files']).where((f) => f['store'] == place.store), ...list(ws?['files']).where((f) => f['store'] != place.store && !'${f['name']}'.toLowerCase().endsWith('.parquet'))].take(6))
@@ -188,7 +188,7 @@ extension _Frame on App {
     return [
       if (beside == 'card' && back == null) ..._cardSide(),
       if (beside == 'history') ..._historySide(),
-      if (views.isNotEmpty) const Words('Ausschnitte', Tone.heading),
+      if (views.isNotEmpty) const Words('Ansichten', Tone.heading),
       for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${v.value['region']}'),
     ];
   }
@@ -236,7 +236,7 @@ extension _Frame on App {
     return [
       Parts(Lay.page, [
         Landing(
-          'Hier beginnen: Zellen in Excel kopieren und hier einfügen (Strg/⌘ V)${upload == null ? '' : ', oder eine Datei hierher ziehen (Excel, CSV, Parquet)'}. Daraus wird sofort eine Tabelle.',
+          'Hier beginnen: Zellen in Excel kopieren und hier einfügen (Strg/⌘ V)${upload == null ? '' : ', oder eine Datei hierher ziehen (Excel oder CSV)'}. Daraus wird sofort eine Tabelle.',
           paste: (text) => _do(() => paste(text)),
           file: upload == null
               ? null
@@ -245,9 +245,9 @@ extension _Frame on App {
                   await open(name);
                 }),
         ),
-        const Words('Im Arbeitsordner', Tone.title),
+        const Words('Im Ordner', Tone.title),
         const Words('Eine Mappe wird beim Öffnen gelesen: Ihre Tabellen und Formeln stehen dann hier zum Arbeiten. Die Datei selbst bleibt, wie sie ist; »Zurück nach Excel« schreibt sie mit den Daten von dann neu.'),
-        if (upload == null && files.isEmpty) const Words('Hier gibt es keinen Arbeitsordner: Mappen öffnet der Agent im Gespräch und zeigt sie dann hier.', Tone.hint),
+        if (upload == null && files.isEmpty) const Words('Hier gibt es keinen Ordner: Mappen öffnet der Agent im Gespräch und zeigt sie dann hier.', Tone.hint),
         // One list of all there is, each with where it stands.
         Listing(const [], [
           for (final f in files)
@@ -275,12 +275,12 @@ extension _Frame on App {
         if (backend.openFolder case final open?)
           Act(W.openFolder, id: 'open.folder', () => _do(() async {
             if (await open()) {
-              say('Der Ordner ist der Arbeitsordner: Was sich ändert, wird dort gespeichert.');
+              say('In diesem Ordner wird jetzt gearbeitet: Was sich ändert, wird dort gespeichert.');
               await _show();
             }
-          }), tip: 'Einen Ordner dieses Rechners als Arbeitsordner nehmen: Mappen, Parquet- und CSV-Dateien darin öffnen, Änderungen werden dort gespeichert'),
+          }), tip: 'In einem Ordner dieses Rechners arbeiten: Mappen, Parquet- und CSV-Dateien darin öffnen, Änderungen werden dort gespeichert'),
         Act(W.newSet, id: 'new.set', () => _do(() async {
-          final name = await host.ask('Name des neuen Datensatzes:');
+          final name = await host.ask('Name der neuen Tabelle:');
           if (name == null || name.trim().isEmpty) return;
           if (await _newTable(name.trim())) {
             home = false;

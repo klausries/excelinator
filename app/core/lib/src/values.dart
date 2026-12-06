@@ -48,10 +48,20 @@ List<(String, String)>? fieldsOf(Object? type) => switch (typeParts(type)) {
 /// `Struct · 3 Felder`, `List(Struct · 2 Felder)`). A column that has no value yet has none.
 String typeShown(Object? type) => switch (typeParts(type)) {
   ('' || 'Null', _) => 'noch ohne Typ',
-  ('Enum', final values) => 'Enum · ${values.length} ${values.length == 1 ? 'Wert' : 'Werte'}',
-  ('Struct', final fields) => 'Struct · ${fields.length} ${fields.length == 1 ? 'Feld' : 'Felder'}',
-  ('List', [final inner]) => 'List(${typeShown(inner)})',
-  ('Array', [final inner, final n]) => 'Array(${typeShown(inner)}, $n)',
+  ('Enum', final values) => 'Auswahl · ${values.length} ${values.length == 1 ? 'Wert' : 'Werte'}',
+  ('Struct', final fields) => 'Felder · ${fields.length}',
+  ('List', [final inner]) => 'Liste von ${typeShown(inner)}',
+  ('Array', [final inner, final n]) => '$n × ${typeShown(inner)}',
+  ('Decimal', [_, final scale]) => 'Dezimalzahl, $scale Stellen',
+  ('Datetime', _) => 'Datum und Zeit',
+  ('Duration', _) => 'Dauer',
+  (final name, _) when RegExp(r'^U?Int(8|16|32|64|128)$').hasMatch(name) => 'Zahl (ganz)',
+  ('Float32' || 'Float64', _) => 'Zahl',
+  ('String', _) => 'Text',
+  ('Boolean', _) => 'Wahr/Falsch',
+  ('Date', _) => 'Datum',
+  ('Time', _) => 'Uhrzeit',
+  ('Categorical', _) => 'Kategorie',
   _ => '$type',
 };
 
@@ -183,7 +193,7 @@ String reasonShown(Object? why) {
 /// wherever it is said (after a workbook is moved, at its formulas, at its program).
 String progress(int polars, int all, {String rest = ''}) => all == 0
     ? 'Keine Formeln: alles sind Daten.'
-    : '$polars von $all ${all == 1 ? 'Formel läuft' : 'Formeln laufen'} in Polars (${(100 * polars / all).round()} %)${polars == all ? '.' : '; ${all - polars == 1 ? 'eine braucht' : '${all - polars} brauchen'} die Mappe${rest.isEmpty ? '' : ': $rest'}.'}';
+    : '$polars von $all ${all == 1 ? 'Formel rechnet' : 'Formeln rechnen'} sofort (${(100 * polars / all).round()} %)${polars == all ? '.' : '; ${all - polars == 1 ? 'eine rechnet' : '${all - polars} rechnen'} über die Excel-Mappe${rest.isEmpty ? '' : ': $rest'}.'}';
 
 /// What the engine says went wrong (it says it in English, for agents too), as a person
 /// reads it here; what is not known stays as it is said.
@@ -296,8 +306,8 @@ class Place {
 const commonTypes = [
   ('String', 'Text'),
   ('Float64', 'Zahl'),
-  ('Int64', 'Ganze Zahl'),
-  ('Boolean', 'Wahr / Falsch'),
+  ('Int64', 'Zahl (ganz)'),
+  ('Boolean', 'Wahr/Falsch'),
   ('Date', 'Datum'),
   ('Datetime', 'Datum und Zeit'),
   ('Time', 'Uhrzeit'),
@@ -306,7 +316,7 @@ const commonTypes = [
   ('Categorical', 'Kategorie, Werte nach Bedarf'),
 ];
 
-const kinds = {'table': 'Tabelle', 'cells': 'Einzelzellen', 'block': 'Block', 'stack': 'Stapel', 'derived': 'Auswertung'};
+const kinds = {'table': 'Tabelle', 'cells': 'Einzelwerte', 'block': 'Bereich', 'stack': 'Gleiche Blätter', 'derived': 'Auswertung'};
 
 /// The ways to take one value of the rows of a group: as the engine names them, and in words.
 const groupValues = [
@@ -332,7 +342,7 @@ String filterExpr(String text, List<String> columns) {
     final m = RegExp(r'^(.+?)\s*(<=|>=|!=|<>|==|=|<|>)\s*(.*)$').firstMatch(part.trim());
     final name = m == null ? null : columns.where((c) => c.toLowerCase() == m[1]!.trim().toLowerCase()).firstOrNull;
     if (m == null || name == null) {
-      throw FormatException('»$part« ist keine Bedingung: eine Spalte (${columns.join(', ')}), dann =, !=, <, <=, > oder >=, dann ein Wert; mehrere mit »und«. Oder ein Polars-Ausdruck: pl.col("menge") > 2');
+      throw FormatException('»$part« ist keine Bedingung: eine Spalte (${columns.join(', ')}), dann =, !=, <, <=, > oder >=, dann ein Wert; mehrere mit »und«.');
     }
     final op = switch (m[2]!) {
       '=' || '==' => '==',

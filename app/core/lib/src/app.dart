@@ -374,7 +374,7 @@ class App {
 
   /// What a change is called, as the server names it, in the words of the app.
   static String named(Object? what) {
-    const words = {'data from ': 'Daten aus ', 'rows of ': 'Zeilen von ', 'logic of ': 'Logik von ', 'formula of ': 'Formel von ', 'cells of ': 'Zellen in ', 'values of ': 'Werte in ', 'sheet ': 'Blatt ', 'name of ': 'Name von ', 'type of ': 'Typ von ', 'place of ': 'Platz von ', 'column ': 'Spalte ', 'table ': 'Tabelle ', 'the workbook': 'Mappe ablösen'};
+    const words = {'data from ': 'Daten aus ', 'rows of ': 'Zeilen von ', 'logic of ': 'Formel von ', 'formula of ': 'Formel von ', 'cells of ': 'Zellen in ', 'values of ': 'Werte in ', 'sheet ': 'Blatt ', 'name of ': 'Name von ', 'type of ': 'Typ von ', 'place of ': 'Platz von ', 'column ': 'Spalte ', 'table ': 'Tabelle ', 'the workbook': 'Mappe ablösen'};
     final text = '${what ?? ''}';
     if (text == 'run') return 'Mappe rechnen';
     if (text == 'recalculate') return 'Neu berechnen';
@@ -388,7 +388,18 @@ class App {
   Act _to(String label, Place to, {String? note, String? tip, bool on = false, Tone tone = Tone.plain, List<Act> menu = const [], void Function(String)? rename}) =>
       Act(label, () => go(to), link: true, href: to.hash, note: note, tip: tip, on: on, tone: tone, menu: menu, rename: rename);
 
-  Screen get screen => Screen(
+  /// A screen to show in place of the app's own (the gallery of the parts, in the tests of
+  /// the surfaces); null: the app's own again.
+  Screen Function()? showing;
+
+  void show(Screen Function()? screen) {
+    showing = screen;
+    _changed();
+  }
+
+  Screen get screen => showing?.call() ?? _screen;
+
+  Screen get _screen => Screen(
     head: _head(),
     side: info == null || place.level != Level.data ? const [] : _side(),
     main: info == null

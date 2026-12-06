@@ -272,8 +272,11 @@ class DataGrid extends Part {
 }
 
 class Col {
-  const Col(this.name, {this.type = '', this.ground = Ground.plain, this.calc = false, this.tip, this.mark = '', required this.sort, this.filter, this.width, this.resize, this.pick, this.rename, this.fresh = false, this.types = const [], this.tint});
+  const Col(this.name, {this.label, this.type = '', this.ground = Ground.plain, this.calc = false, this.tip, this.mark = '', required this.sort, this.filter, this.width, this.resize, this.pick, this.rename, this.fresh = false, this.types = const [], this.tint});
   final String name;
+
+  /// What the head says where it is not the name (the name stays the key of a row).
+  final String? label;
 
   /// The colour the column has where a formula names it (see [Words.tint]).
   final int? tint;

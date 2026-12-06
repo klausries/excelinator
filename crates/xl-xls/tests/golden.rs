@@ -106,6 +106,10 @@ impl Stats {
 
 #[test]
 fn xls_against_calamine() {
+    if !corpus().join("src-enron").is_dir() {
+        eprintln!("corpus not present, run tools/fetch_corpus.sh");
+        return;
+    }
     let mut st = Stats::default();
     for path in xls_files() {
         let bytes = std::fs::read(&path).unwrap();
@@ -238,6 +242,10 @@ fn without_sheet_of_ref_errors(f: &str) -> String {
 /// every formula that both have.
 #[test]
 fn xls_against_libreoffice() {
+    if !corpus().join("src-enron").is_dir() {
+        eprintln!("corpus not present, run tools/fetch_corpus.sh");
+        return;
+    }
     let mut st = Stats::default();
     let lo = corpus().join("lo-enron");
     let unq = regex::Regex::new(r"'((?:\[<[^>]*>\])?[A-Za-z0-9_][A-Za-z0-9_.]*)'!").unwrap();

@@ -26,7 +26,11 @@ abstract final class W {
   static const take = '✓ Übernehmen';
   static const discard = '✕ Verwerfen';
   static const asPolars = 'als Polars';
-  static const newSet = 'Neuer Datensatz …';
+  static const runsHere = 'rechnet sofort';
+  static const runsInBook = 'rechnet über die Excel-Mappe';
+  static const waitsForBook = 'wartet auf die Mappe';
+  static const notCalculated = 'nicht berechnet';
+  static const newSet = 'Neue Tabelle …';
   static const remake = 'Neu erzeugen …';
   static const check = 'Prüfen';
   static const makeProgram = 'Programm erzeugen';
@@ -52,7 +56,7 @@ abstract final class W {
   static const addSheet = 'Blatt hinzufügen …';
   static const openFolder = 'Ordner öffnen …';
   static const refresh = 'Daten aktualisieren …';
-  static const saveView = 'Ausschnitt merken';
+  static const saveView = 'Ansicht merken';
   static const csv = 'CSV';
   static const parquet = 'Parquet';
   static const deriveFrom = 'Auswertung daraus …';
@@ -88,4 +92,12 @@ abstract final class W {
 
   /// Grouping the rows by a column.
   static String groupBy(String column) => 'Gruppieren nach $column …';
+
+  /// Words of the technique beneath, which the app does not say to a person of Excel
+  /// (gate T8 of the build plan): they stand one step deeper (in a tip, on the program
+  /// page, behind »als Polars«). Matched as whole words.
+  static final technical = RegExp(r'\b(Polars|Parquet|String|U?Int(8|16|32|64|128)|Float(32|64)|Boolean|Datetime|Enum|Struct|List|Decimal|Logik|Datensatz|Datensatzes|Speicher|Region|Notiz|Stapel|Überführung)\b|\bpl\.');
+
+  /// The controls that lead one step deeper and may name the technique.
+  static const deeper = {'as.polars', 'parquet'};
 }
