@@ -113,13 +113,14 @@ pub mod store {
 }
 
 /// A Parquet file to read: the file itself, which Polars maps into memory.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", windows)))]
 fn source(path: &std::path::Path) -> Result<std::fs::File, String> {
     std::fs::File::open(path).map_err(|e| e.to_string())
 }
 
-/// A Parquet file to read: its bytes (WebAssembly maps no files into memory).
-#[cfg(target_family = "wasm")]
+/// A Parquet file to read: its bytes. WebAssembly maps no files into memory; on Windows
+/// a file mapped into memory cannot be replaced, so a write beside a read would fail.
+#[cfg(any(target_family = "wasm", windows))]
 fn source(path: &std::path::Path) -> Result<std::io::Cursor<Vec<u8>>, String> {
     std::fs::read(path).map(std::io::Cursor::new).map_err(|e| e.to_string())
 }

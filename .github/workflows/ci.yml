@@ -95,6 +95,7 @@ jobs:
   windows:
     runs-on: windows-latest
     needs: web
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       # The page, for the bridge's tests (bindings/python/tests/test_bridge.py, with Chrome).
@@ -116,4 +117,15 @@ jobs:
           check/Scripts/python.exe -m pytest bindings/python/tests -q -rfs -p no:cacheprovider 2>&1 | tee pytest.txt || { grep -E "^(FAILED|ERROR) " pytest.txt | sed 's/^/::error::/'; exit 1; }
           tail -1 pytest.txt | sed 's/^/::notice::python on Windows: /'
           grep -q "SKIPPED.*test_bridge" pytest.txt && echo "::notice::bridge skipped" || true
-      - run: cargo test --profile quick -p xl-mcp
+      # Within a quarter hour; what fails or hangs is told as an annotation (readable without
+      # signing in): the panics, and the tests that ran over a minute.
+      - name: the server's tests
+        shell: bash
+        run: |
+          timeout 900 cargo test --profile quick -p xl-mcp 2>&1 | tee cargo.txt; code=${PIPESTATUS[0]}
+          if [ "$code" != 0 ]; then
+            msg=$( { grep -E "has been running for over|panicked at|^test .* FAILED" -A6 cargo.txt; [ "$code" = 124 ] && echo "stopped after 15 minutes"; } | head -150 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=server tests on Windows (exit $code)::$msg"
+            exit 1
+          fi
+          grep "^test result" cargo.txt | sed 's/^/::notice::server on Windows: /'

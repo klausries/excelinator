@@ -1311,10 +1311,14 @@ fn many_read_while_some_write_nothing_is_lost_nothing_half_and_who_is_here_is_se
                 }
             });
         }
-        for w in writers {
-            w.join().unwrap();
-        }
+        // (The readers stop also when a writer fails: its failure is told, not waited on.)
+        let written: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
         done.store(true, std::sync::atomic::Ordering::Relaxed);
+        for w in written {
+            if let Err(e) = w {
+                std::panic::resume_unwind(e);
+            }
+        }
     });
     let qty: Vec<J> = app.column(&s, "Orders", "qty");
     assert_eq!((qty[0].clone(), qty[1].clone()), (json!(15), json!(115)));
