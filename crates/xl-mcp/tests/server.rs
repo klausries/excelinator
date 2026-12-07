@@ -372,3 +372,81 @@ fn an_agent_changes_rows_reads_a_part_takes_a_change_back_and_goes_back_to_excel
     assert_eq!(common::cell(&wb, "Model", "B2"), "10 =SUM(Sales!D3:D4)");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A request with headers of its own: (status, headers, body).
+fn asked(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, String, Vec<u8>) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{extra}Connection: close\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&raw[..split]).to_string();
+    (head.split_whitespace().nth(1).unwrap().parse().unwrap(), head, raw[split + 4..].to_vec())
+}
+
+#[test]
+fn who_may_do_what_comes_from_the_key_and_the_page_asks_with_a_cookie() {
+    let dir = std::env::temp_dir().join(format!("xl-mcp-access-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (reader, changer, manager) = ("key-of-rita-0123456789", "key-of-carl-0123456789", "key-of-mona-0123456789");
+    let access = dir.with_extension("access");
+    std::fs::write(&access, format!("# key\tname\trole\n{reader}\tRita\tlesen\n{changer}\tCarl\tändern\n{manager}\tMona\tverwalten\n")).unwrap();
+    let mut child = Command::new(program())
+        .args(["--http", "127.0.0.1:0", "--workspace", dir.to_str().unwrap(), "--token", "token-not-used-0123456789", "--access", access.to_str().unwrap(), "--public-url", "https://xl.example.test"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let addr = line.trim().strip_prefix("listening on http://").expect("the address").to_string();
+    let api = |key: &str, op: &str, args: J| -> (u16, J) {
+        let (status, _, body) = asked(&addr, "POST", &format!("/api/{key}/{op}"), &[], args.to_string().as_bytes());
+        (status, serde_json::from_slice(&body).unwrap_or(J::Null))
+    };
+    std::fs::write(dir.join("book.xlsx"), xl_cells::write_bytes(&sample()).unwrap()).unwrap();
+    let store = api(manager, "open", json!({ "file": "book.xlsx" })).1["store"].as_str().unwrap().to_string();
+    let region = api(manager, "tables", json!({ "store": store })).1["tables"][0]["name"].as_str().unwrap().to_string();
+
+    // One who may read reads, and changes nothing; a layout is not kept for her.
+    assert_eq!(api(reader, "workspace", json!({})).1["role"], "read");
+    assert_eq!(api(reader, "rows", json!({ "store": store, "region": region })).0, 200);
+    let (status, why) = api(reader, "patch", json!({ "store": store, "region": region, "patch": { "delete": [0] } }));
+    assert!(status == 400 && why["error"].as_str().unwrap().starts_with("may_only_read(Rita|patch)"), "{why}");
+    assert_eq!(api(reader, "layout", json!({ "store": store, "region": region, "widths": { "a": 99 } })).0, 200);
+    assert!(!dir.join(&store).join("layout.json").exists());
+    assert_eq!(api(reader, "save_view", json!({ "store": store, "name": "v", "region": region, "view": {} })).0, 400);
+    // One who may change changes, as himself whatever he says; not the store as a whole.
+    let (status, _) = api(changer, "patch", json!({ "store": store, "region": region, "patch": { "delete": [0] }, "by": "Mallory" }));
+    assert_eq!(status, 200);
+    assert_eq!(api(manager, "state", json!({ "store": store })).1["by"], "Carl");
+    let (status, why) = api(changer, "detach", json!({ "store": store }));
+    assert!(status == 400 && why["error"].as_str().unwrap().starts_with("may_not(Carl|detach)"), "{why}");
+    assert_eq!(api(manager, "detach", json!({ "store": store })).0, 200);
+
+    // The page: its key becomes a cookie; calls go to /api/me/ with it; from another origin,
+    // or not by POST, nothing.
+    let (status, head, _) = asked(&addr, "GET", &format!("/app/{reader}/"), &[], b"");
+    assert!(status == 200 && head.contains(&format!("Set-Cookie: xl={reader}; Path=/; SameSite=Strict; HttpOnly; Secure")), "{head}");
+    let cookie = format!("xl={reader}");
+    let (status, _, body) = asked(&addr, "POST", "/api/me/workspace", &[("Cookie", &cookie), ("Origin", "https://xl.example.test")], b"{}");
+    assert_eq!((status, serde_json::from_slice::<J>(&body).unwrap()["who"].clone()), (200, json!("Rita")));
+    assert_eq!(asked(&addr, "POST", "/api/me/workspace", &[("Cookie", &cookie), ("Origin", "https://evil.example.test")], b"{}").0, 403);
+    assert_eq!(asked(&addr, "GET", &format!("/api/{reader}/workspace"), &[], b"").0, 405);
+    assert_eq!(asked(&addr, "POST", "/api/me/workspace", &[], b"{}").0, 404, "no key, no cookie");
+    // An agent comes in by the address with its key, or by the header.
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string();
+    assert_eq!(asked(&addr, "POST", &format!("/mcp/{manager}"), &[], list.as_bytes()).0, 200);
+    assert_eq!(asked(&addr, "POST", "/mcp/me", &[("Authorization", &format!("Bearer {changer}"))], list.as_bytes()).0, 200);
+    let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "detach", "arguments": { "store": store } } }).to_string();
+    let (_, _, body) = asked(&addr, "POST", &format!("/mcp/{reader}"), &[], call.as_bytes());
+    let r: J = serde_json::from_slice(&body).unwrap();
+    assert!(r["result"]["isError"] == true && r["result"]["content"][0]["text"].as_str().unwrap().starts_with("may_only_read(Rita|detach)"), "{r}");
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&access);
+}

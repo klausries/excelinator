@@ -251,7 +251,7 @@ extension _Frame on App {
       }(),
     Act('+', () => _do(() async {
       if (await _free()) await _newTable(place.store!, initial: _freshTable());
-    }), tip: 'Neue Tabelle'),
+    }), id: 'new.table', tip: 'Neue Tabelle'),
   ];
 
   /// Writes what the server exports and hands it to the person.

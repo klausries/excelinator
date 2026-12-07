@@ -147,6 +147,19 @@ fn dispatch(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
                 xl_mcp::Launch::Stdio(cfg) | xl_mcp::Launch::Http { cfg, .. } => json!(xl_mcp::answer_line(cfg, line)),
             })
         }
+        // Whether a request may come in, before its body is read: null, or the answer that
+        // turns it away (see xl_mcp::admit).
+        "mcp_admit" => {
+            let (method, url, headers) = (a.str(0)?, a.str(1)?, a.arg(2));
+            let refused = server(|l| match l {
+                xl_mcp::Launch::Http { cfg, token, .. } => {
+                    let header = |name: &str| headers.as_object().and_then(|h| h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))).and_then(|(_, v)| v.as_str().map(str::to_string));
+                    xl_mcp::admit(cfg, token, method, url, &header).err()
+                }
+                xl_mcp::Launch::Stdio(_) => None,
+            })?;
+            Ok(refused.map_or(J::Null, |reply| json!({ "status": reply.status, "headers": reply.headers, "body": out.bytes(reply.body) })))
+        }
         // One HTTP request: method, address, headers ({name: value}), body.
         "mcp_http" => {
             let (method, url, headers, body) = (a.str(0)?, a.str(1)?, a.arg(2), a.bytes(3)?);

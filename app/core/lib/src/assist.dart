@@ -347,6 +347,7 @@ extension Assist on App {
         Act(
           '↷ ${App.named(r)}',
           () => _do(() => _change('redo', {'steps': k + 1}, (_) => k == 0 ? 'Wiederholt: ${App.named(r)}' : '${k + 1} Schritte wiederholt.')),
+          id: 'redo.to',
           link: true,
           tone: Tone.soft,
           tip: 'Zurückgenommen. Klick: bis hierher wiederholen',
@@ -367,7 +368,7 @@ extension Assist on App {
         Act('${v['name']}', () => _do(() async {
           if (!await host.confirm('Version »${v['name']}« wiederherstellen? Die Daten sind danach wie zu dieser Version; »Rückgängig« nimmt das zurück.')) return;
           await _change('restore', {'name': v['name']}, (_) => 'Version »${v['name']}« wiederhergestellt.');
-        }), link: true, note: [if ('${v['by']}'.isNotEmpty) '${v['by']}', App.when(v['at'])].join(', '), tip: 'Diese Version wiederherstellen'),
+        }), id: 'restore', link: true, note: [if ('${v['by']}'.isNotEmpty) '${v['by']}', App.when(v['at'])].join(', '), tip: 'Diese Version wiederherstellen'),
       // All that was done, also what was taken back, with who did it.
       if (journal.isNotEmpty) const Words('Alle Änderungen', Tone.heading),
       for (final j in journal) Words(done(j), Tone.plain, [if ('${j['by']}'.isNotEmpty) '${j['by']}', App.when(j['at'])].join(', ')),

@@ -106,6 +106,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("undo", Class::Alone, "undo", "undo"),
     ("redo", Class::Alone, "app_call", "- redo: app_call"),
     ("journal", Class::Read, "app_call", "journal"),
+    ("ops", Class::Other, "app_call", "- the calls and what they do: app_call"),
     ("versions", Class::Read, "list_versions", "versions"),
     ("mark", Class::Alone, "save_version", "mark"),
     ("restore", Class::Change, "restore_version", "restore"),
@@ -122,6 +123,11 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("export_port", Class::Alone, "export_port", "to_port"),
     ("check_port", Class::Read, "app_call", "- check.py in the program's folder"),
 ];
+
+/// The call an agent's tool makes (see [`OPS`]), where one names it.
+pub(crate) fn op_of_tool(tool: &str) -> Option<&'static str> {
+    OPS.iter().find(|o| o.2 == tool && tool != "app_call").map(|o| o.0)
+}
 
 /// What `op` does with its store (see [`OPS`]).
 pub(crate) fn class(op: &str) -> Class {
@@ -980,6 +986,8 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             }
             Ok(json!({ "redone": redone }))
         }
+        // The calls there are, and what each does with its store (`read`, `change`, …).
+        "ops" => Ok(json!({ "ops": OPS.iter().map(|o| json!({ "op": o.0, "class": format!("{:?}", o.1).to_lowercase() })).collect::<Vec<_>>() })),
         // What was done to the store, the last first: change, undo, redo, restore, outside.
         "journal" => Ok(json!({ "journal": store::journal_of(&dir()?, args["most"].as_u64().unwrap_or(200) as usize) })),
         // Versions kept under a name, to come back to.

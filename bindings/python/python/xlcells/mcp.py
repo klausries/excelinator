@@ -55,6 +55,17 @@ def _http(how):
             return self.rfile.read(size) if size else b""
 
         def _answer(self):
+            # Turned away before the body is read (a stranger sends none of it here).
+            refused = call("mcp_admit", self.command, self.path, dict(self.headers.items()))
+            if refused is not None:
+                data = refused["body"]
+                self.send_response(refused["status"])
+                for name, value in refused["headers"]:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             body = self._body()
             if body is None:
                 self.send_error(413, "the body is larger than the server takes")

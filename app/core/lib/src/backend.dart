@@ -27,7 +27,8 @@ abstract class Backend {
   Future<bool> Function()? get openFolder => null;
 }
 
-/// The server over HTTP: `POST <base>api/<token>/<call>`.
+/// The server over HTTP: `POST <base>api/<token>/<call>` (`me` as the token: the key is
+/// in the cookie the page came with).
 class HttpBackend extends Backend {
   HttpBackend(this.base, {this.token = 'local', http.Client? client}) : _client = client ?? http.Client();
 

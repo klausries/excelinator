@@ -96,7 +96,8 @@ Future<(String, String?)?> _bridge(Uri url) async {
 void _inBrowser(String token) {
   final at = web.window.location;
   final host = PageHost((url) => at.href = url);
-  final app = App(HttpBackend(Uri.parse('${at.origin}/'), token: token), host);
+  // (The key of the address went into a cookie when the page came: the calls carry none.)
+  final app = App(HttpBackend(Uri.parse('${at.origin}/'), token: token == 'local' ? 'local' : 'me'), host);
 
   // The place of the app is the address of the page, both ways. Only a place the app
   // came to itself is written into the address (not one it is still on its way to); if
@@ -120,13 +121,16 @@ void _inBrowser(String token) {
   // asked once and kept in this browser.
   if (token != 'local') {
     app.me = host.recall('name');
-    if (app.me == null) {
-      host.ask('Ihr Name (er steht im Verlauf bei Ihren Änderungen):').then((name) {
-        if (name == null || name.trim().isEmpty) return;
-        app.me = name.trim();
+    // Where the server knows who one is (its access file), it says so: no question.
+    app.backend.call('workspace').then((w) {
+      if (w['who'] is String) return app.me = w['who'] as String;
+      if (app.me != null) return null;
+      return host.ask('Ihr Name (er steht im Verlauf bei Ihren Änderungen):').then((name) {
+        if (name == null || name.trim().isEmpty) return null;
         host.remember('name', name.trim());
+        return app.me = name.trim();
       });
-    }
+    }).catchError((Object _) => null);
   }
 
   app.place = Place.parse(at.hash);

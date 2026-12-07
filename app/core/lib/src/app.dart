@@ -14,6 +14,7 @@ import 'values.dart';
 import 'words.dart';
 
 part 'assist.dart';
+part 'readonly.dart';
 part 'book.dart';
 part 'data.dart';
 part 'frame.dart';
@@ -461,7 +462,13 @@ class App {
     _changed();
   }
 
-  Screen get screen => showing?.call() ?? _screen;
+  Screen get screen => showing?.call() ?? (canChange ? _screen : readOnly(_screen));
+
+  /// What one may do here, as the server says it (`workspace`: read, change, manage).
+  String get role => '${ws?['role'] ?? 'manage'}';
+
+  /// Whether one may change the data (else the app shows it to read: see [readOnly]).
+  bool get canChange => role != 'read';
 
   Screen get _screen => Screen(
     head: _head(),

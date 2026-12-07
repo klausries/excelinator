@@ -1411,6 +1411,57 @@ void main() {
     expect(host.kept['detail'], isNull, reason: 'all of it in »einfach«');
   });
 
+  test('one who may only read has nothing to type into, and no control left calls a change', () async {
+    await open();
+    // (The server of the test lets everyone change: here it says »read«.)
+    final calls = <String>[];
+    final reading = App(_Reading(app.backend, calls), host);
+    addTearDown(reading.close);
+    reading.start();
+    await reading.settled;
+    final classes = {for (final o in list((await app.backend.call('ops'))['ops'])) o['op'] as String: o['class'] as String};
+    host.yes = false;
+    Iterable<Act> acts(Iterable<Part> parts) sync* {
+      for (final p in parts) {
+        if (p is Act) yield* [p, ...p.menu];
+        if (p is Parts) yield* acts(p.kids);
+        if (p is DataGrid) {
+          if (p.more != null) yield p.more!;
+          for (var k = 0; k < p.cols.length; k++) {
+            yield* p.menu?.call(-1, k) ?? const [];
+          }
+          if (p.rows > 0) yield* p.menu?.call(0, 0) ?? const [];
+        }
+      }
+    }
+    for (final level in [Level.data, Level.model, Level.book, Level.program]) {
+      reading.go(Place(app.place.store, level, level == Level.data ? 'Sales' : null));
+      await reading.settled;
+      final s = reading.screen;
+      final grids = s.main.whereType<DataGrid>();
+      for (final g in grids) {
+        expect([g.paste, g.fill, for (final c in g.cols) c.rename], everyElement(isNull), reason: 'at $level');
+        expect(g.cols.where((c) => c.fresh), isEmpty);
+        for (var r = 0; r < g.rows && r < 3; r++) {
+          for (var k = 0; k < g.cols.length; k++) {
+            expect(g.cell(r, k).edit, isNull, reason: 'a cell to type into at $level');
+          }
+        }
+      }
+      expect(s.main.whereType<Entry>().where((e) => e.key == null && !e.hint.startsWith('Suchen')), isEmpty, reason: 'a field to type into at $level');
+      // Every control left is pressed: none calls a change.
+      for (final a in acts([...s.head, ...s.main, ...s.side]).where((a) => a.run != null && a.id != 'start').toList()) {
+        host.answers.add(null);
+        a.run!();
+        await reading.settled;
+        reading.go(Place(app.place.store, level, level == Level.data ? 'Sales' : null));
+        await reading.settled;
+      }
+    }
+    expect(calls.where((op) => !['read', 'other', 'layout'].contains(classes[op])), isEmpty, reason: 'calls that change');
+    host.yes = true;
+  });
+
   test('places are written and read as addresses', () {
     for (final p in const [Place(), Place('a b.store'), Place('m.xlsx.store', Level.book, 'Blatt 1'), Place('m.store', Level.model, 'T')]) {
       expect(Place.parse(p.hash), p.store == null ? const Place() : (p.item == null ? Place(p.store, p.level) : p));
@@ -1639,4 +1690,18 @@ void chatTests() {
     server.process.kill();
     folder.deleteSync(recursive: true);
   });
+}
+
+/// The server as it answers one who may only read: what is called is kept.
+class _Reading extends Backend {
+  _Reading(this.inner, this.calls);
+  final Backend inner;
+  final List<String> calls;
+
+  @override
+  Future<Json> call(String op, [Json args = const {}]) async {
+    calls.add(op);
+    final r = await inner.call(op, args);
+    return op == 'workspace' ? {...r, 'role': 'read'} : r;
+  }
 }

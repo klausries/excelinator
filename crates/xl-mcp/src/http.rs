@@ -110,37 +110,152 @@ pub const MAX_BODY: u64 = MAX_UPLOAD;
 /// of this machine): its method, its address, a header by name, its body. The answer
 /// is worked out here; who listens on the network and sends it is the caller's business
 /// (the program: `tiny_http`; built for WebAssembly: the host's Python).
+/// Who a request is from: a name where the access file gives one, and what they may do.
+#[derive(Clone, Debug)]
+pub struct Who {
+    pub name: Option<String>,
+    pub role: crate::Role,
+}
+
+/// The key a request comes with: in its address (`/api/KEY/...`); `me` there says to take
+/// it from the cookie of the page or the `Authorization` header (`Bearer KEY`).
+fn key_of(parts: &[String], header: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let given = parts.get(1).filter(|k| k.as_str() != "me").cloned();
+    let bearer = header("Authorization").and_then(|a| a.strip_prefix("Bearer ").map(|k| k.trim().to_string()));
+    let cookie = header("Cookie").and_then(|c| c.split(';').map(str::trim).find_map(|p| p.strip_prefix("xl=").map(str::to_string)));
+    given.or(bearer).or(cookie)
+}
+
+/// Whether a request may come in, before its body is read: who it is from, or the answer
+/// that turns it away. The server of this machine (`--app`) takes its own pages only;
+/// one for others (`--http`) takes the token or a key of the access file, and a page of
+/// another origin is turned away (`Origin` against `--public-url`, else the host asked).
+pub fn admit(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn Fn(&str) -> Option<String>) -> Result<Who, Reply> {
+    let url = url.split('?').next().unwrap_or("");
+    let parts: Vec<String> = url.trim_matches('/').split('/').map(decode).collect();
+    let host = header("Host").unwrap_or_default();
+    let origin = cfg.origin.clone().unwrap_or_else(|| format!("http://{host}"));
+    if token == LOCAL && !(host.starts_with("127.0.0.1") || host.starts_with("localhost")) {
+        return Err(Reply::text(403, "this server answers its own pages only"));
+    }
+    if header("Origin").is_some_and(|o| o != origin) {
+        return Err(Reply::text(403, "this server answers its own pages only"));
+    }
+    if url == "/" && token == LOCAL {
+        return Err(Reply::text(302, "").with("Location", &format!("/app/{LOCAL}/")));
+    }
+    if parts.len() < 2 || !matches!(parts[0].as_str(), "mcp" | "files" | "app" | "api") {
+        return Err(Reply::text(404, "not found"));
+    }
+    if parts[0] == "api" && method != "POST" {
+        return Err(Reply::text(405, "POST a call").with("Allow", "POST"));
+    }
+    let manage = Who { name: None, role: crate::Role::Manage };
+    if token == LOCAL {
+        return match parts[1].as_str() {
+            LOCAL | "me" => Ok(manage),
+            _ => Err(Reply::text(404, "not found")),
+        };
+    }
+    let key = key_of(&parts, header).unwrap_or_default();
+    if cfg.access.is_empty() {
+        return if key == token { Ok(manage) } else { Err(Reply::text(404, "not found")) };
+    }
+    match cfg.access.iter().find(|p| p.key == key) {
+        Some(p) => Ok(Who { name: Some(p.name.clone()), role: p.role }),
+        None => Err(Reply::text(404, "not found")),
+    }
+}
+
+/// The tools of an agent that only read (beside those the list of calls names).
+const READING_TOOLS: &[&str] = &["describe", "read_region", "read_range", "verify", "port_guide", "show_app", "list_workbooks", "list_versions", "polars_code"];
+
+/// Whether `who` may make the call `op` (with its arguments): refused with why if not.
+pub(crate) fn may(cfg: &Config, who: &Who, op: &str, args: &J) -> Result<(), String> {
+    use crate::api::Class;
+    use crate::Role;
+    let name = who.name.clone().unwrap_or_default();
+    match who.role {
+        Role::Manage => Ok(()),
+        Role::Change => {
+            // What touches a store as a whole: a file opened over it, the workbook let go, a
+            // version brought back.
+            let over = op == "open" && args["file"].as_str().and_then(|f| cfg.place(&format!("{f}.store")).ok()).is_some_and(|d| d.exists());
+            match matches!(op, "detach" | "restore") || over {
+                true => Err(xl_engine::said::said("may_not", &[&name, op], format!("{name} may change data, not the store as a whole ({op}): ask one who manages it"))),
+                false => Ok(()),
+            }
+        }
+        Role::Read => match crate::api::class(op) == Class::Read || matches!(op, "workspace" | "words" | "codes" | "state" | "ops") {
+            true => Ok(()),
+            false => Err(xl_engine::said::said("may_only_read", &[&name, op], format!("{name} may read, not change ({op})"))),
+        },
+    }
+}
+
+/// The call an MCP message makes, for [`may`]: (op, its arguments).
+fn call_of(msg: &J) -> Option<(String, J)> {
+    if msg["method"] != "tools/call" {
+        return None;
+    }
+    let tool = msg["params"]["name"].as_str().unwrap_or("");
+    let args = msg["params"]["arguments"].clone();
+    if tool == "app_call" {
+        return Some((args["op"].as_str().unwrap_or("").to_string(), args["args"].clone()));
+    }
+    let op = crate::api::op_of_tool(tool).map(str::to_string).unwrap_or_else(|| if READING_TOOLS.contains(&tool) { "rows".to_string() } else { tool.to_string() });
+    Some((op, args))
+}
+
 pub fn handle(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn Fn(&str) -> Option<String>, body: &[u8]) -> Reply {
+    let who = match admit(cfg, token, method, url, header) {
+        Ok(who) => who,
+        Err(reply) => return reply,
+    };
     let workspace = cfg.workspace.clone().expect("the HTTP transport has a workspace");
     let url = url.split('?').next().unwrap_or("");
     let parts: Vec<String> = url.trim_matches('/').split('/').map(decode).collect();
-    // The secret is part of the address; anything else is not found.
-    let known = parts.len() >= 2 && parts[1] == token && matches!(parts[0].as_str(), "mcp" | "files" | "app" | "api");
-    // The app has no secret: it answers this machine's own pages only, not a page
-    // of another site that a browser on this machine has open.
-    let host = header("Host").unwrap_or_default();
-    let foreign = token == LOCAL && (!(host.starts_with("127.0.0.1") || host.starts_with("localhost")) || header("Origin").is_some_and(|o| o != format!("http://{host}")));
     let text_body = || String::from_utf8_lossy(body).into_owned();
-    if foreign {
-        Reply::text(403, "this server answers its own pages only")
-    } else if url == "/" && token == LOCAL {
-        Reply::text(302, "").with("Location", &format!("/app/{LOCAL}/"))
-    } else if !known {
-        Reply::text(404, "not found")
-    } else if parts[0] == "app" {
+    // (Who a call is from is the server's to say, where it knows: not the caller's.)
+    let signed = |mut args: J| {
+        if let (Some(name), Some(o)) = (&who.name, args.as_object_mut()) {
+            o.insert("by".into(), json!(name));
+        }
+        args
+    };
+    if parts[0] == "app" {
         match page(cfg, parts.get(2).map_or("", String::as_str)) {
-            Some((kind, page)) => Reply::new(200, kind, page).with("Cache-Control", "no-store"),
+            Some((kind, page)) => {
+                let mut reply = Reply::new(200, kind, page).with("Cache-Control", "no-store");
+                // The page asks with the key in a cookie, not in the addresses it calls.
+                if let Some(key) = key_of(&parts, header).filter(|k| k != LOCAL) {
+                    let secure = if cfg.origin.as_deref().is_some_and(|o| o.starts_with("https://")) { "; Secure" } else { "" };
+                    reply = reply.with("Set-Cookie", &format!("xl={key}; Path=/; SameSite=Strict; HttpOnly{secure}"));
+                }
+                reply
+            }
             None => Reply::text(404, "not found"),
         }
     } else if parts[0] == "api" {
-        // One call of the app: its name in the address, its arguments as JSON.
+        // One call of the app: its name in the address (`/api/KEY/op`, or `/api/me/op` with
+        // the key in the cookie), its arguments as JSON.
         let body = text_body();
         let args = if body.trim().is_empty() { Ok(json!({})) } else { serde_json::from_str::<J>(&body).map_err(|e| format!("not JSON: {e}")) };
         let op = parts.get(2).map_or("", String::as_str);
+        // How a table lies on the screen of one who may only read is not kept.
+        if who.role == crate::Role::Read && crate::api::class(op) == crate::api::Class::Layout {
+            return Reply::json(200, &json!({}));
+        }
         let start = std::time::Instant::now();
-        let done = args.and_then(|args| {
-            let done = crate::guarded(|| crate::api::call(cfg, op, &args));
+        let done = args.map(signed).and_then(|args| {
+            may(cfg, &who, op, &args)?;
+            let mut done = crate::guarded(|| crate::api::call(cfg, op, &args));
             crate::log_call(cfg, op, &args, &done.as_ref().map(|v| v.to_string()).map_err(String::clone), start.elapsed());
+            // The workspace says who one is here and what one may do.
+            if let (Ok(out), "workspace") = (&mut done, op) {
+                out["who"] = json!(who.name);
+                out["role"] = json!(who.role.word());
+            }
             done
         });
         match done {
@@ -151,13 +266,27 @@ pub fn handle(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn F
         if method != "POST" {
             return Reply::text(405, "POST one JSON-RPC message").with("Allow", "POST");
         }
+        // A tool call: what the key may do, and who it is from.
+        let one = |m: &J| -> Option<J> {
+            let mut m = m.clone();
+            if let Some((op, args)) = call_of(&m) {
+                if let Err(why) = may(cfg, &who, &op, &args) {
+                    return Some(json!({ "jsonrpc": "2.0", "id": m["id"], "result": { "content": [{ "type": "text", "text": why }], "isError": true } }));
+                }
+                let at = if m["params"]["name"] == "app_call" { "/params/arguments/args" } else { "/params/arguments" };
+                if let Some(a) = m.pointer_mut(at) {
+                    *a = signed(a.take());
+                }
+            }
+            crate::answer(cfg, &m)
+        };
         match serde_json::from_str::<J>(&text_body()) {
             Err(e) => Reply::json(400, &json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": format!("not JSON: {e}") } })),
             Ok(J::Array(batch)) => {
-                let replies: Vec<J> = batch.iter().filter_map(|m| crate::answer(cfg, m)).collect();
+                let replies: Vec<J> = batch.iter().filter_map(one).collect();
                 if replies.is_empty() { Reply::text(202, "") } else { Reply::json(200, &J::Array(replies)) }
             }
-            Ok(msg) => match crate::answer(cfg, &msg) {
+            Ok(msg) => match one(&msg) {
                 Some(reply) => Reply::json(200, &reply),
                 None => Reply::text(202, ""),
             },
@@ -167,6 +296,7 @@ pub fn handle(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn F
     } else {
         match (plain_name(&parts[2..].join("/")), method) {
             (Err(why), _) => Reply::text(400, why),
+            (Ok(_), "PUT") if who.role == crate::Role::Read => Reply::text(403, "one who may only read puts no files here"),
             (Ok(_), "PUT") if body.len() as u64 > MAX_UPLOAD => Reply::text(413, "the file is larger than 300 MB"),
             (Ok(name), "PUT") => match std::fs::write(workspace.join(name), body) {
                 Ok(()) => Reply::text(200, format!("stored: {name}")),
@@ -212,6 +342,18 @@ pub(crate) fn serve(cfg: &Config, addr: &str, token: &str) -> Result<(), String>
         for _ in 0..threads {
             scope.spawn(|| {
                 while let Ok(mut request) = server.recv() {
+                    // Turned away before the body is read.
+                    {
+                        let said = |name: &str| request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());
+                        if let Err(reply) = admit(cfg, token, request.method().as_str(), request.url(), &said) {
+                            let mut response = Response::from_data(reply.body).with_status_code(reply.status);
+                            for (k, v) in &reply.headers {
+                                response.add_header(Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("a valid header"));
+                            }
+                            let _ = request.respond(response);
+                            continue;
+                        }
+                    }
                     let mut body = Vec::new();
                     let _ = request.as_reader().take(MAX_UPLOAD + 1).read_to_end(&mut body);
                     let said = |name: &str| request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());

@@ -2,6 +2,15 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Who may do what: `--access FILE` (key, name, role: read, change, manage); the server
+  signs each change with the name of the key, a reader is refused every change (layout
+  is not kept for one), »change« not what touches a store as a whole (open over it,
+  detach, restore). The same for the page, `app_call` and MCP over HTTP. A request is
+  admitted before its body is read (`admit`, also in the Python host); the page gets its
+  key as a cookie (`SameSite=Strict`, `HttpOnly`, `Secure` behind https) and calls
+  `/api/me/…`; `/api` takes POST only; `Origin` is checked against `--public-url`; the
+  log hides keys. The app shows one who may only read nothing to type into and no
+  control that changes (a test presses every control left and records the calls).
 - Large workbooks: the engine keeps the workbook it read, and what `run` wrote, for the
   next reading (a few, while the file stays as it is); the regions are found once where
   no logic was set; the tables of before are compared by a mark, not held as copies.

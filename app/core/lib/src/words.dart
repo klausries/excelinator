@@ -138,6 +138,8 @@ abstract final class W {
     'not_utf8': (a) => '${a.first} ist nicht als UTF-8 gespeichert: in Excel als »CSV UTF-8« speichern.',
     'by_address': (a) => 'Die Formel liest Zellen nach ihrer Adresse (${a.first}): Daten haben keine Zellen, nur Spalten und benannte Werte.',
     'regions_change': (a) => 'Nicht geändert: Mit diesen Daten wäre die Mappe anders gebaut (eine Tabelle stieße an das, was neben oder unter ihr steht). Die Tabelle anders lang machen oder in der Mappe Platz schaffen.',
+    'may_not': (a) => '${a.first} darf Daten ändern, aber nicht die Datei als Ganzes: neu öffnen, ohne Mappe weiter, eine Version wiederherstellen. Das macht, wer sie verwaltet.',
+    'may_only_read': (a) => '${a.first} darf hier nur lesen.',
     'version_name': (a) => '»${a.first}« kann kein Name einer Version sein: 1 bis 60 Zeichen, ohne / \\ : * ? " < > |.',
     'version_exists': (a) => 'Eine Version »${a.first}« gibt es schon.',
     'no_version': (a) => 'Eine Version »${a.first}« gibt es nicht.',

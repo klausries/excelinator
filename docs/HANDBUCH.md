@@ -847,13 +847,26 @@ Für Agenten. Zwei Fassungen desselben Servers: das Programm `xl-mcp` (ohne Pyth
 
     xl-mcp [--log <Datei>]                                        # stdin/stdout, Agent auf demselben Rechner
     xl-mcp --app <Ordner> [--port 8787] [--log <Datei>]           # die App im Browser, nur für den eigenen Rechner
-    xl-mcp --http 127.0.0.1:8787 --workspace <Ordner> --token <Geheimnis> [--public-url https://…] [--log <Datei>]
+    xl-mcp --http 127.0.0.1:8787 --workspace <Ordner> --token <Geheimnis> [--public-url https://…] [--access <Datei>] [--log <Datei>]
 
 Mit `--log` schreibt der Server jeden Werkzeugaufruf als JSON-Zeile in die Datei: Werkzeug, Argumente, Antwort, ob
 Fehler, Dauer in Millisekunden.
 
 Im HTTP-Betrieb: `POST /mcp/<Geheimnis>` für die Werkzeuge, `GET /files/<Geheimnis>` als Seite zum Hoch- und
 Herunterladen. Mappen liegen im Arbeitsordner und werden beim Namen genannt; Pfade nach außen werden abgelehnt.
+
+**Wer was darf (`--access`).** Eine Datei mit einer Zeile je Person: `Schlüssel<TAB>Name<TAB>Rolle` (Schlüssel
+mindestens 16 Zeichen; Rolle `lesen`, `ändern` oder `verwalten`, auch englisch). Jeder kommt mit seinem Schlüssel
+herein (`/app/<Schlüssel>/`, `/mcp/<Schlüssel>` oder `Authorization: Bearer <Schlüssel>`), und der Server setzt den
+Namen in den Verlauf, was immer der Aufruf sagt. »lesen« sieht alles und legt die eigene Ansicht an (Breiten,
+feste Spalten, ohne sie zu speichern), ändert nichts; die App zeigt dann nichts zum Eintippen und keine ändernden
+Knöpfe. »ändern« ändert Daten und Formeln, aber nicht den Speicher als Ganzes (eine Datei über ihn öffnen, die
+Mappe ablösen, eine Version wiederherstellen); »verwalten« darf alles. Ohne die Datei darf, wer das Geheimnis kennt,
+alles. Die Seite bekommt ihren Schlüssel beim Laden als Cookie (`SameSite=Strict`, `HttpOnly`, mit `--public-url
+https://…` auch `Secure`) und ruft `/api/me/…` ohne Schlüssel in der Adresse; `/api` nimmt nur POST. Eine Anfrage
+von einer anderen Herkunft (`Origin` nicht die von `--public-url`) wird abgewiesen, bevor ihr Inhalt gelesen wird.
+Verschlüsselung (TLS) gibt ein vorgeschalteter Server (Caddy, nginx); `--public-url` nennt dessen Adresse. Das
+Protokoll (`--log`) enthält keine Schlüssel.
 
 | Werkzeug | Argumente | Tut |
 |---|---|---|

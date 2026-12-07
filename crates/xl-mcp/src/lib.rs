@@ -39,7 +39,7 @@ mod http;
 mod tools;
 
 pub use engine::{set_backend, set_paths, set_port_check, MakeBackend, Paths, PortCheck};
-pub use http::{banner, handle, Reply, MAX_BODY};
+pub use http::{admit, banner, handle, Reply, Who, MAX_BODY};
 
 use serde_json::{json, Value as J};
 use std::io::Write;
@@ -59,6 +59,61 @@ pub struct Config {
     log: Option<PathBuf>,
     /// The files of the app are read from here, not from the program (`--web-dir DIR`).
     pub(crate) web_dir: Option<PathBuf>,
+    /// Who may come in, by their key (`--access FILE`); empty: whoever has the token.
+    pub(crate) access: Vec<Person>,
+    /// The origin pages of the server come from (`--public-url`): what `Origin` must say.
+    pub(crate) origin: Option<String>,
+}
+
+/// What someone may do with the stores of a server.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Role {
+    /// Read: look at data, formulas, workbooks; lay out tables on one's own screen.
+    Read,
+    /// Change data and formulas; not what touches a store as a whole.
+    Change,
+    /// Everything: also open a file over a store there is, let the workbook go, bring a
+    /// version back.
+    Manage,
+}
+
+impl Role {
+    pub fn word(self) -> &'static str {
+        match self {
+            Role::Read => "read",
+            Role::Change => "change",
+            Role::Manage => "manage",
+        }
+    }
+}
+
+/// One who may come in (a line of the file of `--access`).
+#[derive(Clone, Debug)]
+pub struct Person {
+    pub key: String,
+    pub name: String,
+    pub role: Role,
+}
+
+/// The people of a file of `--access`: a line each, `key<TAB>name<TAB>role` (role:
+/// `read`/`lesen`, `change`/`ändern`, `manage`/`verwalten`); `#` begins a comment.
+pub fn read_access(text: &str) -> Result<Vec<Person>, String> {
+    let mut out = Vec::new();
+    for (k, line) in text.lines().enumerate().map(|(k, l)| (k + 1, l.trim())).filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
+        let parts: Vec<&str> = line.split('\t').map(str::trim).collect();
+        let [key, name, role] = parts.as_slice() else { return Err(format!("line {k} of the access file: key, name and role, separated by tabs")) };
+        if key.len() < 16 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err(format!("line {k} of the access file: a key is at least 16 letters, digits, - or _"));
+        }
+        let role = match role.to_lowercase().as_str() {
+            "read" | "lesen" => Role::Read,
+            "change" | "ändern" => Role::Change,
+            "manage" | "verwalten" => Role::Manage,
+            other => return Err(format!("line {k} of the access file: {other:?} is no role; there are read, change, manage")),
+        };
+        out.push(Person { key: key.to_string(), name: name.to_string(), role });
+    }
+    Ok(out)
 }
 
 /// Append a tool call to the log, if one is kept. Failing to write is not an error of
@@ -70,7 +125,11 @@ pub(crate) fn log_call(cfg: &Config, tool: &str, arguments: &J, answer: &Result<
         Ok(t) => (t, false),
         Err(t) => (t, true),
     };
-    let line = json!({ "time": time, "tool": tool, "arguments": arguments, "error": error, "ms": took.as_millis() as u64, "answer": text });
+    let mut line = json!({ "time": time, "tool": tool, "arguments": arguments, "error": error, "ms": took.as_millis() as u64, "answer": text }).to_string();
+    // (No key of the access file in the log.)
+    for p in &cfg.access {
+        line = line.replace(&p.key, "***");
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{line}");
     }
@@ -89,7 +148,7 @@ impl Config {
     /// The same server, on paths of the machine (no workspace): what reads a state kept
     /// in the history of a store of the workspace (see `api::call`).
     pub(crate) fn on_paths(&self) -> Config {
-        Config { workspace: None, files_url: self.files_url.clone(), log: None, web_dir: self.web_dir.clone() }
+        Config { workspace: None, files_url: self.files_url.clone(), log: None, web_dir: self.web_dir.clone(), access: Vec::new(), origin: None }
     }
 
     /// The place a file or store argument names.
@@ -139,7 +198,7 @@ const APP_MIME: &str = "text/html;profile=mcp-app";
 /// server: the name of the call and its arguments as JSON, the answer as JSON. This is
 /// what a program that has the engine built in (the desktop app) calls.
 pub fn app_call(workspace: &Path, op: &str, args: &str) -> Result<String, String> {
-    let cfg = Config { workspace: Some(workspace.to_path_buf()), files_url: None, log: None, web_dir: None };
+    let cfg = Config { workspace: Some(workspace.to_path_buf()), files_url: None, log: None, web_dir: None, access: Vec::new(), origin: None };
     let args: J = if args.trim().is_empty() { json!({}) } else { serde_json::from_str(args).map_err(|e| format!("not JSON: {e}"))? };
     guarded(|| api::call(&cfg, op, &args)).map(|v| v.to_string())
 }
@@ -229,7 +288,7 @@ fn stdio(cfg: &Config) {
 
 pub const USAGE: &str = "usage: xl-mcp [--log FILE]                                              (an agent on this machine, over stdin and stdout)
        xl-mcp --app DIR [--port N] [--log FILE]                             (the app in the browser, for this machine only)
-       xl-mcp --http ADDR --workspace DIR --token SECRET [--public-url URL] [--log FILE]   (agents elsewhere)";
+       xl-mcp --http ADDR --workspace DIR --token SECRET [--public-url URL] [--access FILE] [--log FILE]   (agents and people elsewhere)";
 
 /// How the server runs, as its arguments say.
 pub enum Launch {
@@ -245,14 +304,14 @@ pub enum Launch {
 pub fn launch(args: &[String]) -> Result<Launch, String> {
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
     // Every argument is a flag of these, or the value of one.
-    let flags = ["--log", "--app", "--port", "--http", "--workspace", "--token", "--public-url", "--web-dir"];
+    let flags = ["--log", "--app", "--port", "--http", "--workspace", "--token", "--public-url", "--web-dir", "--access"];
     if args.iter().enumerate().any(|(i, a)| if flags.contains(&a.as_str()) { args.get(i + 1).is_none() } else { i == 0 || !flags.contains(&args[i - 1].as_str()) }) {
         return Err(USAGE.into());
     }
     let path = |flag: &str| value(flag).map(|v| engine::inbound(&v));
     let (log, web_dir) = (path("--log"), path("--web-dir"));
     let (addr, workspace, token) = match (value("--app"), value("--http")) {
-        (None, None) => return Ok(Launch::Stdio(Config { workspace: None, files_url: None, log, web_dir })),
+        (None, None) => return Ok(Launch::Stdio(Config { workspace: None, files_url: None, log, web_dir, access: Vec::new(), origin: None })),
         // The app: this machine only, so the address needs no secret.
         (Some(dir), _) => (format!("127.0.0.1:{}", value("--port").unwrap_or_else(|| "8787".into())), dir, http::LOCAL.to_string()),
         (None, Some(addr)) => {
@@ -268,7 +327,16 @@ pub fn launch(args: &[String]) -> Result<Launch, String> {
     let workspace = engine::inbound(&workspace);
     std::fs::create_dir_all(&workspace).map_err(|e| format!("cannot use the workspace {}: {e}", engine::outbound(&workspace)))?;
     let public = value("--public-url").unwrap_or_else(|| format!("http://{addr}"));
-    let cfg = Config { workspace: Some(workspace), files_url: Some(format!("{}/files/{token}", public.trim_end_matches('/'))), log, web_dir };
+    // (The origin of the pages: scheme and host of the public address.)
+    let origin = value("--public-url").map(|u| {
+        let (scheme, rest) = u.split_once("://").unwrap_or(("http", u.as_str()));
+        format!("{scheme}://{}", rest.split('/').next().unwrap_or(""))
+    });
+    let access = match path("--access") {
+        Some(file) => read_access(&std::fs::read_to_string(&file).map_err(|e| format!("cannot read the access file {}: {e}", engine::outbound(&file)))?)?,
+        None => Vec::new(),
+    };
+    let cfg = Config { workspace: Some(workspace), files_url: Some(format!("{}/files/{token}", public.trim_end_matches('/'))), log, web_dir, access, origin };
     Ok(Launch::Http { cfg, addr, token })
 }
 

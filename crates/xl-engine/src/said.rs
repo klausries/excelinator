@@ -25,6 +25,8 @@ pub const IDS: &[(&str, &[&str])] = &[
     ("version_name", &["name"]),
     ("version_exists", &["name"]),
     ("no_version", &["name"]),
+    ("may_not", &["who", "op"]),
+    ("may_only_read", &["who", "op"]),
 ];
 
 /// A refusal with its id and arguments (see the module).
