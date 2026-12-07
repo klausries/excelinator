@@ -83,6 +83,8 @@ A group of single values (`kind` `cells`, `form` `rows`) is a file with a row pe
 
 | File | Holds | Promise |
 |---|---|---|
+| `catalog.json` | every table of the folder: `name`, `kind`, `file` (its path in the folder), `columns` (`name`, `dtype`); written whenever the tables or their columns change | read |
+| `connect.sql` | the tables as views of DuckDB (`duckdb -init connect.sql` in the folder): each reads its own file; single values as one row with a column for each | read |
 | `model.json` | the regions of the workbook, their logic (a store made from a workbook) | read |
 | `workbook.xlsx` | the workbook, the form the data goes back into | read |
 | `notes.json` | the notes of the workbook's regions once more (for a file that lost its note) | read |

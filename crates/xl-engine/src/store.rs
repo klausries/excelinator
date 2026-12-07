@@ -1870,6 +1870,7 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     report.kept_base = kept_base;
     steps.mark("write the workbook");
     report.regions = save(b, dir, &done, &out, &after, &was)?;
+    write_outside(b, dir);
     steps.mark("save data, notes and lifted plans");
     // What was written is what the next reading of the workbook gets.
     // (In the order of a workbook read from its file: what reads it next sees the same.)
@@ -2129,6 +2130,66 @@ pub fn noted_files(b: &dyn Backend, dir: &Path) -> Result<Vec<(PathBuf, J)>, Str
     others.sort();
     names.extend(others);
     Ok(names.into_iter().filter(|n| dir.join(n).exists()).filter_map(|n| note_of(b, dir, &n, &kept).map(|note| (dir.join(&n), note))).collect())
+}
+
+/// What a folder tells other programs that read it (docs/FORMAT.md; build plan, stage
+/// 29): every table's file with its name, kind and columns.
+pub const CATALOG: &str = "catalog.json";
+
+/// The tables of a folder as views of DuckDB, each reading its own file by name.
+pub const CONNECT: &str = "connect.sql";
+
+/// The catalog of a folder: `{"format": 1, "tables": [{"name", "kind", "file", "columns": [{"name", "dtype"}]}]}`,
+/// the file relative to the folder.
+pub fn catalog(b: &dyn Backend, dir: &Path) -> Result<J, String> {
+    let tables: Vec<J> = noted_files(b, dir)?
+        .iter()
+        .map(|(path, note)| {
+            let file = path.strip_prefix(dir).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            let columns: Vec<J> = note["columns"].as_array().into_iter().flatten().map(|c| json!({ "name": c["name"], "dtype": c["dtype"] })).collect();
+            json!({ "name": note["region"], "kind": note["kind"], "file": file, "columns": columns })
+        })
+        .collect();
+    Ok(json!({ "format": 1, "tables": tables }))
+}
+
+/// The views of DuckDB for a [`catalog`]: a table as its file reads; single values as
+/// one row with a column for each.
+pub fn connect_sql(catalog: &J) -> String {
+    let id = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let text = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let mut out = String::from("-- The tables of this folder as views of DuckDB (see catalog.json and docs/FORMAT.md).\n-- In this folder: duckdb -init connect.sql\n-- Each view reads its own file; never read the folder as a whole (.undo/ is private).\n");
+    for t in catalog["tables"].as_array().into_iter().flatten() {
+        let (Some(name), Some(file)) = (t["name"].as_str(), t["file"].as_str()) else { continue };
+        let read = format!("read_parquet({})", text(file));
+        if t["kind"] == "cells" {
+            let columns: Vec<String> = (t["columns"].as_array().into_iter().flatten())
+                .filter_map(|c| {
+                    let n = c["name"].as_str()?;
+                    let of = if matches!(c["dtype"].as_str(), Some("Int64" | "Float64" | "Boolean")) { "number" } else { "text" };
+                    Some(format!("max({of}) FILTER (WHERE name = {}) AS {}", text(n), id(n)))
+                })
+                .collect();
+            if !columns.is_empty() {
+                out += &format!("CREATE OR REPLACE VIEW {} AS SELECT {} FROM {read};\n", id(name), columns.join(", "));
+            }
+        } else {
+            out += &format!("CREATE OR REPLACE VIEW {} AS SELECT * FROM {read};\n", id(name));
+        }
+    }
+    out
+}
+
+/// Writes [`CATALOG`] and [`CONNECT`] into the folder, where they would say another
+/// than they do: after what changes its tables or their columns.
+pub fn write_outside(b: &dyn Backend, dir: &Path) {
+    let Ok(c) = catalog(b, dir) else { return };
+    for (name, text) in [(CATALOG, serde_json::to_string_pretty(&c).unwrap_or_default()), (CONNECT, connect_sql(&c))] {
+        let path = dir.join(name);
+        if fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            let _ = put(&path, text.as_bytes());
+        }
+    }
 }
 
 /// Calculate the data of a store again from the notes of its Parquet files (see

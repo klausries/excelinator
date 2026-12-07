@@ -356,6 +356,27 @@ pub fn cli() {
         }
         std::process::exit(if ok { 0 } else { 1 });
     }
+    // `xl-mcp catalog DIR`: writes what the folder tells other programs (catalog.json,
+    // connect.sql for DuckDB) and says which tables it names.
+    if args.first().map(String::as_str) == Some("catalog") {
+        let Some(dir) = args.get(1).map(Path::new) else {
+            eprintln!("xl-mcp catalog DIR");
+            std::process::exit(2)
+        };
+        match engine::store::catalog(&*engine::backend(), dir) {
+            Ok(c) => {
+                engine::store::write_outside(&*engine::backend(), dir);
+                for t in c["tables"].as_array().into_iter().flatten() {
+                    println!("{}\t{}\t{}", t["name"].as_str().unwrap_or_default(), t["kind"].as_str().unwrap_or_default(), t["file"].as_str().unwrap_or_default());
+                }
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(1)
+            }
+        }
+        std::process::exit(0);
+    }
     match launch(&args) {
         Err(why) => {
             eprintln!("{why}");

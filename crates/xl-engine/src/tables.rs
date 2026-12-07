@@ -55,7 +55,10 @@ pub fn is_derived(b: &dyn Backend, dir: &Path, table: &str) -> bool {
 /// What follows a change of a table: all that is calculated in the directory, or with a
 /// workbook only the tables made from others (the workbook's are as `run` left them).
 fn settle(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
-    if with_book(dir) { rederive(b, dir) } else { recalculate(b, dir) }
+    let done = if with_book(dir) { rederive(b, dir) } else { recalculate(b, dir) }?;
+    // What the folder tells other programs (its tables and their columns).
+    store::write_outside(b, dir);
+    Ok(done)
 }
 
 /// The functions of Excel a formula is most often written with, for an editor that

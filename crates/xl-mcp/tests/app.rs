@@ -1035,6 +1035,29 @@ fn a_pivot_table_of_a_table_opens_as_an_analysis_with_the_same_sums() {
 }
 
 #[test]
+fn the_folder_says_its_tables_to_other_programs() {
+    let app = App::start("outside");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": &s }));
+    let dir = app.dir.join(&s);
+    let catalog: J = serde_json::from_str(&std::fs::read_to_string(dir.join("catalog.json")).unwrap()).unwrap();
+    let orders = catalog["tables"].as_array().unwrap().iter().find(|t| t["name"] == "Orders").cloned().unwrap_or_else(|| panic!("{catalog}"));
+    assert_eq!((orders["kind"].as_str(), orders["file"].as_str()), (Some("table"), Some("data/Orders.parquet")));
+    assert!(orders["columns"].as_array().unwrap().iter().any(|c| c["name"] == "amount"), "{orders}");
+    let sql = std::fs::read_to_string(dir.join("connect.sql")).unwrap();
+    assert!(sql.contains("CREATE OR REPLACE VIEW \"Orders\" AS SELECT * FROM read_parquet('data/Orders.parquet');"), "{sql}");
+    // Single values: one row, a column for each.
+    if let Some(cells) = catalog["tables"].as_array().unwrap().iter().find(|t| t["kind"] == "cells") {
+        assert!(sql.contains(&format!("VIEW \"{}\" AS SELECT max(", cells["name"].as_str().unwrap())), "{sql}");
+    }
+    // An analysis made: named at once.
+    let spec = json!({ "source": "Orders", "group": ["item"], "values": [{ "name": "amount", "column": "amount", "how": "sum" }] });
+    app.call("derive", json!({ "store": &s, "name": "ByItem", "spec": spec }));
+    assert!(std::fs::read_to_string(dir.join("connect.sql")).unwrap().contains("VIEW \"ByItem\" AS SELECT * FROM read_parquet('data/ByItem.parquet');"));
+}
+
+#[test]
 fn an_analysis_stands_beside_the_workbook_and_follows_it() {
     let app = App::start("beside");
     std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();

@@ -2,6 +2,11 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- The folder tells other programs what it holds: `catalog.json` (every table with its
+  file, kind and columns) and `connect.sql` (views of DuckDB, each reading its own file;
+  single values as one row), written whenever tables or columns change;
+  `xl-mcp catalog DIR` writes them on demand. `tools/duckdb_check.py` holds that DuckDB
+  reads every table with the same rows and sums.
 - Suggestions and charts: above a table of data up to three analyses that fit its
   columns (»Summe von umsatz je region«, »Datum erkannt: je Monat auswerten«, »Anzahl je
   region«), each made with one press and with its chart; one pressed away stays away.

@@ -755,6 +755,23 @@ Notiz einer Datei sagt, was privat ist (`.undo/`; nie den Ordner rekursiv lesen)
 Ordner dagegen und endet mit `format 1: yes` oder sagt, was nicht stimmt. Spätere Fassungen fügen nur Schlüssel hinzu;
 ein Speicher, den der Stand `1067b71` geschrieben hat, wird gelesen und bearbeitet (Test mit `tests/stores-1067b71`).
 
+**Mit anderen Programmen lesen.** Jeder Ordner sagt selbst, was er enthält: `catalog.json` nennt jede Tabelle mit
+ihrer Datei, ihrer Art und ihren Spalten, `connect.sql` macht daraus Sichten für DuckDB (jede liest ihre eigene
+Datei, nie den ganzen Ordner; Einzelwerte als eine Zeile mit einer Spalte je Wert). Beide werden geschrieben, sobald
+sich Tabellen oder Spalten ändern; `xl-mcp catalog ORDNER` schreibt sie auf Abruf. So liest man die Daten mit SQL:
+
+```sh
+cd Umsatz.xlsx.store && duckdb -init connect.sql
+```
+
+```sql
+SELECT region, sum(amount) FROM "Orders" GROUP BY region;
+```
+
+Ins Programm selbst kommt kein SQL; wer SQL will, nimmt DuckDB. Geprüft: `uv run --with duckdb python
+tools/duckdb_check.py docs/demo/sales-plan.xlsx` liest jede Tabelle des Beispiels (mit einer Auswertung) mit denselben
+Zeilen und Summen wie Polars. Power BI wird erst genannt, wenn eine Prüfung von Hand unter Windows festgehalten ist.
+
 ### Rückgängig
 
 Jede Änderung eines Speichers geht durch eine Tür im Rechenkern, gleich wer sie macht (die App, ein Agent über MCP,
