@@ -122,7 +122,7 @@ jobs:
       - name: the server's tests
         shell: bash
         run: |
-          timeout 900 cargo test --profile quick -p xl-mcp 2>&1 | tee cargo.txt; code=${PIPESTATUS[0]}
+          code=0; timeout 900 cargo test --profile quick -p xl-mcp 2>&1 | tee cargo.txt || code=$?
           if [ "$code" != 0 ]; then
             msg=$( { grep -E "has been running for over|panicked at|^test .* FAILED" -A6 cargo.txt; [ "$code" = 124 ] && echo "stopped after 15 minutes"; } | head -150 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
             echo "::error title=server tests on Windows (exit $code)::$msg"
