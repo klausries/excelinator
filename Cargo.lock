@@ -4542,6 +4542,7 @@ dependencies = [
  "libc",
  "serde_json",
  "xl-cells",
+ "xl-compat",
  "xl-formula",
  "xl-opc",
 ]

@@ -138,6 +138,10 @@ def store_undo(dir, seen=None):
     return call("store_undo", _path(dir), seen)
 
 
+def store_refresh(dir, file, how, key, values, write, seen=None):
+    return call("store_refresh", _path(dir), _path(file), how, list(key), values, write, seen)
+
+
 def store_journal(dir, most):
     return call("store_journal", _path(dir), most)
 

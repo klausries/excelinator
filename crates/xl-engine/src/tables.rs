@@ -97,6 +97,17 @@ pub const GERMAN: &[(&str, &str)] = &[
 ];
 
 #[cfg(test)]
+mod csv_as_excel_writes_it {
+    #[test]
+    fn points_between_thousands_dates_and_a_decimal_comma() {
+        let f = super::from_csv("n;x;d\n1.234;2,5;31.01.2026\n12;1.000,25;01.02.2026\n").unwrap();
+        assert_eq!(f.column("n").unwrap().data, crate::data::Data::Int64(vec![Some(1234), Some(12)]));
+        assert_eq!(f.column("x").unwrap().data, crate::data::Data::Float64(vec![Some(2.5), Some(1000.25)]));
+        assert_eq!(f.column("d").unwrap().data.type_name(), "Date");
+    }
+}
+
+#[cfg(test)]
 mod german {
     #[test]
     fn every_function_offered_has_its_german_name_and_each_name_one_function() {
@@ -1559,9 +1570,17 @@ fn from_text(text: &str, by: char, comma: bool, named: bool) -> Result<Frame, St
         }
         let values: Vec<Option<&str>> = rows.iter().map(|r| r.get(k).map(String::as_str).filter(|v| !v.trim().is_empty())).collect();
         let all = |f: &dyn Fn(&str) -> bool| values.iter().flatten().next().is_some() && values.iter().flatten().all(|v| f(v));
-        let data = if all(&|v| number(v).is_some_and(|x| x.fract() == 0.0 && x.abs() < 9e15) && !v.contains(['.', ',', 'e', 'E'])) {
+        // (Where the comma is the decimal sign, points stand between thousands: 1.234.)
+        let thousands = |v: &str| {
+            let v = v.trim().trim_start_matches(['-', '+']);
+            let groups: Vec<&str> = v.split('.').collect();
+            comma && groups.len() > 1 && (1..=3).contains(&groups[0].len()) && groups[1..].iter().all(|g| g.len() == 3) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_digit()))
+        };
+        // (A point that is no point between thousands makes no number here: 31.01.2026.)
+        let grouped = |v: &str| !comma || !v.contains('.') || thousands(v.split(',').next().unwrap_or(""));
+        let data = if all(&|v| number(v).is_some_and(|x| x.fract() == 0.0 && x.abs() < 9e15) && !v.contains([',', 'e', 'E']) && grouped(v)) {
             Data::Int64(values.iter().map(|v| v.and_then(number).map(|x| x as i64)).collect())
-        } else if all(&|v| number(v).is_some()) {
+        } else if all(&|v| number(v).is_some() && grouped(v)) {
             Data::Float64(values.iter().map(|v| v.and_then(number)).collect())
         } else if all(&|v| truth(v).is_some()) {
             Data::Bool(values.iter().map(|v| v.and_then(truth)).collect())

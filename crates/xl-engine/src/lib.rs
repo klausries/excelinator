@@ -22,6 +22,7 @@ pub mod ir;
 pub mod lift;
 pub mod long;
 pub mod plans;
+pub mod refresh;
 pub mod port;
 pub mod pycode;
 pub mod regions;

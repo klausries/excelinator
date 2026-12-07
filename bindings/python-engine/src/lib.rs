@@ -634,6 +634,24 @@ fn store_undo(dir: &str, seen: Option<u64>) -> PyResult<Option<String>> {
     xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), seen, || xl_engine::store::undo(d)).map_err(PyValueError::new_err)
 }
 
+/// The data of a file built alike into a store's tables (see `xl_engine::refresh`): `how`
+/// replace, append or upsert (by `key`); `values`: single values too; `write` false: what
+/// it would do. What it did by table, as JSON.
+#[pyfunction]
+#[pyo3(signature = (dir, file, how, key, values, write, seen=None))]
+#[allow(clippy::too_many_arguments)]
+fn store_refresh(dir: &str, file: &str, how: &str, key: Vec<String>, values: bool, write: bool, seen: Option<u64>) -> PyResult<String> {
+    let how = xl_engine::refresh::How::of(Some(how), &key).map_err(PyValueError::new_err)?;
+    let file = std::path::Path::new(file);
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let report = if write {
+        changing(dir, seen, &format!("data from {name}"), |d| xl_engine::refresh::into_store(&*engine::backend(), d, file, &how, values))
+    } else {
+        reading(dir, |d| xl_engine::refresh::take(&*engine::backend(), d, &xl_engine::refresh::read(&*engine::backend(), file)?, &how, values, false))
+    };
+    Ok(serde_json::json!(report.map_err(PyValueError::new_err)?).to_string())
+}
+
 /// What was done to a store, the last first (JSON; see `xl_engine::store::journal_of`).
 #[pyfunction]
 fn store_journal(dir: &str, most: usize) -> PyResult<String> {
@@ -773,6 +791,7 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(store_tables, m)?)?;
     m.add_function(wrap_pyfunction!(store_to_excel, m)?)?;
     m.add_function(wrap_pyfunction!(store_journal, m)?)?;
+    m.add_function(wrap_pyfunction!(store_refresh, m)?)?;
     m.add_function(wrap_pyfunction!(store_versions, m)?)?;
     m.add_function(wrap_pyfunction!(store_mark, m)?)?;
     m.add_function(wrap_pyfunction!(store_restore, m)?)?;

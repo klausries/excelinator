@@ -100,8 +100,8 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("drop_column", Class::Change, "drop_column", "drop_column"),
     ("drop_table", Class::Change, "drop_table", "drop_table"),
     ("detach", Class::Change, "detach", "detach"),
-    ("refresh", Class::Change, "app_call", "- new data from a file: write() of its rows"),
-    ("refresh_preview", Class::Alone, "app_call", "- a preview: app_call"),
+    ("refresh", Class::Change, "refresh", "refresh"),
+    ("refresh_preview", Class::Read, "refresh_preview", "refresh_preview"),
     ("detach_preview", Class::Alone, "app_call", "- a preview: app_call"),
     ("undo", Class::Alone, "undo", "undo"),
     ("redo", Class::Alone, "app_call", "- redo: app_call"),
@@ -531,68 +531,45 @@ fn export(cfg: &Config, dir: &Path, args: &J) -> Result<J, String> {
     Ok(out)
 }
 
-/// The rows of a file in the tables of a store that are built like the file's: what the
-/// store has become since it was opened (formulas changed, names, types, tables made from
-/// others) stays, the data is the file's. An Excel file gives its tables (one of the same
-/// name, else the only one with the columns), a CSV file one table. Only what is typed
-/// in comes from the file; what is calculated is calculated here. Says for each table
-/// of the store what became of it.
-fn refresh(cfg: &Config, dir: &Path, file: &str, then: Option<&str>) -> Result<J, String> {
-    let bytes = std::fs::read(cfg.place(file)?).map_err(|e| format!("cannot read {file}: {e}"))?;
-    let mut found: Vec<(String, crate::engine::data::Frame)> = Vec::new();
-    if [".csv", ".tsv"].iter().any(|x| file.to_ascii_lowercase().ends_with(x)) {
-        let text = String::from_utf8(bytes).map_err(|_| xl_engine::said::said("not_utf8", &[file], format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)")))?;
-        found.push((String::new(), xl_engine::tables::from_csv(&text).map_err(|why| format!("{file}: {why}"))?));
-    } else {
-        let wb = xl_compat::read_any(bytes.clone()).map_err(|e| format!("{file}: {e}"))?;
-        let scratch = dir.join(".undo").join("file");
-        let _ = std::fs::remove_dir_all(&scratch);
-        let read = store::create(&scratch, &bytes, &wb, !xl_compat::is_xls(&bytes)).and_then(|_| {
-            let tables = store::tables(&scratch)?;
-            tables.iter().filter(|t| t["kind"] == "table").filter_map(|t| t["name"].as_str()).map(|n| Ok((n.to_string(), store::read_region(&scratch, n)?))).collect::<Result<Vec<_>, String>>()
-        });
-        let _ = std::fs::remove_dir_all(&scratch);
-        found = read?;
-    }
-    let (mut report, mut used) = (Vec::new(), Vec::new());
-    for t in store::tables(dir)?.iter().filter(|t| t["kind"] == "table" && t["derived"].is_null()) {
-        let name = t["name"].as_str().unwrap_or_default();
-        let typed: Vec<&str> = t["columns"].as_array().into_iter().flatten().filter(|c| c["logic"].is_null()).filter_map(|c| c["name"].as_str()).collect();
-        let lacks = |f: &crate::engine::data::Frame| typed.iter().filter(|c| f.column(c).is_none()).map(|c| c.to_string()).collect::<Vec<_>>();
-        let free = |k: &usize| !used.contains(k);
-        let alike: Vec<usize> = (0..found.len()).filter(free).filter(|k| lacks(&found[*k].1).is_empty()).collect();
-        let same = (0..found.len()).filter(free).find(|k| found[*k].0 == name);
-        // (A file with one table is meant as that table: what it lacks is said.)
-        let Some(k) = same.or(if alike.len() == 1 { Some(alike[0]) } else { None }).or(Some(0).filter(|k| found.len() == 1 && free(k))) else {
-            report.push(json!({ "name": name, "found": false }));
-            continue;
-        };
-        let (frame, missing) = (&found[k].1, lacks(&found[k].1));
-        if !missing.is_empty() {
-            report.push(json!({ "name": name, "found": true, "missing": missing }));
-            continue;
-        }
-        used.push(k);
-        let before = store::read_region(dir, name)?.height;
-        let columns = typed.iter().filter_map(|c| frame.column(c).cloned()).collect();
-        store::write_frame(dir, name, &crate::engine::data::Frame::new(frame.height, columns)?)?;
-        let more: Vec<&str> = frame.columns.iter().map(|c| c.name.as_str()).filter(|c| !t["columns"].as_array().into_iter().flatten().any(|o| o["name"] == *c)).collect();
-        report.push(json!({ "name": name, "found": true, "before": before, "after": frame.height, "more": more }));
-    }
-    if used.is_empty() {
-        let why: Vec<String> = report.iter().map(|r| match r["missing"].as_array() {
-            Some(m) => format!("{}: the file has no column {}", r["name"], m.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(", ")),
-            None => format!("{}: no table of the file has its columns", r["name"]),
-        }).collect();
-        return Err(xl_engine::said::said("not_alike", &[file, &why.join("; ")], format!("{file} is not built like this data ({})", why.join("; "))));
-    }
-    let mut out = follow(dir, then.or(Some("run")))?;
+/// The data of a file (or folder of files) built like the store's, in its tables (see
+/// `xl_engine::refresh`): `how` replace (the default), append, or upsert by `key`. What the
+/// store has become stays; only data comes from the file. `write` false: what it would do.
+fn refresh(cfg: &Config, dir: &Path, args: &J, then: Option<&str>, write: bool) -> Result<J, String> {
+    let file = text_arg(args, "file")?;
+    let key: Vec<String> = args["key"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).chain(args["key"].as_str().map(str::to_string)).collect();
+    let how = crate::engine::refresh::How::of(args["how"].as_str(), &key)?;
+    let found = crate::engine::refresh::read(&*crate::engine::backend(), &cfg.place(file)?)?;
+    let report = crate::engine::refresh::take(&*crate::engine::backend(), dir, &found, &how, args["values"] == true, write).map_err(|why| why.replacen("not_alike(|", &format!("not_alike({file}|"), 1).replacen(": the file is not built", &format!(": {file} is not built"), 1))?;
+    let mut out = match write {
+        true => follow(dir, then.or(Some("run")))?,
+        false => J::Null,
+    };
     if out.is_null() {
         out = json!({});
     }
     out["tables"] = json!(report);
     out["file"] = json!(file);
     Ok(out)
+}
+
+/// Whether rows added to tables of the workbook could change how it is built: something
+/// beside a table in its rows (rows that come in are whole rows, and tear apart what runs
+/// beside it). Then a preview tries it in a copy, as far as `run`.
+fn may_tear(dir: &Path, tables: &J) -> Result<bool, String> {
+    let grown: Vec<&str> = tables.as_array().into_iter().flatten().filter(|t| t["after"].as_u64() > t["before"].as_u64()).filter_map(|t| t["name"].as_str()).collect();
+    if grown.is_empty() {
+        return Ok(false);
+    }
+    let (model, wb) = (store::read_model(dir)?, workbook(dir)?);
+    for r in model["regions"].as_array().into_iter().flatten().filter(|r| r["name"].as_str().is_some_and(|n| grown.contains(&n))) {
+        let Some(area) = crate::engine::regions::area_of(&wb, r["sheet"].as_str().unwrap_or_default(), r["ref"].as_str().unwrap_or_default()) else { return Ok(true) };
+        let c = &wb.cells;
+        let beside = (0..c.len()).any(|i| c.sheet[i] == area.sheet && c.row[i] >= area.first_row && c.row[i] <= area.last_row && (c.col[i] < area.first_col || c.col[i] > area.last_col) && c.kind[i] != Kind::Blank);
+        if beside {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Something done with the store that `args` names, through the one door of the engine
@@ -686,7 +663,8 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let file = text_arg(args, "file")?;
             let (from, dir) = (cfg.place(file)?, cfg.place(&format!("{file}.store"))?);
             let bytes = std::fs::read(&from).map_err(|e| format!("cannot read {file}: {e}"))?;
-            let text = String::from_utf8(bytes).map_err(|_| xl_engine::said::said("not_utf8", &[file], format!("{file} is not written in UTF-8: save it as UTF-8 (in Excel: »CSV UTF-8«)")))?;
+            // (UTF-8, else Windows-1252, as Excel writes »CSV« here.)
+            let text = crate::engine::refresh::text_of(&bytes);
             let frame = xl_engine::tables::from_csv(&text).map_err(|why| format!("{file}: {why}"))?;
             // The name of the file as a name formulas can write.
             let stem = file.rsplit_once('.').map_or(file, |x| x.0);
@@ -951,11 +929,18 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         // The data of a file built alike, in place of the data here; and what that would do.
         "refresh" => {
             let (dir, file) = (dir()?, text_arg(args, "file")?);
-            change(&dir, &format!("data from {file}"), || refresh(cfg, &dir, file, then()))
+            change(&dir, &format!("data from {file}"), || refresh(cfg, &dir, args, then(), true))
         }
+        // What taking a file in would do: with a workbook tried in a copy, as far as `run`
+        // (which refuses what would not keep the workbook's build: a table grown into a
+        // row of totals below it); without one, worked out without writing.
         "refresh_preview" => {
-            let (dir, file) = (dir()?, text_arg(args, "file")?);
-            store::tried(&dir, |copy| refresh(cfg, copy, file, Some("nothing")))
+            let dir = dir()?;
+            let plain = refresh(cfg, &dir, args, Some("nothing"), false)?;
+            match alone(&dir).is_err() && may_tear(&dir, &plain["tables"])? {
+                false => Ok(plain),
+                true => store::tried(&dir, |copy| refresh(cfg, copy, args, Some("run"), true)),
+            }
         }
         "detach_preview" => {
             let dir = dir()?;

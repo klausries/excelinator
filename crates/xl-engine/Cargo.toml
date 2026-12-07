@@ -8,6 +8,7 @@ description = "The logic of moving Excel workbooks into a database application, 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 xl-cells = { version = "0.1.0", path = "../xl-cells" }
+xl-compat = { version = "0.1.0", path = "../xl-compat" }
 xl-formula = { version = "0.1.0", path = "../xl-formula" }
 xl-opc = { version = "0.1.0", path = "../xl-opc" }
 

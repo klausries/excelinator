@@ -47,6 +47,12 @@ abstract final class W {
   static const sortDown = 'Absteigend sortieren';
   static const unsort = 'Sortierung aufheben';
   static const unfilter = 'Filter aufheben';
+  static const cancel = 'Abbrechen';
+  static const takeIn = 'Übernehmen';
+  static const replaceAll = 'Alle Zeilen ersetzen';
+  static const appendBelow = 'Neue Zeilen unten anfügen';
+  static const matchRows = 'Zeilen abgleichen';
+  static const alsoValues = 'Auch Einzelwerte';
   static const saveVersion = 'Version speichern …';
   static const format = 'Format';
   static const otherFormat = 'Anderes Format …';
@@ -138,6 +144,7 @@ abstract final class W {
     'not_utf8': (a) => '${a.first} ist nicht als UTF-8 gespeichert: in Excel als »CSV UTF-8« speichern.',
     'by_address': (a) => 'Die Formel liest Zellen nach ihrer Adresse (${a.first}): Daten haben keine Zellen, nur Spalten und benannte Werte.',
     'regions_change': (a) => 'Nicht geändert: Mit diesen Daten wäre die Mappe anders gebaut (eine Tabelle stieße an das, was neben oder unter ihr steht). Die Tabelle anders lang machen oder in der Mappe Platz schaffen.',
+    'not_fitting': (a) => 'Die Datei passt nicht zu ${a.first}: Die Werte dort sind von anderer Art (Text statt Zahl, kein Datum …). Nichts wurde übernommen.',
     'may_not': (a) => '${a.first} darf Daten ändern, aber nicht die Datei als Ganzes: neu öffnen, ohne Mappe weiter, eine Version wiederherstellen. Das macht, wer sie verwaltet.',
     'may_only_read': (a) => '${a.first} darf hier nur lesen.',
     'version_name': (a) => '»${a.first}« kann kein Name einer Version sein: 1 bis 60 Zeichen, ohne / \\ : * ? " < > |.',

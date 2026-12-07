@@ -469,7 +469,7 @@ class Kept {
     if (path.endsWith(".new~")) return true;
     if (at < 0) return false;
     // (Scratch places of a call are never kept.)
-    return !history || ["try", "file"].includes(parts[at + 1]);
+    return !history || (parts[at + 1] ?? "").startsWith("try") || parts[at + 1] === "file";
   }
   /// Everything kept, into the files of the engine under `base`.
   async load(files, base) {

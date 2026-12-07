@@ -246,6 +246,19 @@ pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             xl_engine::store::remember(&dir(a, 0)?, a.str(1)?)?;
             J::Null
         }
+        "store_refresh" => {
+            let key: Vec<String> = a.arg(3).as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
+            let how = xl_engine::refresh::How::of(a.arg(2).as_str(), &key)?;
+            let file = crate::host::inbound(a.str(1)?);
+            let (values, write) = (a.flag(4, false), a.flag(5, false));
+            let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let report = if write {
+                changing(a, 6, &format!("data from {name}"), |d| xl_engine::refresh::into_store(&*b(), d, &file, &how, values))?
+            } else {
+                reading(a, |d| xl_engine::refresh::take(&*b(), d, &xl_engine::refresh::read(&*b(), &file)?, &how, values, false))?
+            };
+            json!(J::Array(report).to_string())
+        }
         "store_journal" => json!(reading(a, |d| Ok(json!(xl_engine::store::journal_of(d, a.arg(1).as_u64().unwrap_or(200) as usize)).to_string()))?),
         "store_versions" => json!(reading(a, |d| Ok(json!(xl_engine::store::versions(d)).to_string()))?),
         "store_mark" => {

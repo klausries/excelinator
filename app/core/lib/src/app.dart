@@ -112,6 +112,12 @@ class App {
   String? beside;
   Json? card;
 
+  /// A file being taken in (»Daten aktualisieren«): which, how, by which key, with the
+  /// single values or not; what it would do; why it cannot be.
+  ({String file, String how, List<String> key, bool values})? taking;
+  Json? takingSaid;
+  String? takingWhy;
+
   /// Who else looked at the store shown lately (the server says it, where it can).
   List<String> here = const [];
 
@@ -315,6 +321,11 @@ class App {
       final by = '${now['by'] ?? ''}';
       say('${by.isEmpty ? 'Von anderer Stelle' : by == 'Agent' ? 'Vom Agenten' : 'Von $by'} geändert: ${named(now['what'])}');
       await _show();
+      // A file being taken in: what it would do is worked out anew.
+      if (taking != null) {
+        say('Daten haben sich geändert: Vorschau neu.');
+        await _takingPreview();
+      }
     });
     await settled;
   }
@@ -348,6 +359,7 @@ class App {
       nav = null;
       picked.clear();
       pickedName = pickedOwn = at = part = wrong = pickedCell = null;
+      taking = null;
       sheetRows = 300;
       report = '';
       port = portPicked = polars = null;
@@ -476,7 +488,7 @@ class App {
     main: info == null
         ? (ws == null ? const [] : _startPage())
         : switch (place.level) {
-            Level.data => back != null && then != null ? _thenPage() : _dataPage(),
+            Level.data => taking != null ? _takingPage() : back != null && then != null ? _thenPage() : _dataPage(),
             Level.model => _modelPage(),
             Level.book => _bookPage(),
             Level.program => _programPage(),

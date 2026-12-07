@@ -1219,19 +1219,27 @@ void main() {
     await after(() => app.screen.act(W.toExcel).run!());
     await after(() => app.screen.act(W.undo).run!());
     expect(app.screen.grid.column('qty').first, '1');
-    // What was done here: a column is named anew in the model.
+    // Taken in on a page of its own: what it would do, by table, and then done.
     await after(() => app.screen.act(W.takeFrom('model.new.xlsx')).run!());
-    expect(host.asked.last, startsWith('Daten aus model.new.xlsx übernehmen? Sales: 4 → 4 Zeilen. Die Zeilen der Datei ersetzen die Daten hier; Formeln, Namen und alles andere'));
+    final row = () => app.screen.main.whereType<Listing>().single.rows.first.cells.whereType<Words>().map((w) => w.text).toList();
+    expect(row().take(3), ['Sales', '4', '4']);
+    expect(app.screen.parts.whereType<DataGrid>(), isEmpty, reason: 'the page, not the grid');
+    // Added below instead: 8 rows; matched by a key: 4 changed, none new.
+    await after(() => app.screen.act(W.appendBelow).run!());
+    expect(row().take(4), ['Sales', '4', '8', '4']);
+    await after(() => app.screen.act(W.matchRows).run!());
+    expect(row().take(6), ['Sales', '4', '4', '0', '1', '3']);
+    await after(() => app.screen.act(W.replaceAll).run!());
+    await after(() => app.screen.act(W.takeIn).run!());
     expect(app.messages.last.text, 'Daten aus model.new.xlsx übernommen. Sales: 4 → 4 Zeilen.');
     expect((app.screen.grid.column('qty').first, app.screen.grid.column('amount').first), ('10', '23,8'));
     await after(() => app.screen.act(W.history).run!());
     expect(app.screen.side.whereType<Act>().toList()[1].label, 'Daten aus model.new.xlsx');
-    // Not taken, when the person says no.
+    // Not taken, when the person cancels.
     await after(() => app.screen.act(W.undo).run!());
-    host.yes = false;
     await after(() => app.screen.act(W.takeFrom('model.new.xlsx')).run!());
+    await after(() => app.screen.act(W.cancel).run!());
     expect(app.screen.grid.column('qty').first, '1');
-    host.yes = true;
 
     // A file that is not built alike is refused in plain words. And the start offers it
     // for the file the data is from.
@@ -1239,11 +1247,13 @@ void main() {
     await after(() => app.screen.act(W.start).run!());
     await after(() => app.screen.act('model.xlsx').run!());
     await after(() => app.screen.act(W.takeFrom('other.csv')).run!());
-    expect(app.messages.last.text, 'other.csv ist nicht gebaut wie die Daten hier: für »Sales« fehlt ihr die Spalte »price«. Nichts wurde geändert.');
+    expect(app.screen.words, contains('other.csv ist nicht gebaut wie die Daten hier: für »Sales« fehlt ihr die Spalte »price«. Nichts wurde geändert.'));
+    expect(app.screen.act(W.takeIn).run, isNull);
+    await after(() => app.screen.act(W.cancel).run!());
     await after(() => app.screen.act(W.start).run!());
     File('${server.workspace.path}/model.new.xlsx').copySync('${server.workspace.path}/model.xlsx');
     await after(() => app.screen.act(W.refresh).run!());
-    expect(host.asked.last, startsWith('Daten aus model.xlsx übernehmen? Sales: 4 → 4 Zeilen.'));
+    await after(() => app.screen.act(W.takeIn).run!());
     expect((app.place.store, app.screen.grid.column('qty').first), ('model.xlsx.store', '10'));
   });
 

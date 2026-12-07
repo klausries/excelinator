@@ -38,8 +38,12 @@ pub(crate) fn tools(remote: bool) -> J {
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string", "description": "The column or cell." }, "logic": { "type": "string" } }, "required": ["store", "region", "name"] } },
         { "name": "detach", "description": "Let the data of a store go on without its workbook: the workbook leaves, the Parquet files with their notes are the document from then on. Every calculated column and cell keeps its formula, written with names; what has no translation keeps its values (`kept` says why). Afterwards set_logic takes formulas by names and calculates at once, and tables and columns can be made, named anew and taken away (new_table, add_column, rename_column, move_column, drop_column, rename_table, drop_table), and tables are made from other tables (derive_table: filtered, joined, grouped). The way back into the old form of the workbook ends here (undo brings it back).",
           "inputSchema": { "type": "object", "properties": { "store": store }, "required": ["store"] } },
-        { "name": "new_table", "description": "A new table with one empty row in data without a workbook (a store after detach, or a new name: the data set is made). Fill it with write_region or change_rows.",
-          "inputSchema": { "type": "object", "properties": { "store": store, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "dtype": { "type": "string", "description": "Int64, Float64, String, Boolean or Date." } }, "required": ["name"] } } }, "required": ["store", "name", "columns"] } },
+        { "name": "refresh", "description": "Take the data of a file built like the store's (next month's Excel file, a CSV as Excel writes it, a Parquet file, or a folder of such files) into its tables: what the store has become (formulas, names, types, analyses) stays. `how`: replace (the table's rows are the file's; the default), append (added below), upsert (matched by the columns of `key`: rows found replaced where they are, new ones added below, the rest stays). Every column of data is checked first; one that does not fit is named and nothing is taken. `values`: take single values too, each by its name. Call refresh_preview first to see what it would do.",
+          "inputSchema": { "type": "object", "properties": { "store": store, "file": { "type": "string" }, "how": { "type": "string", "enum": ["replace", "append", "upsert"] }, "key": { "type": "array", "items": { "type": "string" } }, "values": { "type": "boolean" } }, "required": ["store", "file"] } },
+        { "name": "refresh_preview", "description": "What refresh would do, without doing it: for each table rows before and after, new, changed, unchanged, only here, values that would be empty for their type. With a workbook it is tried in a copy as far as run, which says if the workbook would not keep its build.",
+          "inputSchema": { "type": "object", "properties": { "store": store, "file": { "type": "string" }, "how": { "type": "string", "enum": ["replace", "append", "upsert"] }, "key": { "type": "array", "items": { "type": "string" } }, "values": { "type": "boolean" } }, "required": ["store", "file"] } },
+        { "name": "new_table", "description": "A new table with one empty row in data without a workbook (a store after detach, or a new name: the data set is made), or with `text` the table of cells copied out of a spreadsheet or a CSV text. Fill it with write_region or change_rows.",
+          "inputSchema": { "type": "object", "properties": { "store": store, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "dtype": { "type": "string", "description": "Int64, Float64, String, Boolean or Date." } }, "required": ["name"] } }, "text": { "type": "string", "description": "Cells copied out of a spreadsheet (tabs between values) or a CSV text, the first line the names: the table they are (instead of `columns`)." } }, "required": ["store", "name"] } },
         { "name": "add_column", "description": "A new column in a table of data without a workbook: with `logic` a calculated one (a formula by names, as set_logic takes it), else an empty one of `dtype` for data.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string" }, "dtype": { "type": "string" }, "logic": { "type": "string" }, "at": { "type": "integer", "description": "The number of the column it is to be, from 0 (else the last)." } }, "required": ["store", "region", "name"] } },
         { "name": "rename_column", "description": "Another name for a column of data without a workbook; every formula that names it is written with the new one.",
@@ -229,7 +233,7 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
     let through = |op: &str, args: J| crate::api::call(cfg, op, &args).map(|v| v.to_string());
     match name {
         "change_rows" => through("patch", json!({ "store": args["store"], "region": args["region"], "patch": { "set": args["set"], "delete": args["delete"], "insert": args["insert"] }, "then": args["then"] })),
-        "recalculate" | "undo" | "detach" | "new_table" | "add_column" | "rename_column" | "move_column" | "drop_column" | "rename_table" | "drop_table" | "set_format" => through(name, args.clone()),
+        "recalculate" | "undo" | "detach" | "new_table" | "add_column" | "rename_column" | "move_column" | "drop_column" | "rename_table" | "drop_table" | "set_format" | "refresh" | "refresh_preview" => through(name, args.clone()),
         "list_versions" => through("versions", args.clone()),
         "save_version" => through("mark", args.clone()),
         "restore_version" => through("restore", args.clone()),
@@ -248,6 +252,13 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
                 return Ok(format!("No Excel files in the workspace.{how}"));
             }
             Ok(books.iter().map(|(n, has)| if *has { format!("{n} (store: {n}.store)") } else { n.clone() }).collect::<Vec<_>>().join("\n"))
+        }
+        // Data of a CSV, TSV or Parquet file: a folder of data with its table.
+        "open_workbook" if [".csv", ".tsv", ".parquet"].iter().any(|x| text_arg(args, "path").is_ok_and(|p| p.to_ascii_lowercase().ends_with(x))) => {
+            let arg = text_arg(args, "path")?;
+            let opened = crate::api::call(cfg, "open", &json!({ "file": arg, "by": args["by"].as_str().unwrap_or("Agent") }))?;
+            let dir = cfg.place(opened["store"].as_str().unwrap_or_default())?;
+            describe(cfg, &dir, None, 0, 0)
         }
         "open_workbook" => {
             let arg = text_arg(args, "path")?;

@@ -300,14 +300,19 @@ nicht dazu. Kann das Laufwerk Dateien weder teilen noch verknüpfen, ist jeder S
 dabei. Die Seite ohne Server legt Verlauf und Versionen mit den Daten im Browser ab (jeder Schritt eine ganze Kopie,
 Grenze 100 MB; ein Stand der Beispielmappe hat 28 KB), und kann sie etwas nicht ablegen, sagt sie es.
 
-**Neue Zahlen aus einer Datei.** Kommt jeden Monat eine neue Datei, die gebaut ist wie die Mappe, übernimmt
-»Daten aus … übernehmen …« (Menü »Excel«) ihre Zeilen in die Tabellen hier; am Start tut »Daten aktualisieren …«
-dasselbe mit der Datei, aus der die Daten stammen, wenn sie im Ordner ersetzt wurde. Formeln, Namen, Typen,
-Einzelwerte und alles andere, was hier geändert wurde, bleiben; aus der Datei kommt nur, was eingetippt ist, was
-berechnet ist, rechnet hier. Vorher steht, was geschieht (»Sales: 120 → 134 Zeilen«), und welche Tabellen und Spalten
-nicht übernommen werden. Eine Excel-Datei gibt ihre Tabellen (die gleichnamige, sonst die einzige mit den Spalten),
-eine CSV-Datei eine. Fehlt der Datei eine Spalte, wird nichts geändert und die Spalte genannt. »neu einlesen …«
-dagegen ersetzt alles durch den Inhalt der Datei.
+**Neue Zahlen aus einer Datei.** Kommt eine neue Datei, die gebaut ist wie die Mappe (die vom nächsten Monat, eine
+CSV, wie Excel sie schreibt, eine Parquet-Datei, oder ein Ordner solcher Dateien), öffnet »Daten aktualisieren …«
+(im Kopf, am Start, im Menü »Excel«) eine eigene Seite: »Alle Zeilen ersetzen«, »Neue Zeilen unten anfügen« oder
+»Zeilen abgleichen« (erkannt an einer Spalte: Zeilen, die es schon gibt, werden ersetzt, wo sie sind; neue kommen
+unten dazu; die übrigen bleiben), auf Wunsch »Auch Einzelwerte« (jeder nach seinem Namen). Darunter steht je
+Tabelle, was geschähe: vorher, nachher, neu, geändert, unverändert, nur hier, und wie viele Werte leer würden, weil sie
+nicht zum Typ der Spalte passen. Passt eine Spalte gar nicht (Text, wo Zahlen stehen), sagt die Seite welche, und
+»Übernehmen« bleibt aus. Mit Mappe wird die Vorschau in einer Kopie bis zum Rechnen versucht: Stößt die gewachsene
+Tabelle an etwas darunter, steht das schon dort. Formeln, Namen und alles andere, was hier geändert wurde, bleiben;
+Zeilen wandern beim Anfügen und Abgleichen nicht, Zeilen mit eigener Formel bleiben gültig. CSV liest die App mit `;`
+oder `,`, Dezimalkomma, Tausenderpunkt, Datum als 31.01.2026 und in UTF-8 oder Windows-1252. Agenten: `refresh` und
+`refresh_preview` mit `how`, `key`, `values`; Python: `Store.refresh(pfad, how=…, key=…)`; `open_workbook` nimmt
+auch CSV, TSV und Parquet, `new_table` auch kopierte Zellen (`text`).
 
 **Mehrere an denselben Daten.** Arbeiten mehrere an einem Ordner (zwei Browser an einem Server, die App und ein Agent,
 zwei Programme auf demselben Rechner), sieht jeder nach wenigen Sekunden, was der andere geändert hat, mit einer

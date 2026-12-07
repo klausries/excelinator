@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use xl_engine::store::Backend;
 
-pub use xl_engine::{apply, codegen, data, frame, lift, long, plans, port, regions, view};
+pub use xl_engine::{apply, codegen, data, frame, lift, long, plans, port, refresh, regions, view};
 
 /// Makes the backend of one call.
 pub type MakeBackend = fn() -> Box<dyn Backend>;

@@ -168,6 +168,9 @@ fn one(program: &str, rows: usize, per_row: bool) -> Vec<(String, String)> {
     std::thread::sleep(std::time::Duration::from_millis(1000));
     timed("page_while_run", &mut || http(&addr, "rows", &json!({ "store": s, "region": "Sales", "offset": rows / 3, "limit": 100 })));
     let _ = running.join();
+    // New data of a file as large as the table, added below: what it would do.
+    let file = http(&addr, "export", &json!({ "store": s, "what": "csv", "region": "Sales" }))["file"].as_str().unwrap_or_default().to_string();
+    timed("refresh_preview", &mut || http(&addr, "refresh_preview", &json!({ "store": s, "file": file, "how": "append" })));
     stop.store(true, Ordering::Relaxed);
     let _ = watch.join();
     out.push(("server_peak_mb".into(), format!("{}", peak.load(Ordering::Relaxed) / 1_000_000)));

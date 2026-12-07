@@ -188,6 +188,26 @@ class Store:
         workbook are as before it. Returns what was undone, or ``None``."""
         return self._did(engine("A store").store_undo(self.path, self._seen))
 
+    def refresh(self, path, how="replace", key=None, values=False):
+        """Take the data of a file built like the store's (next month's Excel file, a CSV as
+        Excel writes it, a Parquet file, or a folder of such files) into its tables; what
+        the store has become (formulas, names, types) stays. `how`: ``"replace"`` (the
+        table's rows are the file's), ``"append"`` (added below) or ``"upsert"`` (matched by
+        the columns of `key`: rows found replaced where they are, new ones added below, the
+        rest stays). `values`: single values too, by their names. A column that does not
+        fit raises ValueError and nothing is taken. Returns what it did, by table."""
+        keys = [key] if isinstance(key, str) else list(key or [])
+        report = engine("A store").store_refresh(self.path, os.fspath(path), how, keys, values, True, self._seen)
+        self._did()
+        return json.loads(report)
+
+    def refresh_preview(self, path, how="replace", key=None, values=False):
+        """What ``refresh`` would do, without doing it: by table rows before and after,
+        ``new``, ``changed``, ``same``, ``here`` (only in the store), ``lost`` (values that
+        would be empty for their type)."""
+        keys = [key] if isinstance(key, str) else list(key or [])
+        return json.loads(engine("A store").store_refresh(self.path, os.fspath(path), how, keys, values, False, self._seen))
+
     def journal(self, most=200):
         """What was done to the store, the last first: each a dict with ``version``,
         ``at`` (seconds since 1970), ``by``, ``what`` and ``kind`` (``change``, ``undo``,

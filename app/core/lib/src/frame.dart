@@ -150,27 +150,93 @@ extension _Frame on App {
   /// Takes the data of a file built like the store's into the store, after saying what
   /// that does.
   Future<void> _refresh(String store, String file) async {
-    String told(Json r) => [
-      for (final t in list(r['tables']))
-        if (t['after'] != null) '${t['name']}: ${t['before']} → ${t['after']} Zeilen',
-    ].join(', ');
-    try {
-      final would = await _api('refresh_preview', {'store': store, 'file': file});
-      final rest = [for (final t in list(would['tables'])) if (t['after'] == null) '»${t['name']}«'];
-      final more = [for (final t in list(would['tables'])) for (final c in (t['more'] as List?) ?? const []) '»$c«'];
-      final question = 'Daten aus $file übernehmen? ${told(would)}. Die Zeilen der Datei ersetzen die Daten hier; Formeln, Namen und alles andere, was hier geändert wurde, bleiben.'
-          '${rest.isEmpty ? '' : ' Unverändert ${rest.length == 1 ? 'bleibt' : 'bleiben'} ${rest.join(', ')} (in der Datei nicht gefunden).'}'
-          '${more.isEmpty ? '' : ' Nicht übernommen ${more.length == 1 ? 'wird die Spalte' : 'werden die Spalten'} ${more.join(', ')}, die es hier nicht gibt.'}'
-          ' »Rückgängig« holt den Stand von jetzt wieder.';
-      if (!await host.confirm(question)) return;
-      final r = await _api('refresh', {'store': store, 'file': file, ..._seenOf(store)});
-      say('Daten aus $file übernommen. ${told(r)}.');
-    } catch (e) {
-      say(refusal('$e'), error: true);
-    }
+    // (The page of taking it in goes to the store first: what it says is that store's.)
     home = false;
     back = then = null;
-    await _go(place.store == store ? place : Place(store));
+    if (place.store != store) await _go(Place(store));
+    taking = (file: file, how: 'replace', key: const <String>[], values: false);
+    await _takingPreview();
+  }
+
+  /// What taking the file in as chosen would do (anew: the choice, or the store, changed).
+  Future<void> _takingPreview() async {
+    final t = taking;
+    if (t == null) return;
+    try {
+      takingSaid = await _api('refresh_preview', {'store': place.store, 'file': t.file, 'how': t.how, 'key': t.key, 'values': t.values});
+      takingWhy = null;
+    } catch (e) {
+      takingSaid = null;
+      takingWhy = refusal('$e');
+    }
+    _changed();
+  }
+
+  /// Takes the file in as chosen, as one change.
+  Future<void> _takeIn() async {
+    final t = taking;
+    if (t == null) return;
+    final r = await _change('refresh', {'file': t.file, 'how': t.how, 'key': t.key, 'values': t.values}, (r) {
+      final told = [for (final x in list(r['tables'])) if (x['after'] != null) '${x['name']}: ${x['before']} → ${x['after']} Zeilen'].join(', ');
+      return 'Daten aus ${t.file} übernommen. $told.';
+    });
+    if (r != null) {
+      taking = null;
+      takingSaid = null;
+      await _show();
+    }
+  }
+
+  /// The page of taking a file in: how, what it would do by table, take it or not.
+  List<Part> _takingPage() {
+    final t = taking!;
+    final said = takingSaid;
+    void choose(({String file, String how, List<String> key, bool values}) to) => _do(() async {
+      taking = to;
+      await _takingPreview();
+    });
+    final first = tables.where((x) => x['kind'] == 'table' && x['derived'] == null).firstOrNull;
+    final keys = [for (final c in list(first?['columns'])) if (c['logic'] == null) c['name'] as String];
+    String gone(Json x) => t.how == 'replace' ? 'entfällt' : 'bleibt';
+    return [
+      Parts(Lay.bar, [Words('Daten aktualisieren aus ${t.file}', Tone.strong), const Gap(), Act(W.cancel, id: 'cancel.take', () => _do(() async {
+        taking = null;
+        takingSaid = null;
+        _changed();
+      }))]),
+      Parts(Lay.line, [
+        Act(W.replaceAll, id: 'how.replace', () => choose((file: t.file, how: 'replace', key: t.key, values: t.values)), on: t.how == 'replace', tip: 'Die Zeilen der Datei ersetzen die Zeilen hier'),
+        Act(W.appendBelow, id: 'how.append', () => choose((file: t.file, how: 'append', key: t.key, values: t.values)), on: t.how == 'append', tip: 'Die Zeilen der Datei kommen unter die Zeilen hier'),
+        Act(W.matchRows, id: 'how.upsert', () => choose((file: t.file, how: 'upsert', key: t.key.isEmpty && keys.isNotEmpty ? [keys.first] : t.key, values: t.values)), on: t.how == 'upsert', tip: 'Zeilen, die es hier schon gibt, werden ersetzt, wo sie sind; neue kommen unten dazu; die übrigen bleiben'),
+        if (t.how == 'upsert') Pick([for (final k in keys) (k, k)], t.key.firstOrNull, (k) => choose((file: t.file, how: 'upsert', key: [k], values: t.values)), hint: 'erkannt an …'),
+        Act(W.alsoValues, id: 'also.values', () => choose((file: t.file, how: t.how, key: t.key, values: !t.values)), on: t.values, tip: 'Auch die Einzelwerte der Datei übernehmen, jeden nach seinem Namen'),
+      ]),
+      if (takingWhy != null) Parts(Lay.bar, [Words(takingWhy!, Tone.warn)]),
+      if (said != null)
+        Listing(['Tabelle', 'vorher', 'nachher', 'neu', 'geändert', 'unverändert', 'nur hier', 'leer werdend'], [
+          for (final x in list(said['tables']))
+            ListRow([
+              Words('${x['name']}', Tone.strong),
+              if (x['found'] != true) ...[const Words('nicht in der Datei: bleibt, wie sie ist'), for (var k = 0; k < 6; k++) const Words('')]
+              else if (x['cells'] == true) ...[Words(list(x['changed']).isEmpty ? 'Einzelwerte: unverändert' : 'Einzelwerte: ${(x['changed'] as List).join(', ')}'), for (var k = 0; k < 6; k++) const Words('')]
+              else if (x['missing'] != null) ...[Words('der Datei fehlt ${(x['missing'] as List).join(', ')}', Tone.warn), for (var k = 0; k < 6; k++) const Words('')]
+              else ...[
+                Words('${x['before']}'),
+                Words('${x['after']}'),
+                Words('${x['new']}'),
+                Words('${x['changed']}'),
+                Words('${x['same']}'),
+                Words('${x['here']} (${gone(x)})'),
+                Words([for (final l in list(x['lost'])) '${l['column']}: ${l['empty']}'].join(', ')),
+              ],
+            ]),
+        ]),
+      Parts(Lay.bar, [
+        const Words('Formeln, Namen und alles andere, was hier geändert wurde, bleiben; »Rückgängig« holt den Stand von jetzt wieder.', Tone.hint),
+        const Gap(),
+        Act(W.takeIn, id: 'take.in', said == null ? null : () => _do(_takeIn)),
+      ]),
+    ];
   }
 
   /// A name no table of the store has yet: `Tabelle1`, `Tabelle2`, …

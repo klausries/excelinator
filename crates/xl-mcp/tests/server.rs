@@ -79,7 +79,7 @@ fn a_workbook_is_opened_changed_run_and_exported() {
     writeln!(c.child.stdin.as_mut().unwrap(), "{}", json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).unwrap();
     let tools = c.send("tools/list", json!({}));
     let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["open_workbook", "describe", "read_region", "change_rows", "write_region", "append_rows", "set_value", "add_sheet", "set_logic", "detach", "new_table", "add_column", "rename_column", "move_column", "rename_table", "derive_table", "drop_column", "drop_table", "list_versions", "save_version", "restore_version", "set_format", "rename_region", "run", "recalculate", "undo", "read_range", "verify", "export_workbook", "export_region", "polars_code", "export_port", "port_guide", "show_app", "app_call"]);
+    assert_eq!(names, vec!["open_workbook", "describe", "read_region", "change_rows", "write_region", "append_rows", "set_value", "add_sheet", "set_logic", "detach", "refresh", "refresh_preview", "new_table", "add_column", "rename_column", "move_column", "rename_table", "derive_table", "drop_column", "drop_table", "list_versions", "save_version", "restore_version", "set_format", "rename_region", "run", "recalculate", "undo", "read_range", "verify", "export_workbook", "export_region", "polars_code", "export_port", "port_guide", "show_app", "app_call"]);
     // The way to port a workbook, as a prompt for clients that offer prompts.
     assert_eq!(init["result"]["capabilities"]["prompts"], json!({}));
     let prompts = c.send("prompts/list", json!({}));

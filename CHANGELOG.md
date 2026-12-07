@@ -2,6 +2,14 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Taking new data in (»Daten aktualisieren …«, a page of its own): replace the rows, add
+  the file's below, or match them by a key (rows found replaced where they are, new
+  ones below, the rest stays); single values by name where asked for; a folder of files
+  built alike. Every column is checked first: values that would be empty are counted, a
+  column that does not fit is named and nothing is taken. With a workbook the preview is
+  tried in a copy as far as `run`. CSV as Excel writes it: points between thousands, dates
+  as 31.01.2026, Windows-1252. `xl_engine::refresh`; tools `refresh`, `refresh_preview`;
+  `Store.refresh`; `open_workbook` takes CSV, TSV, Parquet; `new_table` takes `text`.
 - Who may do what: `--access FILE` (key, name, role: read, change, manage); the server
   signs each change with the name of the key, a reader is refused every change (layout
   is not kept for one), »change« not what touches a store as a whole (open over it,

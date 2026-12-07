@@ -515,7 +515,7 @@ fn the_data_of_a_new_file_built_alike_comes_into_what_the_store_has_become() {
 
     // What it would do is seen first; the store stays as it is.
     let seen = app.call("refresh_preview", json!({ "store": s, "file": "report-02.xlsx" }));
-    assert_eq!(seen["tables"], json!([{ "name": "Orders", "found": true, "before": 3, "after": 4, "more": [] }]));
+    assert_eq!(seen["tables"], json!([{ "name": "Orders", "found": true, "before": 3, "after": 4, "new": 4, "changed": 0, "same": 0, "here": 3, "more": [], "lost": [] }]));
     assert_eq!(app.column(s, "Orders", "item"), vec![json!("a"), json!("b"), json!("c")]);
     // Then it is done: the rows are the file's, factor and formula are the store's.
     let done = app.call("refresh", json!({ "store": s, "file": "report-02.xlsx" }));
@@ -537,7 +537,7 @@ fn the_data_of_a_new_file_built_alike_comes_into_what_the_store_has_become() {
     app.call("detach", json!({ "store": s }));
     std::fs::write(app.dir.join("march.csv"), "item;qty;price;note\nx;2;3;new\ny;4;5;\n").unwrap();
     let done = app.call("refresh", json!({ "store": s, "file": "march.csv" }));
-    assert_eq!(done["tables"], json!([{ "name": "Orders", "found": true, "before": 3, "after": 2, "more": ["note"] }]));
+    assert_eq!(done["tables"], json!([{ "name": "Orders", "found": true, "before": 3, "after": 2, "new": 2, "changed": 0, "same": 0, "here": 3, "more": ["note"], "lost": [] }]));
     assert_eq!(app.column(s, "Orders", "amount"), vec![json!(13), json!(41)]);
     std::fs::write(app.dir.join("short.csv"), "item;qty\nx;2\n").unwrap();
     let (status, why) = app.ask("refresh", json!({ "store": s, "file": "short.csv" }));
@@ -1228,4 +1228,72 @@ fn many_read_while_some_write_nothing_is_lost_nothing_half_and_who_is_here_is_se
     assert_eq!(here("Ben"), ["Ben", "Anna"]);
     std::thread::sleep(std::time::Duration::from_millis(2500));
     assert_eq!(here("Ben"), ["Ben"]);
+}
+
+#[test]
+fn new_data_is_added_below_matched_by_a_key_checked_for_its_types_and_read_as_excel_writes_it() {
+    let app = App::start("take-in");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    let s = s.as_str();
+    app.call("run", json!({ "store": s }));
+    let items = |app: &App| app.column(s, "Orders", "item");
+
+    // Two orders more, added below: seen first (tried with the workbook, as far as its
+    // run), then done; the total below the table follows.
+    let mut next = Workbook::default();
+    sheet(&mut next, "Report", &["Orders", "item | qty | price | amount", "k | 5 | 1 | =B3*C3", "l | 6 | 1 | =B4*C4", "Total | - | - | =SUM(D3:D4)"]);
+    std::fs::write(app.dir.join("next.xlsx"), xl_cells::write_bytes(&next).unwrap()).unwrap();
+    let seen = app.call("refresh_preview", json!({ "store": s, "file": "next.xlsx", "how": "append" }));
+    assert_eq!((seen["tables"][0]["new"].as_u64(), seen["tables"][0]["after"].as_u64()), (Some(2), Some(5)));
+    assert_eq!(items(&app).len(), 3, "a preview changes nothing");
+    app.call("refresh", json!({ "store": s, "file": "next.xlsx", "how": "append" }));
+    assert_eq!(items(&app), [json!("a"), json!("b"), json!("c"), json!("k"), json!("l")]);
+    assert_eq!(app.value(s, "Orders totals", "Total"), json!(23));
+
+    // A column that does not fit is named, and nothing is taken; one where some values
+    // would be empty is said with how many.
+    std::fs::write(app.dir.join("bad.csv"), "item;qty;price\nx;viele;1\ny;manche;2\n").unwrap();
+    let (status, why) = app.ask("refresh", json!({ "store": s, "file": "bad.csv", "how": "append" }));
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("Orders[qty]: no value of the file is of type Int64"), "{why}");
+    assert_eq!(items(&app).len(), 5);
+    std::fs::write(app.dir.join("some.csv"), "item;qty;price\nx;7;1\ny;?;2\n").unwrap();
+    let seen = app.call("refresh_preview", json!({ "store": s, "file": "some.csv", "how": "append" }));
+    assert_eq!(seen["tables"][0]["lost"], json!([{ "column": "qty", "empty": 1 }]));
+
+    // Matched by a key: a row found is replaced where it is, a new one added below, the
+    // rest stays.
+    std::fs::write(app.dir.join("update.csv"), "item;qty;price\nb;9;2\nz;1;1\n").unwrap();
+    let done = app.call("refresh", json!({ "store": s, "file": "update.csv", "how": "upsert", "key": "item" }));
+    assert_eq!((done["tables"][0]["changed"].as_u64(), done["tables"][0]["new"].as_u64(), done["tables"][0]["here"].as_u64()), (Some(1), Some(1), Some(4)));
+    assert_eq!(items(&app), [json!("a"), json!("b"), json!("c"), json!("k"), json!("l"), json!("z")]);
+    assert_eq!(app.column(s, "Orders", "qty")[1], json!(9));
+
+    // As Excel writes CSV here: semicolons, a decimal comma, dates as 31.01.2026, points
+    // between thousands, Windows-1252; there and back.
+    app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "price", "value": 1234.5 }] }, "then": "run" }));
+    let file = app.call("export", json!({ "store": s, "what": "csv_excel", "region": "Orders" }))["file"].as_str().unwrap().to_string();
+    let before = app.rows(s, "Orders");
+    app.call("refresh", json!({ "store": s, "file": file }));
+    assert_eq!(app.rows(s, "Orders"), before);
+    let mut latin = b"item;qty;price\nM".to_vec();
+    latin.extend([0xFC]);
+    latin.extend(b"ller;1.234;2,5\n");
+    std::fs::write(app.dir.join("latin.csv"), latin).unwrap();
+    app.call("refresh", json!({ "store": s, "file": "latin.csv" }));
+    assert_eq!((items(&app), app.column(s, "Orders", "qty")), (vec![json!("Müller")], vec![json!(1234)]));
+
+    // Single values come where asked for, each by its name; a folder of files built alike
+    // is one file after the other.
+    let mut inputs = Workbook::default();
+    sheet(&mut inputs, "Rates", &["Factor | 3"]);
+    std::fs::write(app.dir.join("inputs.xlsx"), xl_cells::write_bytes(&inputs).unwrap()).unwrap();
+    std::fs::write(app.dir.join("only-orders.csv"), "item;qty;price\nq;1;1\n").unwrap();
+    app.call("refresh", json!({ "store": s, "file": "inputs.xlsx", "values": true }));
+    assert_eq!(app.value(s, "Rates", "Factor"), json!(3));
+    std::fs::create_dir_all(app.dir.join("march")).unwrap();
+    std::fs::write(app.dir.join("march/1.csv"), "item;qty;price\nm1;1;1\n").unwrap();
+    std::fs::write(app.dir.join("march/2.csv"), "item;qty;price\nm2;2;1\n").unwrap();
+    app.call("refresh", json!({ "store": s, "file": "march" }));
+    assert_eq!(items(&app), [json!("m1"), json!("m2")]);
 }

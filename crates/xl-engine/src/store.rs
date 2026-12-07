@@ -1370,7 +1370,10 @@ pub fn before(dir: &Path, back: usize) -> Option<PathBuf> {
 /// What `f` makes of a copy of the store, which is gone afterwards: the store stays as
 /// it is, whatever `f` does (the copy shares the files it does not change).
 pub fn tried<T>(dir: &Path, f: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
-    let copy = dir.join(UNDO).join("try");
+    // (A place of its own for each: tries may run beside each other, as readings do.)
+    static TRIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let copy = dir.join(UNDO).join(format!("try-{nanos}-{}", TRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = fs::remove_dir_all(&copy);
     io(copy_all(dir, &copy), "cannot keep a copy in", &copy)?;
     let out = f(&copy);

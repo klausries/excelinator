@@ -203,3 +203,20 @@ def test_versions_come_back_and_the_journal_says_what_was_done(tmp_path):
     store.undo()
     assert store.read("Sales")["qty"].to_list()[0] == 9
     assert store.journal(1)[0]["kind"] == "undo"
+
+
+def test_new_data_comes_in_below_or_matched_by_a_key(tmp_path):
+    store = xo.load_workbook(DATA / "model.xlsx").to_store(tmp_path / "model.store")
+    store.run()
+    (tmp_path / "more.csv").write_text("item;qty;price\nitem9;9;1\n", encoding="utf-8")
+    seen = store.refresh_preview(tmp_path / "more.csv", how="append")
+    assert (seen[0]["new"], seen[0]["after"]) == (1, 5)
+    store.refresh(tmp_path / "more.csv", how="append")
+    assert store.read("Sales")["item"].to_list()[-1] == "item9"
+    (tmp_path / "fix.csv").write_text("item;qty;price\nitem0;7;2\n", encoding="utf-8")
+    done = store.refresh(tmp_path / "fix.csv", how="upsert", key="item")
+    assert (done[0]["changed"], done[0]["new"]) == (1, 0)
+    assert store.read("Sales")["qty"].to_list()[0] == 7
+    (tmp_path / "bad.csv").write_text("item;qty;price\nx;viel;1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not_fitting"):
+        store.refresh(tmp_path / "bad.csv", how="append")
