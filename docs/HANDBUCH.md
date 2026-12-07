@@ -314,6 +314,14 @@ oder `,`, Dezimalkomma, Tausenderpunkt, Datum als 31.01.2026 und in UTF-8 oder W
 `refresh_preview` mit `how`, `key`, `values`; Python: `Store.refresh(pfad, how=…, key=…)`; `open_workbook` nimmt
 auch CSV, TSV und Parquet, `new_table` auch kopierte Zellen (`text`).
 
+**Woher die Daten kommen.** Der Speicher merkt sich je Tabelle, aus welcher Datei ihre Daten kamen (`sources.json`).
+Wird die Datei danach neu geschrieben, steht über den Daten »Bestellungen.xlsx wurde geändert · Daten aktualisieren …«.
+Schreibt ein anderes Programm die Parquet-Datei einer Tabelle, steht dort »Außerhalb der App geändert: »Bestellungen««
+mit »Änderung behalten« (ein Schritt »von außen« im Verlauf; »Rückgängig« geht zum Stand davor) und »Änderung
+verwerfen« (die Daten, wie die App sie zuletzt hatte). Verwerfen gibt es, wo der Speicher den Stand davor noch hat:
+bei Laufwerken, die Dateien klonen (APFS, Btrfs, XFS), oder wenn das andere Programm die Datei neu angelegt hat; hat
+es an Ort und Stelle in eine nur verknüpfte Datei geschrieben, ist der Stand davor verloren, und das steht dort.
+
 **Mehrere an denselben Daten.** Arbeiten mehrere an einem Ordner (zwei Browser an einem Server, die App und ein Agent,
 zwei Programme auf demselben Rechner), sieht jeder nach wenigen Sekunden, was der andere geändert hat, mit einer
 Meldung »Von Anna geändert: …«. Wer etwas ändert, bevor seine Anzeige den neuen Stand hat, wird abgewiesen

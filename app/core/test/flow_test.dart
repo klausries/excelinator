@@ -1221,7 +1221,7 @@ void main() {
     expect(app.screen.grid.column('qty').first, '1');
     // Taken in on a page of its own: what it would do, by table, and then done.
     await after(() => app.screen.act(W.takeFrom('model.new.xlsx')).run!());
-    final row = () => app.screen.main.whereType<Listing>().single.rows.first.cells.whereType<Words>().map((w) => w.text).toList();
+    List<String> row() => app.screen.main.whereType<Listing>().single.rows.first.cells.whereType<Words>().map((w) => w.text).toList();
     expect(row().take(3), ['Sales', '4', '4']);
     expect(app.screen.parts.whereType<DataGrid>(), isEmpty, reason: 'the page, not the grid');
     // Added below instead: 8 rows; matched by a key: 4 changed, none new.
@@ -1255,6 +1255,31 @@ void main() {
     await after(() => app.screen.act(W.refresh).run!());
     await after(() => app.screen.act(W.takeIn).run!());
     expect((app.place.store, app.screen.grid.column('qty').first), ('model.xlsx.store', '10'));
+  });
+
+  test('a newer file and data written from outside are said above the data, and taken or taken back', () async {
+    await open();
+    await after(() => app.screen.grid.at(0, 'qty').edit!('5'));
+    // The file the data came from is written anew.
+    final file = File('${server.workspace.path}/model.xlsx');
+    file.writeAsBytesSync([...file.readAsBytesSync()]);
+    file.setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+    await app.look();
+    expect(app.screen.words, contains('model.xlsx wurde geändert'));
+    expect(app.screen.has('refresh.newer'), isTrue);
+    // A table's file written anew by another program: kept or taken back.
+    final parquet = File('${server.workspace.path}/model.xlsx.store/data/Sales.parquet');
+    final mine = parquet.readAsBytesSync();
+    await after(() => app.screen.grid.at(0, 'qty').edit!('6'));
+    final theirs = parquet.readAsBytesSync();
+    File('${parquet.path}.x').writeAsBytesSync(mine);
+    File('${parquet.path}.x').renameSync(parquet.path);
+    expect(theirs, isNot(mine));
+    await app.look();
+    expect(app.screen.words, contains('Außerhalb der App geändert: »Sales«'));
+    await after(() => app.screen.act(W.discardOutside).run!());
+    expect(app.screen.grid.column('qty').first, '6');
+    expect(app.screen.words, isNot(contains('Außerhalb der App')));
   });
 
   test('every refusal the server has an id for has words of the app, with its arguments', () async {

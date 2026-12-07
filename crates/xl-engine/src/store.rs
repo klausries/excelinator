@@ -918,6 +918,8 @@ pub fn guarded<T>(dir: &Path, access: Access, by: &str, seen: Option<u64>, f: im
         for (kind, what) in done {
             write_journal(dir, kind, &what, by);
         }
+        // The state this program made: what another program writes is told from it.
+        keep_own(dir);
     }
     GUARDED.with(|g| g.borrow_mut().retain(|d| d != dir));
     drop(held);
@@ -1001,6 +1003,7 @@ pub fn opened<T>(dir: &Path, by: &str, what: &str, f: impl FnOnce(&Path) -> Resu
         return Err(format!("{} was made meanwhile by someone else: open it", dir.display()));
     }
     sign(dir, by);
+    keep_own(dir);
     out
 }
 
@@ -1230,6 +1233,150 @@ pub fn remember(dir: &Path, what: &str) -> Result<(), String> {
 }
 
 const JOURNAL: &str = "journal";
+
+const SOURCES: &str = "sources.json";
+
+/// That the data of tables (all: `None`) came from a file: its path, the time it was
+/// written and its size, to tell later that the file is newer (see [`newer`]).
+pub fn note_source(dir: &Path, tables: Option<&[String]>, file: &Path) {
+    let mut all: serde_json::Map<String, J> = fs::read_to_string(dir.join(SOURCES)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let names: Vec<String> = match tables {
+        Some(t) => t.to_vec(),
+        None => {
+            let model = read_model(dir).ok();
+            let mut n: Vec<String> = model.as_ref().and_then(|m| m["regions"].as_array().cloned()).unwrap_or_default().iter().filter_map(|r| r["name"].as_str().map(str::to_string)).collect();
+            if n.is_empty() {
+                n = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str().and_then(|f| f.strip_suffix(".parquet")).map(str::to_string)).collect();
+            }
+            n
+        }
+    };
+    let Ok(m) = fs::metadata(file) else { return };
+    let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    // (The file was looked at: whatever else came from it is as of now too.)
+    let same: Vec<String> = all.iter().filter(|(_, s)| s["file"].as_str() == Some(&*file.to_string_lossy())).map(|(n, _)| n.clone()).collect();
+    for name in names.into_iter().chain(same) {
+        all.insert(name, json!({ "file": file.to_string_lossy(), "at": at, "size": m.len() }));
+    }
+    let _ = put(&dir.join(SOURCES), serde_json::to_string_pretty(&J::Object(all)).unwrap_or_default());
+}
+
+/// The files the data of tables came from that were written since (a new month's file in
+/// the same place): `[{file, tables}]`.
+pub fn newer(dir: &Path) -> Vec<J> {
+    let all: serde_json::Map<String, J> = fs::read_to_string(dir.join(SOURCES)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for (table, s) in &all {
+        let Some(file) = s["file"].as_str() else { continue };
+        let Ok(m) = fs::metadata(file) else { continue };
+        let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        if Some(at) != s["at"].as_u64() || Some(m.len()) != s["size"].as_u64() {
+            match out.iter_mut().find(|(f, _)| f == file) {
+                Some((_, t)) => t.push(table.clone()),
+                None => out.push((file.to_string(), vec![table.clone()])),
+            }
+        }
+    }
+    out.into_iter().map(|(file, tables)| json!({ "file": file, "tables": tables })).collect()
+}
+
+const OWN: &str = "own";
+
+/// The store as this program left it, kept beside the history (clones or links of its
+/// files): what another program writes into its files is told from it, and taken back.
+/// Not where every state is a whole copy (there it would double the data).
+fn keep_own(dir: &Path) {
+    if copies(dir) || !dir.join(UNDO).is_dir() {
+        return;
+    }
+    let own = dir.join(UNDO).join(OWN);
+    let fresh = dir.join(UNDO).join("own.new~");
+    let _ = fs::remove_dir_all(&fresh);
+    if copy_all(dir, &fresh).is_err() {
+        let _ = fs::remove_dir_all(&fresh);
+        return;
+    }
+    let mut listed = String::new();
+    list_files(&fresh, &fresh, &mut listed);
+    let _ = fs::write(fresh.join(FILES), listed);
+    let _ = fs::remove_dir_all(&own);
+    let _ = fs::rename(&fresh, &own);
+    COPIED.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The Parquet files of the store as they are (name, size, time).
+fn parquet_now(dir: &Path) -> Vec<(String, String)> {
+    let mut listed = String::new();
+    list_files(dir, dir, &mut listed);
+    listed
+        .lines()
+        .filter(|l| l.split('\t').next().is_some_and(|r| r.ends_with(".parquet") && !r.starts_with(".undo")))
+        .filter_map(|l| l.split_once('\t').map(|(r, rest)| (r.to_string(), rest.to_string())))
+        .collect()
+}
+
+/// Parquet files another program wrote, added or took away since this program last
+/// changed the store: `{files: [...], discard: whether the state of before is still there
+/// to go back to}`; `None` if there are none (or the store keeps no state of its own yet).
+pub fn outside(dir: &Path) -> Option<J> {
+    let own = dir.join(UNDO).join(OWN);
+    let listed = fs::read_to_string(own.join(FILES)).ok()?;
+    let was: Vec<(String, String)> = listed.lines().filter(|l| l.split('\t').next().is_some_and(|r| r.ends_with(".parquet"))).filter_map(|l| l.split_once('\t').map(|(r, rest)| (r.to_string(), rest.to_string()))).collect();
+    let now = parquet_now(dir);
+    let mut files: Vec<String> = now.iter().filter(|n| !was.contains(n)).map(|n| n.0.clone()).collect();
+    files.extend(was.iter().filter(|w| !now.iter().any(|n| n.0 == w.0)).map(|w| w.0.clone()));
+    files.sort();
+    files.dedup();
+    if files.is_empty() {
+        return None;
+    }
+    Some(json!({ "files": files, "discard": intact(&own) }))
+}
+
+/// What another program wrote, kept: a step of the history (undo goes back to the state
+/// this program had left), and the store calculated with it.
+pub fn keep_outside(b: &dyn Backend, dir: &Path) -> Result<(), String> {
+    let own = dir.join(UNDO).join(OWN);
+    let stack = dir.join(UNDO);
+    let _ = fs::remove_dir_all(stack.join(REDO));
+    let to = stack.join(steps_in(&stack).last().map_or(0, |n| n + 1).to_string());
+    io(copy_all(&own, &to), "cannot keep a copy in", &to)?;
+    let _ = fs::remove_file(to.join(FILES));
+    let mut listed = String::new();
+    list_files(&to, &to, &mut listed);
+    let _ = fs::write(to.join(FILES), listed);
+    let _ = fs::write(to.join(".what"), "files from outside");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let _ = fs::write(to.join(".at"), now.to_string());
+    count_up(dir);
+    journal(dir, "outside", "files from outside");
+    if paths(dir).1.exists() {
+        mark_pending(dir);
+    } else {
+        crate::tables::recalculate(b, dir)?;
+    }
+    Ok(())
+}
+
+/// What another program wrote, taken back: the files as this program left them.
+pub fn discard_outside(dir: &Path) -> Result<(), String> {
+    let own = dir.join(UNDO).join(OWN);
+    let Some(changed) = outside(dir) else { return Ok(()) };
+    if changed["discard"] != true {
+        return Err(crate::said::said("lost_state", &[], "the state before cannot be brought back: another program wrote into the files in place, which changed the state kept with them"));
+    }
+    for rel in changed["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) {
+        let (from, to) = (own.join(rel), dir.join(rel));
+        if from.exists() {
+            io(fs::copy(&from, beside(&to)), "cannot bring back", &to)?;
+            io(fs::rename(beside(&to), &to), "cannot bring back", &to)?;
+        } else {
+            let _ = fs::remove_file(&to);
+        }
+    }
+    keep_own(dir);
+    Ok(())
+}
 
 /// A line of the journal of `dir` (see [`journal_of`]): at once where no call holds the
 /// store, else when the call is done (with who did it, and only if it did change it).

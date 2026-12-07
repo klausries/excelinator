@@ -27,6 +27,7 @@ pub const IDS: &[(&str, &[&str])] = &[
     ("no_version", &["name"]),
     ("may_not", &["who", "op"]),
     ("not_fitting", &["what"]),
+    ("lost_state", &[]),
     ("may_only_read", &["who", "op"]),
 ];
 

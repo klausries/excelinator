@@ -740,6 +740,7 @@ extension _Data on App {
     }
 
     return [
+      ..._sources(),
       ..._arrival(),
       Parts(Lay.bar, [
         Words(t['name'] as String, Tone.strong),
@@ -985,6 +986,30 @@ extension _Data on App {
   /// What became of the workbook, in a line above its data that stays until it is
   /// closed: how far its formulas run here, the way to the one that does not, and how
   /// to go on without the workbook.
+  /// Where the data came from and what happened to it outside the app: a file that is
+  /// newer now (to take in), files another program wrote (to keep or take back).
+  List<Part> _sources() {
+    final newer = list(info?['newer']);
+    final outside = info?['outside'] as Map?;
+    String table(Object? f) => '$f'.split('/').last.replaceFirst(RegExp(r'\.parquet$'), '');
+    return [
+      for (final n in newer)
+        Parts(Lay.bar, [
+          Words('${n['file']} wurde geändert', Tone.warn, 'Die Datei, aus der die Daten kommen, ist neuer als die Daten hier'),
+          Act(W.refresh, id: 'refresh.newer', () => _do(() => _refresh(place.store!, '${n['file']}'))),
+        ]),
+      if (outside != null)
+        Parts(Lay.bar, [
+          Words('Außerhalb der App geändert: ${[for (final f in (outside['files'] as List)) '»${table(f)}«'].join(', ')}', Tone.warn, 'Ein anderes Programm hat diese Daten geschrieben'),
+          Act(W.keepOutside, id: 'keep.outside', () => _do(() => _change('outside', {'keep': true}, (_) => 'Die Änderung von außen ist übernommen; »Rückgängig« nimmt sie zurück.'))),
+          if (outside['discard'] == true)
+            Act(W.discardOutside, id: 'discard.outside', () => _do(() => _change('outside', {'keep': false}, (_) => 'Die Änderung von außen ist verworfen: die Daten wie zuvor.')))
+          else
+            const Words('Der frühere Stand ist verloren: Das Programm hat an Ort und Stelle geschrieben.', Tone.soft),
+        ]),
+    ];
+  }
+
   List<Part> _arrival() {
     if (!hasBook || _kept('closed').contains(place.store)) return const [];
     final (polars, all, _) = _moved;

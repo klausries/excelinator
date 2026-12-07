@@ -307,6 +307,12 @@ class App {
       here = others;
       _changed();
     }
+    // A file newer than the data, files written from outside: said as soon as seen.
+    if (now['version'] == seen && (jsonEncode(now['newer']) != jsonEncode(info?['newer']) || jsonEncode(now['outside']) != jsonEncode(info?['outside'])) && busy == 0) {
+      _do(_show);
+      await settled;
+      return;
+    }
     if (now['version'] == seen || place.store != store || info?['version'] != seen || busy > 0) return;
     _do(() async {
       if (info?['version'] == now['version']) return;

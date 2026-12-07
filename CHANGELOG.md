@@ -2,6 +2,12 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Where the data came from: each table's source file is kept (`sources.json`); a newer
+  file is said above the data with »Daten aktualisieren …«. Parquet files another
+  program wrote are told from the store as the program left it (`.undo/own`, clones or
+  links) and said: kept as a step »from outside« (undo goes back), or taken back where
+  the state before is still there (not after an in-place write into a linked file:
+  then that is said). `state` and `tables` give `newer` and `outside`; call `outside`.
 - Taking new data in (»Daten aktualisieren …«, a page of its own): replace the rows, add
   the file's below, or match them by a key (rows found replaced where they are, new
   ones below, the rest stays); single values by name where asked for; a folder of files

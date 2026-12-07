@@ -106,6 +106,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("undo", Class::Alone, "undo", "undo"),
     ("redo", Class::Alone, "app_call", "- redo: app_call"),
     ("journal", Class::Read, "app_call", "journal"),
+    ("outside", Class::Alone, "app_call", "- files another program wrote: app_call"),
     ("ops", Class::Other, "app_call", "- the calls and what they do: app_call"),
     ("versions", Class::Read, "list_versions", "versions"),
     ("mark", Class::Alone, "save_version", "mark"),
@@ -540,6 +541,10 @@ fn refresh(cfg: &Config, dir: &Path, args: &J, then: Option<&str>, write: bool) 
     let how = crate::engine::refresh::How::of(args["how"].as_str(), &key)?;
     let found = crate::engine::refresh::read(&*crate::engine::backend(), &cfg.place(file)?)?;
     let report = crate::engine::refresh::take(&*crate::engine::backend(), dir, &found, &how, args["values"] == true, write).map_err(|why| why.replacen("not_alike(|", &format!("not_alike({file}|"), 1).replacen(": the file is not built", &format!(": {file} is not built"), 1))?;
+    if write {
+        let taken: Vec<String> = report.iter().filter(|t| t["after"].is_u64() || t["cells"] == true).filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
+        store::note_source(dir, Some(&taken), &cfg.place(file)?);
+    }
     let mut out = match write {
         true => follow(dir, then.or(Some("run")))?,
         false => J::Null,
@@ -550,6 +555,22 @@ fn refresh(cfg: &Config, dir: &Path, args: &J, then: Option<&str>, write: bool) 
     out["tables"] = json!(report);
     out["file"] = json!(file);
     Ok(out)
+}
+
+/// The files the store's data came from that are newer now, by their name in the
+/// workspace (where it has one).
+fn newer(cfg: &Config, dir: &Path) -> J {
+    json!(store::newer(dir)
+        .into_iter()
+        .map(|mut n| {
+            let path = PathBuf::from(n["file"].as_str().unwrap_or_default());
+            n["file"] = json!(match &cfg.workspace {
+                Some(w) => path.strip_prefix(w).map_or_else(|_| cfg.shown(&path), |p| p.to_string_lossy().into_owned()),
+                None => cfg.shown(&path),
+            });
+            n
+        })
+        .collect::<Vec<_>>())
 }
 
 /// Whether rows added to tables of the workbook could change how it is built: something
@@ -656,6 +677,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 std::fs::copy(&from, d.join(file)).map_err(|e| format!("cannot read {file}: {e}"))?;
                 tables::adopt(d)
             })?;
+            store::note_source(&dir, None, &from);
             Ok(json!({ "store": format!("{file}.store"), "text": format!("table {}", taken.join(", ")) }))
         }
         // A CSV file: a folder of data with its table, the columns typed as their values read.
@@ -674,12 +696,15 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             }
             let by = args["by"].as_str().map_or_else(store::user, str::to_string);
             store::opened(&dir, &by, &format!("open {file}"), |d| tables::new_table(d, &name, &frame))?;
+            store::note_source(&dir, None, &from);
             Ok(json!({ "store": format!("{file}.store"), "text": format!("table {name}: {} rows, {} columns", frame.height, frame.columns.len()) }))
         }
         "open" => {
             let by = args["by"].as_str().map_or_else(store::user, str::to_string);
             let text = crate::tools::call(cfg, "open_workbook", &json!({ "path": text_arg(args, "file")?, "by": by }))?;
-            Ok(json!({ "store": format!("{}.store", text_arg(args, "file")?), "text": text }))
+            let file = text_arg(args, "file")?;
+            store::note_source(&cfg.place(&format!("{file}.store"))?, None, &cfg.place(file)?);
+            Ok(json!({ "store": format!("{file}.store"), "text": text }))
         }
         "tables" => {
             let dir = dir()?;
@@ -700,6 +725,9 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 "copies": store::copies(&dir),
                 "versions": store::versions(&dir),
                 "journal": store::journal_of(&dir, 30),
+                // Files the data came from that are newer now; files another program wrote.
+                "newer": newer(cfg, &dir),
+                "outside": store::outside(&dir),
                 "views": views(&dir),
                 "layout": layout(&dir),
             }))
@@ -743,7 +771,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 Some("redo") => last["what"].as_str().map(|w| format!("redo of {w}")),
                 _ => last["what"].as_str().map(str::to_string),
             };
-            Ok(json!({ "version": store::version(&dir), "what": what, "by": last["by"], "at": last["at"], "kind": last["kind"], "here": here(&dir, args["by"].as_str()) }))
+            Ok(json!({ "version": store::version(&dir), "what": what, "by": last["by"], "at": last["at"], "kind": last["kind"], "here": here(&dir, args["by"].as_str()), "newer": newer(cfg, &dir), "outside": store::outside(&dir) }))
         }
         "step" => {
             let (dir, back) = (dir()?, args["back"].as_u64().unwrap_or(1) as usize);
@@ -973,6 +1001,16 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         // The calls there are, and what each does with its store (`read`, `change`, …).
         "ops" => Ok(json!({ "ops": OPS.iter().map(|o| json!({ "op": o.0, "class": format!("{:?}", o.1).to_lowercase() })).collect::<Vec<_>>() })),
+        // Files another program wrote into the store: kept (a step of the history) or
+        // taken back (`keep` false).
+        "outside" => {
+            let dir = dir()?;
+            match args["keep"].as_bool().unwrap_or(true) {
+                true => crate::engine::store::keep_outside(&*crate::engine::backend(), &dir)?,
+                false => store::discard_outside(&dir)?,
+            }
+            Ok(json!({ "outside": store::outside(&dir) }))
+        }
         // What was done to the store, the last first: change, undo, redo, restore, outside.
         "journal" => Ok(json!({ "journal": store::journal_of(&dir()?, args["most"].as_u64().unwrap_or(200) as usize) })),
         // Versions kept under a name, to come back to.

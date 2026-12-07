@@ -47,6 +47,8 @@ abstract final class W {
   static const sortDown = 'Absteigend sortieren';
   static const unsort = 'Sortierung aufheben';
   static const unfilter = 'Filter aufheben';
+  static const keepOutside = 'Änderung behalten';
+  static const discardOutside = 'Änderung verwerfen';
   static const cancel = 'Abbrechen';
   static const takeIn = 'Übernehmen';
   static const replaceAll = 'Alle Zeilen ersetzen';
@@ -145,6 +147,7 @@ abstract final class W {
     'by_address': (a) => 'Die Formel liest Zellen nach ihrer Adresse (${a.first}): Daten haben keine Zellen, nur Spalten und benannte Werte.',
     'regions_change': (a) => 'Nicht geändert: Mit diesen Daten wäre die Mappe anders gebaut (eine Tabelle stieße an das, was neben oder unter ihr steht). Die Tabelle anders lang machen oder in der Mappe Platz schaffen.',
     'not_fitting': (a) => 'Die Datei passt nicht zu ${a.first}: Die Werte dort sind von anderer Art (Text statt Zahl, kein Datum …). Nichts wurde übernommen.',
+    'lost_state': (a) => 'Der frühere Stand lässt sich nicht zurückholen: Ein anderes Programm hat an Ort und Stelle in die Dateien geschrieben.',
     'may_not': (a) => '${a.first} darf Daten ändern, aber nicht die Datei als Ganzes: neu öffnen, ohne Mappe weiter, eine Version wiederherstellen. Das macht, wer sie verwaltet.',
     'may_only_read': (a) => '${a.first} darf hier nur lesen.',
     'version_name': (a) => '»${a.first}« kann kein Name einer Version sein: 1 bis 60 Zeichen, ohne / \\ : * ? " < > |.',

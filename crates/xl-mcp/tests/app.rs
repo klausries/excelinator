@@ -1297,3 +1297,65 @@ fn new_data_is_added_below_matched_by_a_key_checked_for_its_types_and_read_as_ex
     app.call("refresh", json!({ "store": s, "file": "march" }));
     assert_eq!(items(&app), [json!("m1"), json!("m2")]);
 }
+
+#[test]
+fn a_newer_file_and_files_written_from_outside_are_said_and_taken_or_taken_back() {
+    for linked in [false, true] {
+        let dir = std::env::temp_dir().join(format!("xl-app-outside-{linked}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = App::at(dir, if linked { &[("XL_NO_CLONE", "1")] } else { &[] });
+        std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+        let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+        let s = s.as_str();
+        app.call("run", json!({ "store": s }));
+        let state = || app.call("state", json!({ "store": s }));
+        assert_eq!(state()["newer"], json!([]));
+
+        // The file the data came from is newer: said, and taken in it is not any more.
+        let mut next = report();
+        sheet(&mut next, "Extra", &["x | 1"]);
+        std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&next).unwrap()).unwrap();
+        assert_eq!(state()["newer"][0]["file"], "report.xlsx");
+        app.call("refresh", json!({ "store": s, "file": "report.xlsx" }));
+        assert_eq!(state()["newer"], json!([]));
+
+        // Another program writes the file of a table anew (beside it, then in its place).
+        app.call("detach", json!({ "store": s }));
+        let file = app.dir.join(s).join("data/Orders.parquet");
+        app.call("patch", json!({ "store": s, "region": "Orders", "patch": { "set": [{ "row": 0, "column": "qty", "value": 77 }] } }));
+        let theirs = std::fs::read(&file).unwrap();
+        app.call("undo", json!({ "store": s }));
+        assert_eq!(state()["outside"], J::Null);
+        let write_beside = || {
+            std::fs::write(file.with_extension("other"), &theirs).unwrap();
+            std::fs::rename(file.with_extension("other"), &file).unwrap();
+        };
+        write_beside();
+        assert_eq!(state()["outside"], json!({ "files": ["data/Orders.parquet"], "discard": true }));
+        // Taken back: the rows of before.
+        app.call("outside", json!({ "store": s, "keep": false }));
+        assert_eq!((app.column(s, "Orders", "qty")[0].clone(), state()["outside"].clone()), (json!(1), J::Null));
+        // Kept: a step of its own, which undo takes back.
+        write_beside();
+        app.call("outside", json!({ "store": s, "keep": true }));
+        assert_eq!(app.column(s, "Orders", "qty")[0], json!(77));
+        assert_eq!(app.call("journal", json!({ "store": s, "most": 1 }))["journal"][0]["kind"], "outside");
+        app.call("undo", json!({ "store": s }));
+        assert_eq!(app.column(s, "Orders", "qty")[0], json!(1));
+
+        // Written into in place where the state kept is a link to the same file: kept, or
+        // nothing; the state of before is lost (and so said).
+        if linked {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().write(true).truncate(true).open(&file).unwrap();
+            f.write_all(&theirs).unwrap();
+            drop(f);
+            assert_eq!(state()["outside"]["discard"], false);
+            let (status, why) = app.ask("outside", json!({ "store": s, "keep": false }));
+            assert!(status == 400 && why["error"].as_str().unwrap().starts_with("lost_state()"), "{why}");
+            app.call("outside", json!({ "store": s, "keep": true }));
+            assert_eq!(state()["outside"], J::Null);
+        }
+    }
+}
