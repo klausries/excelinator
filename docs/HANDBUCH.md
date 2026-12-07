@@ -248,8 +248,9 @@ setzt für jeden Bezug den Bereich ein, für den er steht. In der Datei bleiben 
 
 **Wenn ein Plan nicht hält.** Manche Formeln rechnen hier nur für die meisten Werte genau wie Excel: SUMMEWENN mit
 einem Kriterium, das einen Platzhalter (`*`, `?`) oder einen Vergleich (`>10`) enthält, ein Suchwert mit Platzhalter.
-Trifft die Neuberechnung auf so einen Wert, rechnet sie die Spalte nicht und lässt ihre Werte; die Spalte zeigt
-»nicht berechnet« (mit Mappe: »rechnet über die Excel-Mappe«) und im Hinweis Grund und Zeile. Das steht neben den
+Trifft die Neuberechnung auf so einen Wert, behalten genau diese Zeilen ihre Werte (mit Mappe die von Excel), alle
+anderen werden gerechnet; die Spalte zeigt »1 Zeile rechnet über die Excel-Mappe« (ohne Mappe: »1 Zeile nicht
+berechnet«) und im Hinweis Grund und Zeile. Ein Einzelwert, für den der Plan nicht gilt, wird nicht gerechnet. Das steht neben den
 Notizen (`held.json`) und gilt auch, wenn die Daten neu gelesen werden, bis die Spalte wieder rechnet.
 
 **Was sofort rechnet.** Wie weit eine Mappe ohne Excel rechnet, sagt überall derselbe Satz: »3 von 4 Formeln rechnen

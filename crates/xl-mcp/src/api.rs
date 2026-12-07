@@ -153,6 +153,8 @@ fn recalculated(r: &crate::engine::plans::Recalculation) -> J {
         "done": r.done.len(),
         "kept": r.kept.iter().map(|(region, name, formula, why)| json!({ "region": region, "name": name, "formula": formula, "why": why })).collect::<Vec<_>>(),
         "from_kept": r.from_kept.len(),
+        // Calculated but for some rows, which keep their values.
+        "partly": r.partly.iter().map(|(region, name, rows, why)| json!({ "region": region, "name": name, "rows": rows, "why": why })).collect::<Vec<_>>(),
     })
 }
 

@@ -820,7 +820,7 @@ extension _Data on App {
                 calc: logic,
                 ground: !logic ? Ground.plain : c['state'] == 'kept' ? Ground.kept : Ground.calc,
                 tip: logic
-                    ? '= ${de(c['logic'])}${c['why'] != null ? '\n${byNames ? 'Nicht berechnet' : 'Rechnet über die Excel-Mappe'}: ${reasonShown(c['why'])}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
+                    ? '= ${de(c['logic'])}${c['why'] != null ? '\n${byNames ? 'Nicht berechnet' : 'Rechnet über die Excel-Mappe'}: ${reasonShown(c['why'])}' : ''}${c['held_rows'] != null ? '\n${heldRows(c['held_rows'] as int, byNames)}: ${reasonShown(c['held_why'])}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
                     : c['derived'] != true
                     // (The type as Polars names it, one step deeper.)
                     ? '${typeWords(typeOf(c)).isEmpty ? 'Daten' : 'Daten · ${typeWords(typeOf(c))}'}${'${typeOf(c) ?? ''}'.isEmpty || typeOf(c) == 'Null' ? '' : '\nIn Polars: ${typeOf(c)}'}'
@@ -1113,6 +1113,8 @@ extension _Data on App {
           // plainly; only what waits for it (data changed since) is a warning.
           if (meta['state'] == 'kept')
             Words(byNames ? W.notCalculated : info?['pending'] == true ? W.waitsForBook : W.runsInBook, byNames || info?['pending'] == true ? Tone.badgeWarn : Tone.soft, reasonShown(meta['why']))
+          else if (logic != null && meta['held_rows'] != null)
+            Words(heldRows(meta['held_rows'] as int, byNames), Tone.badgeWarn, reasonShown(meta['held_why']))
           else if (logic != null)
             const Words(W.runsHere, Tone.badgeOk, 'Wird aus den Daten allein berechnet, ohne die Mappe, mit demselben Ergebnis'),
           if (logic != null && hasBook)

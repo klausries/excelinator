@@ -62,6 +62,12 @@ fn workbook(rows: usize, per_row: bool) -> Workbook {
         c.push(1, r, 1, Value::Number(1.0 + k as f64 / 10.0), None, 0);
         c.push(1, r, 2, Value::Blank, Some(format!("SUMIF(Sales!$B$2:$B${last},A{},Sales!$F$2:$F${last})", r + 1)), 0);
     }
+    // A criterion with a wildcard (stage 26): the plan holds for every row but this one,
+    // which keeps the workbook's value.
+    let r = REGIONS.len() as u32 + 1;
+    c.push(1, r, 0, Value::Text("N*".into()), None, 0);
+    c.push(1, r, 1, Value::Number(1.0), None, 0);
+    c.push(1, r, 2, Value::Blank, Some(format!("SUMIF(Sales!$B$2:$B${last},A{},Sales!$F$2:$F${last})", r + 1)), 0);
     wb
 }
 

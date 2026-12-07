@@ -589,11 +589,12 @@ fn what_looks_something_up_calculates_from_the_data_as_long_as_it_agrees_with_th
     app.call("run", json!({ "store": s }));
     assert_eq!(now(&app), quick);
     assert_eq!(states(&app).iter().filter(|(_, state)| state == "kept").count(), 1);
-    // A key that Excel reads as a pattern is not what the plan holds for: the column is not
-    // calculated then, and why is said (the workbook's own calculation says the same).
+    // A key that Excel reads as a pattern is not what the plan holds for: that row keeps its
+    // value, the others are calculated, and why is said (the workbook's own calculation
+    // says the same).
     let done = app.call("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 0, "column": "product", "value": "b*" }] } }));
-    let kept = done["then"]["recalculate"]["kept"].as_array().unwrap();
-    assert!(kept.iter().any(|k| k["name"] == "list" && k["why"].as_str().unwrap().starts_with("wildcard in a lookup key (row 1")), "{done}");
+    let partly = done["then"]["recalculate"]["partly"].as_array().unwrap();
+    assert!(partly.iter().any(|k| k["name"] == "list" && k["rows"] == 1 && k["why"].as_str().unwrap().starts_with("wildcard in a lookup key (row 1")), "{done}");
     let ran = app.call("run", json!({ "store": s }));
     assert!(ran["run"]["uncomputed"].as_array().unwrap().iter().any(|u| u["cell"] == "Sales!D2" && u["why"].as_str().unwrap().contains("wildcard")), "{ran}");
 }
@@ -1378,10 +1379,12 @@ fn a_plan_that_did_not_hold_is_said_at_its_column_also_after_the_store_is_read_a
         app.call("new_table", json!({ "store": s, "name": "Items", "text": "item\na\nb\n" }));
         app.call("add_column", json!({ "store": s, "region": "Items", "name": "total", "logic": "SUMIF(Sales[item], item, Sales[n])" }));
         assert_eq!((total(&app)["state"].clone(), app.column(s, "Items", "total")), (json!("calculated"), vec![json!(1), json!(2)]));
-        // A criterion with a wildcard: the plan is not right for it, and says so.
-        app.call("patch", json!({ "store": s, "region": "Items", "patch": { "set": [{ "row": 0, "column": "item", "value": "a*" }] } }));
+        // A criterion with a wildcard: the plan is not right for that row, which keeps its
+        // value; the others are calculated, and the column says so.
+        app.call("patch", json!({ "store": s, "region": "Items", "patch": { "set": [{ "row": 0, "column": "item", "value": "a*" }, { "row": 1, "column": "item", "value": "ab" }] } }));
         let t = total(&app);
-        assert!(t["state"] == "kept" && t["why"].as_str().unwrap().contains("wildcard"), "{t}");
+        assert!(t["state"] == "calculated" && t["held_rows"] == 1 && t["held_why"].as_str().unwrap().contains("wildcard"), "{t}");
+        assert_eq!(app.column(s, "Items", "total"), vec![json!(1), json!(4)]);
         // (The folder stays for the next server: this one leaves another behind it.)
         let mut app = app;
         app.dir = std::env::temp_dir().join("xl-app-held-none");
@@ -1389,7 +1392,7 @@ fn a_plan_that_did_not_hold_is_said_at_its_column_also_after_the_store_is_read_a
     // Read anew by another server: still said.
     let app = App::at(dir, &[]);
     let t = total(&app);
-    assert!(t["state"] == "kept" && t["why"].as_str().unwrap().contains("wildcard"), "{t}");
+    assert!(t["held_rows"] == 1 && t["held_why"].as_str().unwrap().contains("wildcard"), "{t}");
     app.call("patch", json!({ "store": s, "region": "Items", "patch": { "set": [{ "row": 0, "column": "item", "value": "a" }] } }));
-    assert_eq!(total(&app)["state"], "calculated");
+    assert_eq!((total(&app)["state"].clone(), total(&app)["held_rows"].clone()), (json!("calculated"), J::Null));
 }

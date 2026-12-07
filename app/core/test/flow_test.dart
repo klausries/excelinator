@@ -1290,11 +1290,12 @@ void main() {
     await app.backend.call('new_table', {'store': 'Laden', 'name': 'Artikel', 'text': 'item\na*\nb\n'});
     await app.backend.call('add_column', {'store': 'Laden', 'region': 'Artikel', 'name': 'summe', 'logic': 'SUMIF(Verkauf[item], item, Verkauf[n])'});
     await after(() => app.go(const Place('Laden', Level.data, 'Artikel')));
+    // (Only the row with the wildcard is left as it was; the other is calculated.)
     final col = app.screen.grid.cols.firstWhere((c) => c.name == 'summe');
-    expect(col.ground, Ground.kept);
-    expect(col.tip, contains('Nicht berechnet: ein Suchkriterium mit Platzhalter'));
+    expect(col.tip, contains('1 Zeile nicht berechnet: ein Suchkriterium mit Platzhalter'));
+    expect(app.screen.grid.column('summe').last, '2');
     await after(() => app.screen.grid.at(1, 'summe').tap!());
-    expect(app.screen.parts.whereType<Words>().firstWhere((w) => w.text == W.notCalculated).tip, contains('Suchkriterium mit Platzhalter'));
+    expect(app.screen.parts.whereType<Words>().firstWhere((w) => w.text == '1 Zeile nicht berechnet').tip, contains('Suchkriterium mit Platzhalter'));
   });
 
   test('every refusal the server has an id for has words of the app, with its arguments', () async {

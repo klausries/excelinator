@@ -842,6 +842,9 @@ pub struct Recalculation {
     /// what it reads): (region, column or cell, what was left). Such a value is that of
     /// the workbook only if what was left would not have changed.
     pub from_kept: Vec<(String, String, String)>,
+    /// Calculated, but for some rows the plan is not right for (a wildcard in a key of
+    /// theirs): they keep their values. (region, column, how many rows, why).
+    pub partly: Vec<(String, String, usize, String)>,
 }
 
 /// The data of the regions while their notes are run.
@@ -1195,6 +1198,7 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
     }
     let mut world = World { names: names.clone(), single, frames, fresh: HashMap::new(), date1904: notes.iter().any(|n| n["date1904"] == true) };
     let mut report = Recalculation::default();
+    let mut partly: Vec<(String, String, usize, String)> = Vec::new();
     // In the order of dependence, round by round: what reads nothing that is still to
     // come. What is left over at the end reads itself in a circle.
     let place: HashMap<&Key, usize> = items.iter().enumerate().map(|(i, item)| (&item.key, i)).collect();
@@ -1274,14 +1278,26 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
             if let Some(mapped) = &item.mapped {
                 let outcome = outs.remove(&i).unwrap_or_else(|| Err("not calculated".into())).and_then(|out| {
                     let m = mapped.as_ref().map_err(Clone::clone)?;
-                    // Rows the plan does not hold for: the column is not calculated, and why is said.
+                    // Rows the plan does not hold for keep the values they have (the workbook's,
+                    // where there is one); the others are calculated. A single value it
+                    // does not hold for is not calculated.
+                    let mut held: Vec<usize> = Vec::new();
+                    let mut held_why = String::new();
                     for (g, why) in m.guards.iter().enumerate() {
                         let Some(marks) = out.column(&format!("_g{g}")) else { continue };
                         let rows: Vec<usize> = (0..out.height).filter(|k| marks.bool(*k).unwrap_or(false)).collect();
                         if let Some(first) = rows.first() {
-                            return Err(format!("{why} (row {} and {} more)", first + 1, rows.len() - 1));
+                            if is_single {
+                                return Err(format!("{why} (row {} and {} more)", first + 1, rows.len() - 1));
+                            }
+                            if held_why.is_empty() {
+                                held_why = why.clone();
+                            }
+                            held.extend(rows);
                         }
                     }
+                    held.sort_unstable();
+                    held.dedup();
                     let data = result_data(&out, m.is_bool, item.dtype.as_deref().filter(|_| !is_single), world.date1904)?;
                     if is_single {
                         world.fresh.insert(item.key.clone(), value_at(&data, 0, world.date1904));
@@ -1292,9 +1308,23 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
                     if data.len() != frame.height {
                         return Err(format!("the plan gave {} values for {} rows", data.len(), frame.height));
                     }
+                    let mut data = data;
+                    if !held.is_empty() {
+                        if let Some(before) = frame.column(&name).map(|c| c.data.clone()) {
+                            for &k in &held {
+                                put(&mut data, k, &before, k);
+                            }
+                        }
+                    }
                     match frame.columns.iter_mut().find(|c| c.name == name) {
                         Some(c) => c.data = data,
                         None => frame.columns.push(Column::new(name.clone(), data)),
+                    }
+                    if !held.is_empty() {
+                        for &k in &held {
+                            kept.row(&item.key, k, format!("{whole}, row {}", k + 1));
+                        }
+                        partly.push((region.clone(), name.clone(), held.len(), format!("{held_why} (row {} and {} more)", held[0] + 1, held.len() - 1)));
                     }
                     Ok(())
                 });
@@ -1409,6 +1439,7 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
     for (_, item) in items.iter().enumerate().filter(|(i, _)| waiting[*i] > 0) {
         report.kept.push((names[item.key.0].clone(), item.key.1.clone(), item.formula.clone(), "on a circular reference".into()));
     }
+    report.partly = partly;
     Ok(report)
 }
 

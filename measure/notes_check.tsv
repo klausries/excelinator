@@ -3,13 +3,13 @@ workbooks	524
 left_out	174
 cells	98880
 exception_cells	1184
-done	82688
+done	82693
 same	74554
 different	0
 stale_same	1822
 stale_different	343
-no_reference	5969
-kept	16192
+no_reference	5974
+kept	16187
 from_kept	5880
 why	7529	it depends on the value of a cell
 why	1725	function INDGENCOST
@@ -105,7 +105,6 @@ why	5	function BIN2DEC
 why	5	function REPLACE
 why	5	function _XLFN.TEXTJOIN
 why	5	reference to another workbook that is not kept in the file
-why	5	wildcard in a lookup key (row 1 and 4 more)
 why	4	SUBTOTAL that leaves out hidden rows
 why	4	data held a number and holds none now
 why	4	function CODE

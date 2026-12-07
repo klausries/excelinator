@@ -1258,6 +1258,10 @@ pub(crate) fn note_held(dir: &Path, report: &crate::plans::Recalculation, files:
     for (region, name) in &report.done {
         all.remove(&format!("{region}\t{name}"));
     }
+    // Calculated but for some rows, which keep their values.
+    for (region, name, rows, why) in &report.partly {
+        all.insert(format!("{region}\t{name}"), json!({ "rows": rows, "why": why }));
+    }
     if all.is_empty() {
         let _ = fs::remove_file(dir.join(HELD));
     } else {
@@ -1649,10 +1653,18 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
                 .flatten()
                 .map(|c| {
                     let mut o = item(c);
-                    if let Some(why) = c["name"].as_str().and_then(|n| held.get(&format!("{region}\t{n}"))) {
-                        o["state"] = json!("kept");
-                        o["why"] = why.clone();
-                        o["held"] = json!(true);
+                    match c["name"].as_str().and_then(|n| held.get(&format!("{region}\t{n}"))) {
+                        // Some rows only: they keep their values (the workbook calculates them).
+                        Some(J::Object(part)) => {
+                            o["held_rows"] = part["rows"].clone();
+                            o["held_why"] = part["why"].clone();
+                        }
+                        Some(why) => {
+                            o["state"] = json!("kept");
+                            o["why"] = why.clone();
+                            o["held"] = json!(true);
+                        }
+                        None => {}
                     }
                     o
                 })

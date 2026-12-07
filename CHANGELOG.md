@@ -2,6 +2,10 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- A wildcard in a criterion or lookup key no longer leaves the whole column: the rows the
+  plan is not right for keep their values (the workbook's), the others are calculated,
+  and the column says »n Zeilen rechnen über die Excel-Mappe« (data alone: »nicht
+  berechnet«); `held.json` keeps it with the number of rows.
 - References to Excel tables in cell formulas (`Orders[amount]`,
   `Umsätze_2024[[#This Row],[qty]]`, `Sales.Q1[#Data]`, `[#Totals]`) are calculated and
   translated into plans: a working copy of the workbook has them as the ranges they

@@ -597,3 +597,7 @@ String megabytes(num bytes) => bytes < 1e6
     : bytes < 1e9
     ? '${(bytes / 1e6).round()} MB'
     : '${germanNumber((bytes / 1e8).round() / 10)} GB';
+
+/// Rows of a calculated column the plan is not right for, which keep their values: said
+/// as the column's state (`byNames`: data alone, where nothing else calculates them).
+String heldRows(int n, bool byNames) => byNames ? '${n == 1 ? '1 Zeile' : '$n Zeilen'} nicht berechnet' : '${n == 1 ? '1 Zeile rechnet' : '$n Zeilen rechnen'} über die Excel-Mappe';
