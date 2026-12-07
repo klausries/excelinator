@@ -172,6 +172,9 @@ void main() {
     await after(() => app.start());
     await after(() => app.screen.grid.cell(0, 1).edit!('= n*2'));
     expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    // (A row of a page that may still be on its way: asked for, then there.)
+    app.screen.grid.cell(299, 1);
+    await app.settled;
     expect(app.screen.grid.cell(299, 1).text, '598');
     expect(app.screen.grid.cell(0, 1).raw, '= n*2');
     expect(app.screen.grid.cell(999, 1).text, '');
