@@ -811,6 +811,10 @@ fn patience() -> std::time::Duration {
 const LOCK: &str = ".lock";
 /// Who holds the store alone, and since when (beside the lock, which may not be read).
 const HOLDER: &str = ".holder";
+/// The door before the lock: a call that will change the store holds it while it waits,
+/// and a reading passes through it first. So readings that follow each other closely do
+/// not keep a change waiting for ever (they wait for it instead, a moment each).
+const DOOR: &str = ".door";
 
 /// Hold `dir` for a call (see [`Held`]). Who holds it alone says so in the lock file;
 /// a call that waits longer than [`patience`] is told who.
@@ -836,8 +840,27 @@ pub fn hold(dir: &Path, access: Access, by: &str) -> Result<Held, String> {
             };
         };
         let start = std::time::Instant::now();
+        // Through the door first: held by who changes until the store is his, passed by
+        // who reads (where there is no door, nobody of ours waits to change the store).
+        let door = match alone {
+            true => fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(undo.join(DOOR)).ok(),
+            false => fs::File::open(undo.join(DOOR)).ok(),
+        };
+        let mut through = door.is_none();
         loop {
-            let got = if alone { file.try_lock() } else { file.try_lock_shared() };
+            let got = match (&door, through) {
+                (Some(d), false) => match if alone { d.try_lock() } else { d.try_lock_shared() } {
+                    Ok(()) => {
+                        through = true;
+                        if !alone {
+                            let _ = d.unlock();
+                        }
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                _ => if alone { file.try_lock() } else { file.try_lock_shared() },
+            };
             match got {
                 Ok(()) => break,
                 Err(fs::TryLockError::WouldBlock) if start.elapsed() < patience() => std::thread::sleep(std::time::Duration::from_millis(20)),
@@ -856,6 +879,8 @@ pub fn hold(dir: &Path, access: Access, by: &str) -> Result<Held, String> {
         if alone {
             let _ = fs::write(undo.join(HOLDER), format!("{by}\t{}", now_secs()));
         }
+        // The store is held: the door is open again (dropping it would let go too).
+        drop(door);
         Ok(Held { _file: Some(file), host: None, here: true })
     }
     #[cfg(target_family = "wasm")]
@@ -2328,4 +2353,44 @@ pub fn check(b: &dyn Backend, dir: &Path) -> (Vec<String>, bool) {
     }
     out.push(if ok { "format 1: yes".into() } else { "format 1: no".into() });
     (out, ok)
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+
+    /// Readings that follow each other closely, each holding the store a while, overlap
+    /// without a gap: a change still comes in soon (through the door), not after the
+    /// patience is spent.
+    #[test]
+    fn a_change_comes_in_between_readings_that_never_stop() {
+        let dir = std::env::temp_dir().join(format!("xl-door-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        drop(hold(&dir, Access::Alone, "test").unwrap());
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let waited = std::thread::scope(|scope| {
+            for i in 0..4 {
+                let (dir, stop) = (&dir, &stop);
+                scope.spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(i * 15));
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        let held = hold(dir, Access::Read, "reader").unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(60));
+                        drop(held);
+                    }
+                });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let start = std::time::Instant::now();
+            let held = hold(&dir, Access::Alone, "writer");
+            let waited = start.elapsed();
+            // (The readings stop also when the change was refused: told, not waited on.)
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            (waited, held.map(drop))
+        });
+        let _ = fs::remove_dir_all(&dir);
+        let (waited, held) = waited;
+        assert!(held.is_ok() && waited < std::time::Duration::from_secs(2), "the change waited {waited:?}: {held:?}");
+    }
 }

@@ -144,17 +144,37 @@ def _hold(folder, alone, on):
         return False
     patience = float(os.environ.get("XL_LOCK_WAIT", "30"))
     start = time.monotonic()
-    while not _try_lock(fd, alone):
-        if time.monotonic() - start > patience:
-            os.close(fd)
-            try:
-                with open(os.path.join(folder, ".undo", ".holder"), encoding="utf-8") as f:
-                    who, _, since = f.read().partition("\t")
-            except OSError:
-                who, since = "", ""
-            ago = max(0, int(time.time()) - int(since)) if since.strip().isdigit() else 0
-            raise ValueError("held by {0} for {1} s: try again in a moment".format(who.strip() or "another program", ago))
-        time.sleep(0.02)
+
+    def waited(fd):
+        while not _try_lock(fd, alone):
+            if time.monotonic() - start > patience:
+                return False
+            time.sleep(0.02)
+        return True
+
+    # Through the door first (``.undo/.door``, as the engine does): held by who changes
+    # until the store is his, passed by who reads.
+    try:
+        door = os.open(os.path.join(folder, ".undo", ".door"), (os.O_RDWR | os.O_CREAT) if alone else os.O_RDONLY, 0o644)
+    except OSError:
+        door = None
+    through = door is None or waited(door)
+    if door is not None and through and not alone:
+        _unlock(door)
+    held = through and waited(fd)
+    if door is not None:
+        if through and alone:
+            _unlock(door)
+        os.close(door)
+    if not held:
+        os.close(fd)
+        try:
+            with open(os.path.join(folder, ".undo", ".holder"), encoding="utf-8") as f:
+                who, _, since = f.read().partition("\t")
+        except OSError:
+            who, since = "", ""
+        ago = max(0, int(time.time()) - int(since)) if since.strip().isdigit() else 0
+        raise ValueError("held by {0} for {1} s: try again in a moment".format(who.strip() or "another program", ago))
     _HELD[(folder, alone)] = fd
     return True
 
