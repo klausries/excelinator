@@ -134,9 +134,10 @@ def test_loaded_settings_stay_byte_for_byte_and_changes_land():
                want[0][6][:3] + ("C5",), want[0][7], want[0][8], ("'Daten & Co'!$A$1:$B$5",) + want[0][9][1:], want[0][10])
     want[1] = (want[1][0], want[1][1], want[1][2][:3] + (2.0,) + want[1][2][4:]) + want[1][3:]
     assert got == want
-    # the parts that did not change stay as they were
+    # the parts that did not change stay as they were (the time of the change may be
+    # written: docProps/core.xml, where the second turned meanwhile)
     before, after = parts(data), parts(out)
-    assert {n for n in before if before[n] != after.get(n)} <= {"xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/workbook.xml"}
+    assert {n for n in before if before[n] != after.get(n)} <= {"xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/workbook.xml", "docProps/core.xml"}
 
 
 @needs_corpus

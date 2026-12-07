@@ -88,6 +88,7 @@ A group of single values (`kind` `cells`, `form` `rows`) is a file with a row pe
 | `notes.json` | the notes of the workbook's regions once more (for a file that lost its note) | read |
 | `arrival.json` | what the first run said of the workbook: values that agree with what Excel stored, those that do not, charts, pivot tables, macros, queries in the file | read |
 | `views.json`, `layout.json` | views kept and how the app lays tables out | none |
+| `held.json` | columns and cells whose plan did not hold when it last ran (a value it is not right for), with why: they keep their values | none |
 | `sources.json` | for each table the file its data came from (path, time, size): a newer file is said | none |
 | `.pending` | the workbook is not calculated with the data of now | none |
 | `.undo/` | the history: states kept, `.lock`, `.version`, `journal` (a line of JSON for each thing done, only added to), `versions/` (states kept under a name), `own/` (the store as the program left it: what another program writes is told from it) | private |

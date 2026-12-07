@@ -1285,6 +1285,18 @@ void main() {
     expect(app.screen.words, isNot(contains('Außerhalb der App')));
   });
 
+  test('a formula whose plan did not hold says so at its column, also when the data is read anew', () async {
+    await app.backend.call('new_table', {'store': 'Laden', 'name': 'Verkauf', 'text': 'item\tn\na\t1\nb\t2\n'});
+    await app.backend.call('new_table', {'store': 'Laden', 'name': 'Artikel', 'text': 'item\na*\nb\n'});
+    await app.backend.call('add_column', {'store': 'Laden', 'region': 'Artikel', 'name': 'summe', 'logic': 'SUMIF(Verkauf[item], item, Verkauf[n])'});
+    await after(() => app.go(const Place('Laden', Level.data, 'Artikel')));
+    final col = app.screen.grid.cols.firstWhere((c) => c.name == 'summe');
+    expect(col.ground, Ground.kept);
+    expect(col.tip, contains('Nicht berechnet: ein Suchkriterium mit Platzhalter'));
+    await after(() => app.screen.grid.at(1, 'summe').tap!());
+    expect(app.screen.parts.whereType<Words>().firstWhere((w) => w.text == W.notCalculated).tip, contains('Suchkriterium mit Platzhalter'));
+  });
+
   test('every refusal the server has an id for has words of the app, with its arguments', () async {
     final codes = list((await app.backend.call('codes'))['codes']);
     expect(codes, isNotEmpty);

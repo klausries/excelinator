@@ -2,6 +2,9 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- A plan that did not hold when it last ran (a wildcard in a criterion of SUMIF, in a
+  lookup key) is kept beside the notes (`held.json`), given by `tables` as `kept` with
+  why, and shown at its column in the words of here, also after the data is read anew.
 - Where the data came from: each table's source file is kept (`sources.json`); a newer
   file is said above the data with »Daten aktualisieren …«. Parquet files another
   program wrote are told from the store as the program left it (`.undo/own`, clones or

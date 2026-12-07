@@ -820,7 +820,7 @@ extension _Data on App {
                 calc: logic,
                 ground: !logic ? Ground.plain : c['state'] == 'kept' ? Ground.kept : Ground.calc,
                 tip: logic
-                    ? '= ${de(c['logic'])}${c['why'] != null ? '\nRechnet über die Excel-Mappe: ${reasonShown(c['why'])}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
+                    ? '= ${de(c['logic'])}${c['why'] != null ? '\n${byNames ? 'Nicht berechnet' : 'Rechnet über die Excel-Mappe'}: ${reasonShown(c['why'])}' : ''}${typeWords(typeOf(c)).isEmpty ? '' : '\n${typeWords(typeOf(c))}'}'
                     : c['derived'] != true
                     // (The type as Polars names it, one step deeper.)
                     ? '${typeWords(typeOf(c)).isEmpty ? 'Daten' : 'Daten · ${typeWords(typeOf(c))}'}${'${typeOf(c) ?? ''}'.isEmpty || typeOf(c) == 'Null' ? '' : '\nIn Polars: ${typeOf(c)}'}'

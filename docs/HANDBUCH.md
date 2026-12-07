@@ -241,6 +241,12 @@ Punkt trennt Tausender nur, wo er so steht: `1.234` ist eintausendzweihundertvie
 im Filter `> 1.000` und `< 31.01.2026` ebenso. Kopiert wird in derselben Form, sodass Excel die Werte als Zahlen einfügt.
 Das Blatt der Mappe zeigt die Zellen, wie die Mappe sie formatiert.
 
+**Wenn ein Plan nicht hält.** Manche Formeln rechnen hier nur für die meisten Werte genau wie Excel: SUMMEWENN mit
+einem Kriterium, das einen Platzhalter (`*`, `?`) oder einen Vergleich (`>10`) enthält, ein Suchwert mit Platzhalter.
+Trifft die Neuberechnung auf so einen Wert, rechnet sie die Spalte nicht und lässt ihre Werte; die Spalte zeigt
+»nicht berechnet« (mit Mappe: »rechnet über die Excel-Mappe«) und im Hinweis Grund und Zeile. Das steht neben den
+Notizen (`held.json`) und gilt auch, wenn die Daten neu gelesen werden, bis die Spalte wieder rechnet.
+
 **Was sofort rechnet.** Wie weit eine Mappe ohne Excel rechnet, sagt überall derselbe Satz: »3 von 4 Formeln rechnen
 sofort (75 %); eine rechnet über die Excel-Mappe«. Er steht in der Zeile über den Daten, über der Liste unter
 »Formeln« und über dem Programm. Eine Formel trägt entsprechend »rechnet sofort« (das Ergebnis ist dasselbe wie in

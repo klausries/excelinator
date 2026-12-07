@@ -672,6 +672,7 @@ fn recalculating(b: &dyn Backend, dir: &Path, derived_only: bool) -> Result<Reca
             }
         }
         if !changed && !moved {
+            store::note_held(dir, &report, &files, derived_only);
             return Ok(report);
         }
         rounds += 1;

@@ -1236,6 +1236,32 @@ const JOURNAL: &str = "journal";
 
 const SOURCES: &str = "sources.json";
 
+const HELD: &str = "held.json";
+
+/// The columns and cells that have a plan which did not hold when it last ran (a value it
+/// is not right for: a wildcard in a criterion), with why: beside the notes, not in them
+/// (the files are shared with the states kept for undo). `derived_only`: only the tables
+/// made from others were calculated; what is said of the others stays.
+pub(crate) fn note_held(dir: &Path, report: &crate::plans::Recalculation, files: &[(PathBuf, J)], derived_only: bool) {
+    let planned = |region: &str, name: &str| {
+        files.iter().filter(|(_, n)| n["region"] == region).flat_map(|(_, n)| n["columns"].as_array().cloned().unwrap_or_default()).any(|c| c["name"] == name && (c["plan"].is_u64() || c["each"].is_object()))
+    };
+    let mut all: serde_json::Map<String, J> = if derived_only { fs::read_to_string(dir.join(HELD)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() } else { serde_json::Map::new() };
+    for (region, name, _, why) in &report.kept {
+        if planned(region, name) {
+            all.insert(format!("{region}\t{name}"), json!(why));
+        }
+    }
+    for (region, name) in &report.done {
+        all.remove(&format!("{region}\t{name}"));
+    }
+    if all.is_empty() {
+        let _ = fs::remove_file(dir.join(HELD));
+    } else {
+        let _ = put(&dir.join(HELD), serde_json::to_string_pretty(&J::Object(all)).unwrap_or_default());
+    }
+}
+
 /// That the data of tables (all: `None`) came from a file: its path, the time it was
 /// written and its size, to tell later that the file is newer (see [`newer`]).
 pub fn note_source(dir: &Path, tables: Option<&[String]>, file: &Path) {
@@ -1608,13 +1634,30 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
         }
         o
     };
+    // A plan that did not hold when it last ran: the column is kept, and why is said.
+    let held: serde_json::Map<String, J> = fs::read_to_string(dir.join(HELD)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     Ok(noted_files(b, dir)?
         .iter()
         .map(|(path, note)| {
+            let region = note["region"].as_str().unwrap_or_default();
+            let columns: Vec<J> = note["columns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    let mut o = item(c);
+                    if let Some(why) = c["name"].as_str().and_then(|n| held.get(&format!("{region}\t{n}"))) {
+                        o["state"] = json!("kept");
+                        o["why"] = why.clone();
+                        o["held"] = json!(true);
+                    }
+                    o
+                })
+                .collect();
             let mut table = json!({
                 "name": note["region"], "kind": note["kind"], "sheet": note["sheet"], "ref": note["ref"],
                 "file": path.strip_prefix(dir).unwrap_or(path).display().to_string(),
-                "columns": note["columns"].as_array().into_iter().flatten().map(item).collect::<Vec<_>>(),
+                "columns": columns,
             });
             // A table made from others: how.
             if note["derived"].is_object() {
@@ -1825,6 +1868,8 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
         let _ = fs::remove_file(dir.join(file_name(gone)));
     }
     let _ = fs::remove_file(dir.join(PENDING));
+    // (The workbook calculated it all: no plan is said to have not held.)
+    let _ = fs::remove_file(dir.join(HELD));
     // The tables made from the workbook's (analyses) follow them.
     crate::tables::rederive(b, dir)?;
     steps.mark("tables made from others");

@@ -1359,3 +1359,35 @@ fn a_newer_file_and_files_written_from_outside_are_said_and_taken_or_taken_back(
         }
     }
 }
+
+#[test]
+fn a_plan_that_did_not_hold_is_said_at_its_column_also_after_the_store_is_read_anew() {
+    let dir = std::env::temp_dir().join(format!("xl-app-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = "Shop";
+    let total = |app: &App| -> J {
+        let t = app.call("tables", json!({ "store": s }))["tables"].as_array().unwrap().iter().find(|t| t["name"] == "Items").cloned().unwrap();
+        t["columns"].as_array().unwrap().iter().find(|c| c["name"] == "total").cloned().unwrap()
+    };
+    {
+        let app = App::at(dir.clone(), &[]);
+        app.call("new_table", json!({ "store": s, "name": "Sales", "text": "item\tn\na\t1\nb\t2\nab\t4\n" }));
+        app.call("new_table", json!({ "store": s, "name": "Items", "text": "item\na\nb\n" }));
+        app.call("add_column", json!({ "store": s, "region": "Items", "name": "total", "logic": "SUMIF(Sales[item], item, Sales[n])" }));
+        assert_eq!((total(&app)["state"].clone(), app.column(s, "Items", "total")), (json!("calculated"), vec![json!(1), json!(2)]));
+        // A criterion with a wildcard: the plan is not right for it, and says so.
+        app.call("patch", json!({ "store": s, "region": "Items", "patch": { "set": [{ "row": 0, "column": "item", "value": "a*" }] } }));
+        let t = total(&app);
+        assert!(t["state"] == "kept" && t["why"].as_str().unwrap().contains("wildcard"), "{t}");
+        // (The folder stays for the next server: this one leaves another behind it.)
+        let mut app = app;
+        app.dir = std::env::temp_dir().join("xl-app-held-none");
+    }
+    // Read anew by another server: still said.
+    let app = App::at(dir, &[]);
+    let t = total(&app);
+    assert!(t["state"] == "kept" && t["why"].as_str().unwrap().contains("wildcard"), "{t}");
+    app.call("patch", json!({ "store": s, "region": "Items", "patch": { "set": [{ "row": 0, "column": "item", "value": "a" }] } }));
+    assert_eq!(total(&app)["state"], "calculated");
+}

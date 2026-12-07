@@ -234,7 +234,15 @@ String reasonShown(Object? why) {
     'a range of the workbook that is not in the data': 'liest einen Bereich der Mappe, der nicht in den Daten ist',
     'a large range': 'liest einen großen Bereich quer über Tabellen',
     'not calculated': 'nicht berechnet',
+    'criterion with an operator, wildcard or number as text': 'ein Suchkriterium mit Platzhalter (* ?), Vergleich (>, <) oder einer Zahl als Text: dafür rechnet nur Excel richtig',
+    'wildcard in a lookup key': 'ein Suchwert mit Platzhalter (* ?): dafür rechnet nur Excel richtig',
   };
+  // (Which rows: »row 2 and 3 more« as it is said here.)
+  final rows = RegExp(r' \(row (\d+) and (\d+) more\)$').firstMatch('${why ?? ''}');
+  if (rows != null) {
+    final more = int.parse(rows[2]!);
+    return '${reasonShown('${why ?? ''}'.substring(0, rows.start))} (Zeile ${rows[1]}${more == 0 ? '' : ' und $more weitere'})';
+  }
   final text = '${why ?? ''}';
   if (RegExp(r'^it depends on the value of ([A-Z]+\d+)').firstMatch(text) case final m?) return 'rechnet mit dem Wert, der beim Öffnen in ${m[1]} stand';
   final hit = known.keys.where(text.startsWith).fold<String?>(null, (best, k) => best == null || k.length > best.length ? k : best);

@@ -63,4 +63,9 @@ void main() {
     expect(formatted(3.14159, '0.0#'), '3,14');
     expect((formatted(3, 'General'), formatted('x', '0.0'), formatted(3, null)), (null, null, null));
   });
+
+  test('why a plan did not hold, in words of here', () {
+    expect(reasonShown('criterion with an operator, wildcard or number as text (row 1 and 0 more)'), 'ein Suchkriterium mit Platzhalter (* ?), Vergleich (>, <) oder einer Zahl als Text: dafür rechnet nur Excel richtig (Zeile 1)');
+    expect(reasonShown('wildcard in a lookup key (row 3 and 2 more)'), endsWith('(Zeile 3 und 2 weitere)'));
+  });
 }
