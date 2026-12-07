@@ -15,6 +15,16 @@ extension _Data on App {
     all = r['all'] as int;
     summary = (r['summary'] as Map?)?.cast() ?? {};
     pickedOwn = null;
+    // The rows its chart is drawn from (all of a small table are there), and what
+    // suggestions of a table of data group by.
+    final Json? made = (table!['derived'] as Map?)?.cast();
+    chartRows = made?['chart'] == null
+        ? const []
+        : total <= App.pageRows
+        ? list(r['rows'])
+        : list((await _api('rows', {'store': place.store, 'region': place.item, 'view': view.spec, 'offset': 0, 'limit': 1000}))['rows']);
+    chartOf = '${place.store}|${place.item}';
+    await _grouping();
     // What was picked stays picked, where there is still such a row.
     final was = nav;
     nav = GridNav(rows: total, cols: 1, changed: _changed);
@@ -183,10 +193,129 @@ extension _Data on App {
     {'name': 'anzahl', 'how': 'count'},
   ];
 
+  /// The column of text with few values (2 to 30) that suggestions group by: read once
+  /// for each version of the store, from the profiles of up to four such columns.
+  Future<void> _grouping() async {
+    final t = table;
+    if (t == null || t['derived'] != null || t['kind'] != 'table' || !canChange) return;
+    final key = '${place.store}|${t['name']}|${info?['version']}';
+    if (grouping.containsKey(key)) return;
+    String? found;
+    for (final c in list(t['columns']).where((c) => c['dtype'] == 'String' && c['logic'] == null).take(4)) {
+      // (Not a step of the app that is waited for: it does not say »Arbeitet …«.)
+      final p = await backend.call('profile', {'store': place.store, 'region': t['name'], 'column': c['name'], 'most': 1});
+      final n = (p['distinct'] as num?)?.toInt() ?? 0, rows = (p['rows'] as num?)?.toInt() ?? 0;
+      if (n >= 2 && n <= 30 && n < rows) {
+        found = c['name'] as String;
+        break;
+      }
+    }
+    grouping[key] = found;
+  }
+
+  /// Up to three analyses of a table of data, from the types of its columns and the
+  /// column of text it is grouped by: each made with one press, with its chart. One
+  /// pressed away, or made already, is not suggested again.
+  List<Part> _suggestions(Json t) {
+    if (!canChange || t['derived'] != null || t['kind'] != 'table') return const [];
+    final name = t['name'] as String, columns = list(t['columns']);
+    bool key(String n) => RegExp(r'(^|_)(id|nr|nummer|no|number|jahr|year|monat|month|plz)$', caseSensitive: false).hasMatch(n);
+    final numbers = [
+      for (final c in columns)
+        if (const ['Int64', 'Float64'].contains(c['dtype']) && !key('${c['name']}')) c['name'] as String,
+    ];
+    final dates = [
+      for (final c in columns)
+        if (c['dtype'] == 'Date' || '${c['dtype']}'.startsWith('Datetime')) c['name'] as String,
+    ];
+    final by = grouping['${place.store}|$name|${info?['version']}'];
+    final gone = _kept('suggestions'), there = {for (final x in tables) '${x['name']}'.toLowerCase()};
+    Json sum(String group, String sort, Json chart, [Json? every]) => {
+      'source': name,
+      'group': [group],
+      'every': ?every,
+      'values': [
+        {'name': numbers.first, 'column': numbers.first, 'how': 'sum'},
+      ],
+      'sort': [
+        {'column': sort, 'desc': sort != group},
+      ],
+      'chart': chart,
+    };
+    final all = <(String, String, String, Json)>[
+      if (by != null && numbers.isNotEmpty) ('sum', 'Summe von ${numbers.first} je $by', '${numbers.first}_je_$by', sum(by, numbers.first, {'kind': 'bar', 'x': by, 'y': numbers.first})),
+      if (dates.isNotEmpty && numbers.isNotEmpty) ('month', 'Datum erkannt: je Monat auswerten', '${numbers.first}_je_Monat', sum(dates.first, dates.first, {'kind': 'line', 'x': dates.first, 'y': numbers.first}, {dates.first: 'month'})),
+      if (by != null)
+        ('count', 'Anzahl je $by', 'Anzahl_je_$by', {
+          'source': name,
+          'group': [by],
+          'values': [
+            {'name': 'anzahl', 'how': 'count'},
+          ],
+          'sort': [
+            {'column': 'anzahl', 'desc': true},
+          ],
+          'chart': {'kind': 'bar', 'x': by, 'y': 'anzahl'},
+        }),
+    ].where((s) => !gone.contains('${place.store}|$name|${s.$1}') && !there.contains(_tableName(s.$3).toLowerCase())).take(3).toList();
+    if (all.isEmpty) return const [];
+    return [
+      Parts(Lay.bar, [
+        const Words(W.suggested, Tone.soft),
+        for (final (k, words, made, spec) in all) ...[
+          Act(words, id: 'suggest.$k', () => _do(() => _deriveNew(made, spec)), link: true, tip: 'Eine Auswertung mit Diagramm, die den Daten folgt'),
+          Act('×', id: 'suggest.$k.no', () {
+            _keep('suggestions', '${place.store}|$name|$k', true);
+            _changed();
+          }, tip: 'Diesen Vorschlag nicht mehr zeigen'),
+        ],
+      ]),
+    ];
+  }
+
+  /// The chart of an analysis as its `chart` says (`kind`, `x`, `y`), from [chartRows].
+  Chart? _chartOf(Json spec) {
+    final Json? c = (spec['chart'] as Map?)?.cast();
+    if (c == null || chartOf != '${place.store}|${place.item}') return null;
+    final kind = ChartKind.values.where((k) => k.name == c['kind']).firstOrNull ?? ChartKind.bar;
+    final x = c['x'] as String?, y = c['y'] as String? ?? '';
+    final every = (spec['every'] as Map?)?[x];
+    String label(Object? v) {
+      final d = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch('${v ?? ''}');
+      if (d == null) return v == null || v == '' ? '(leer)' : shown(v);
+      return every == 'year' ? d[1]! : every == 'month' ? '${d[2]}.${d[1]}' : '${d[3]}.${d[2]}.${d[1]}';
+    }
+
+    double value(Object? v) => v is num ? v.toDouble() : double.nan;
+    if (kind == ChartKind.spread) return Chart(kind, 'Verteilung von $y', spreadOf([for (final r in chartRows) value(r[y])]));
+    return Chart(kind, '$y je ${x ?? ''}', [for (final r in chartRows.take(200)) (label(r[x]), value(r[y]), shown(r[y]))]);
+  }
+
   /// Makes the table shown another way (it is one made from others).
   Future<void> _derive(Json spec) async {
     spec.removeWhere((key, value) => value == null || (value is List && value.isEmpty) || (value is String && value.isEmpty));
     await _change('derive', {'name': place.item, 'spec': spec}, (r) => 'Auswertung neu gemacht. ${outcome(r)}');
+  }
+
+  /// The kinds of chart an analysis can be drawn as: bars or a line of its first value
+  /// over what it is grouped by, the spread of a column of numbers; or none.
+  List<Act> chartMenu(Json t, Json spec, List<String> group, List<Json> values) {
+    final Json? now = (spec['chart'] as Map?)?.cast();
+    final y = values.isNotEmpty ? '${values.first['name']}' : null;
+    final numbers = [
+      for (final c in list(t['columns']))
+        if (const ['Int64', 'Float64'].contains(c['dtype'])) c['name'] as String,
+    ];
+    final spread = now?['kind'] == 'spread' && numbers.contains(now?['y']) ? now!['y'] as String : numbers.firstOrNull;
+    void draw(Json? chart) => _do(() => _derive({...spec, 'chart': chart}));
+    return [
+      if (group.isNotEmpty && y != null) ...[
+        Act(W.bars, id: 'chart.bar', () => draw({'kind': 'bar', 'x': group.first, 'y': y}), on: now?['kind'] == 'bar'),
+        Act(W.line, id: 'chart.line', () => draw({'kind': 'line', 'x': group.first, 'y': y}), on: now?['kind'] == 'line'),
+      ],
+      if (spread != null) Act('${W.spread} von $spread', id: 'chart.spread', () => draw({'kind': 'spread', 'y': spread}), on: now?['kind'] == 'spread'),
+      if (now != null) ...[Act.line, Act(W.noChart, id: 'chart.none', () => draw(null))],
+    ];
   }
 
   /// What a table made from others is made from and how, in the lines above its grid:
@@ -341,6 +470,8 @@ extension _Data on App {
             ]),
           if (group.isNotEmpty && !values.any((v) => v['how'] == 'count')) Act(W.addCount, id: 'add.count', () => addValue('#'), tip: 'Wie viele Zeilen jede Gruppe hat'),
         ], drop: addValue),
+        // What it is drawn as, above its rows.
+        if (chartMenu(t, spec, group, values) case final menu when menu.isNotEmpty) Act('${W.chart} ▾', null, id: 'chart', menu: menu, tip: 'Die Auswertung als Diagramm über ihren Zeilen'),
       ]),
     ];
   }
@@ -796,7 +927,8 @@ extension _Data on App {
             if (!stack) Act(W.parquet, id: 'parquet', () => _do(() => _export({'what': 'parquet', 'region': place.item}, (r) => 'Geschrieben: ${r['file']}')), tip: 'Die Parquet-Datei mit ihrer Notiz'),
         ]),
       ]),
-      if (made) ..._derivedLine(t),
+      if (made) ..._derivedLine(t) else ..._suggestions(t),
+      if (spec == null ? null : _chartOf(spec) case final chart?) chart,
       ..._formulaLine(byName, tinted),
       // The picked cell holds a table: its rows, as a table.
       if (pickedCell case (final r, final name) when name == pickedName && !cells)

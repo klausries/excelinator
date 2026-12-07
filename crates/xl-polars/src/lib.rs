@@ -240,7 +240,17 @@ impl xl_engine::store::Backend for Polars {
                 };
                 values.push(e.alias(name));
             }
-            lf = lf.group_by_stable(group.iter().map(|g| col(g.as_str())).collect::<Vec<_>>()).agg(values);
+            // A column of dates grouped by month or year (`every`): the first day of each.
+            let mut by = Vec::new();
+            for g in &group {
+                by.push(match spec["every"][g.as_str()].as_str() {
+                    None => col(g.as_str()),
+                    Some("month") => col(g.as_str()).dt().truncate(lit("1mo")).alias(g.as_str()),
+                    Some("year") => col(g.as_str()).dt().truncate(lit("1y")).alias(g.as_str()),
+                    Some(other) => return Err(format!("{g} every {other:?}: dates are grouped by month or year")),
+                });
+            }
+            lf = lf.group_by_stable(by).agg(values);
         }
         let order: Vec<(String, bool)> = spec["sort"].as_array().into_iter().flatten().filter_map(|x| Some((x["column"].as_str()?.to_string(), x["desc"] == true))).collect();
         if !order.is_empty() {

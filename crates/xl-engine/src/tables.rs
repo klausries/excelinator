@@ -432,6 +432,7 @@ fn source_files(files: &[(PathBuf, J)], spec: &J) -> Result<Vec<(String, PathBuf
 ///  "join": {"table": "Regions", "on": [["region", "name"]]},
 ///  "filter": "pl.col(\"qty\") > 2",
 ///  "group": ["region"],
+///  "every": {"date": "month"},
 ///  "values": [{"name": "amount", "column": "amount", "how": "sum"}, {"name": "n", "how": "count"},
 ///             {"name": "share", "expr": "pl.col(\"amount\").sum() / 100"}],
 ///  "sort": [{"column": "amount", "desc": true}]}
@@ -441,9 +442,11 @@ fn source_files(files: &[(PathBuf, J)], spec: &J) -> Result<Vec<(String, PathBuf
 /// table that has the same values in the columns of `on` (the first such row; a name
 /// both tables have gets the other table's name behind it); of these the rows for which
 /// `filter` holds (an expression of the backend); with `group`, one row for each
-/// combination of values of those columns, with `values` of its rows (`how` is `sum`,
+/// combination of values of those columns (a column of dates named in `every` by its
+/// `month` or `year`: the first day of it), with `values` of its rows (`how` is `sum`,
 /// `mean`, `median`, `min`, `max`, `count`, `n_unique`, `first` or `last`; or an
-/// expression of the backend); in the order `sort` says. The table is made anew whenever
+/// expression of the backend); in the order `sort` says. `chart` says how the app
+/// draws it (`{"kind": "bar"|"line"|"spread", "x": column, "y": column}`). The table is made anew whenever
 /// what it is made from is another ([`recalculate`]); it can have calculated columns of
 /// its own ([`set_formula`]).
 pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recalculation, String> {

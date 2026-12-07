@@ -68,4 +68,21 @@ void main() {
     expect(reasonShown('criterion with an operator, wildcard or number as text (row 1 and 0 more)'), 'ein Suchkriterium mit Platzhalter (* ?), Vergleich (>, <) oder einer Zahl als Text: dafür rechnet nur Excel richtig (Zeile 1)');
     expect(reasonShown('wildcard in a lookup key (row 3 and 2 more)'), endsWith('(Zeile 3 und 2 weitere)'));
   });
+
+  test('charts: the steps of an axis, the spread of values, the words and the picture', () {
+    expect(ticks(0, 23), [0, 5, 10, 15, 20, 25]);
+    expect((axisNumber(1500), axisNumber(2500000), axisNumber(0.25)), ('1.500', '2,5 Mio.', '0,25'));
+    final spread = spreadOf([1, 2, 2, 3, 9]);
+    expect(spread.fold<double>(0, (n, p) => n + p.$2), 5);
+    expect(spread.first.$1, '1 – 2');
+    const c = Chart(ChartKind.bar, 'amount je region', [('Nord', 15, '15'), ('Ost', 7, '7'), ('Süd', 23, '23')]);
+    expect(chartWords(c), 'Balkendiagramm »amount je region«: Nord: 15; Ost: 7; Süd: 23.');
+    expect(chartShapes(c, 640, 280).whereType<ChartBar>().length, 3);
+    expect(chartShapes(c, 640, 280, title: false).whereType<ChartText>().any((t) => t.text == c.title), isFalse);
+    final svg = chartSvg(c, theme: 'light');
+    expect(svg, startsWith('<svg '));
+    expect(svg, contains('<title>Balkendiagramm'));
+    expect('<rect class="xc-f-t0"'.allMatches(svg).length, 3);
+    expect(chartSvg(const Chart(ChartKind.line, 'a <b> & c', []), theme: 'vars'), allOf(contains('a &lt;b&gt; &amp; c'), contains('var(--t0)')));
+  });
 }

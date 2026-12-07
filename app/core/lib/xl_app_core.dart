@@ -5,6 +5,7 @@ library;
 
 export 'src/app.dart';
 export 'src/backend.dart';
+export 'src/chart.dart';
 export 'src/chat.dart';
 export 'src/gallery.dart';
 export 'src/grid.dart';

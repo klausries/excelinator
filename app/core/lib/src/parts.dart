@@ -107,6 +107,22 @@ class Gap extends Part {
   final bool rule;
 }
 
+/// What a [Chart] draws its points as: bars, a line, or the spread of values (bars of
+/// how many lie in each range).
+enum ChartKind { bar, line, spread }
+
+/// A point of a chart: its words, its value, the value as it is shown.
+typedef ChartPoint = (String, double, String);
+
+/// A chart of the values of a table (see `chart.dart` for its shapes and its words for
+/// those who do not see it).
+class Chart extends Part {
+  const Chart(this.kind, this.title, this.points);
+  final ChartKind kind;
+  final String title;
+  final List<ChartPoint> points;
+}
+
 /// Something to press: a button, or a link ([link]) to a place of the app ([href], for
 /// surfaces that have addresses). Without [run] it cannot be pressed.
 class Act extends Part {

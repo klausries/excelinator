@@ -4,6 +4,7 @@ library;
 
 import 'dart:js_interop';
 
+import 'package:jaspr/dom.dart' show RawText;
 import 'package:jaspr/jaspr.dart';
 import 'package:web/web.dart' as web;
 import 'package:xl_app_core/xl_app_core.dart';
@@ -310,7 +311,7 @@ Component draw(Part p) => switch (p) {
   Landing() => Land(p),
   Gap(rule: true) => h('span.rule'),
   Gap() => h('span.grow'),
-  Act(link: true) => h('a', {'class': _tones[p.tone]!.split('.').skip(1).join(' '), 'href': p.href ?? '#', 'title': p.tip}, [p.label], click(p.run)),
+  Act(link: true) => h('a', {'class': _tones[p.tone]!.split('.').skip(1).join(' '), 'href': p.href ?? '#', 'title': p.tip, 'data-id': p.id}, [p.label], click(p.run)),
   Act() => h(
     'button',
     {'class': '${p.on ? 'on' : ''} ${p.drag != null ? 'chip' : ''}', 'disabled': p.run == null && p.menu.isEmpty, 'title': p.tip, 'draggable': p.drag == null ? null : 'true', 'data-drag': p.drag, 'data-id': p.id},
@@ -364,7 +365,33 @@ Component draw(Part p) => switch (p) {
   ),
   DataGrid() => Grid(p),
   SheetGrid() => _sheet(p),
+  // The picture in the page (its words are text of it), and to keep as an image.
+  Chart() => h('figure.chart', {}, [
+    RawText(chartSvg(p, theme: 'vars')),
+    h('button.save', {'data-id': 'chart.save', 'title': 'Als PNG-Bild in hellen Farben'}, [W.saveChart], click(() => _savePicture(p))),
+  ]),
 };
+
+/// A chart as a PNG image, downloaded: drawn from its SVG at twice its size.
+void _savePicture(Chart c) {
+  final img = web.HTMLImageElement();
+  img.onload = ((web.Event _) {
+    final canvas = web.HTMLCanvasElement()
+      ..width = 1280
+      ..height = 560;
+    (canvas.getContext('2d')! as web.CanvasRenderingContext2D).drawImage(img, 0, 0, 1280, 560);
+    canvas.toBlob(((web.Blob? blob) {
+      if (blob == null) return;
+      final link = web.HTMLAnchorElement()
+        ..href = web.URL.createObjectURL(blob)
+        ..download = '${c.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')}.png';
+      link.click();
+      web.URL.revokeObjectURL(link.href);
+    }).toJS, 'image/png');
+  }).toJS;
+  // (As an attribute: the page in a chat holds no `src=` of its own.)
+  img.setAttribute('src', 'data:image/svg+xml;charset=utf-8,${Uri.encodeComponent(chartSvg(c, theme: 'light'))}');
+}
 
 /// A line to type in. What is typed stays the field's own until it is done, whatever
 /// is drawn anew meanwhile.

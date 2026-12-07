@@ -541,7 +541,16 @@ def derive(spec, sources, path, key, note):
                 else:
                     e = _HOW[how](pl.col(v["column"]))
                 values.append(e.alias(name))
-            lf = lf.group_by(group, maintain_order=True).agg(values)
+            # A column of dates grouped by month or year (`every`): the first day of each.
+            every, by = spec.get("every") or {}, []
+            for g in group:
+                if g not in every:
+                    by.append(pl.col(g))
+                elif every[g] in ("month", "year"):
+                    by.append(pl.col(g).dt.truncate("1mo" if every[g] == "month" else "1y").alias(g))
+                else:
+                    raise ValueError("{0} every {1!r}: dates are grouped by month or year".format(g, every[g]))
+            lf = lf.group_by(by, maintain_order=True).agg(values)
         order = [(o["column"], bool(o.get("desc"))) for o in spec.get("sort") or []]
         if order:
             lf = lf.sort([c for c, _ in order], descending=[d for _, d in order], nulls_last=True, maintain_order=True)

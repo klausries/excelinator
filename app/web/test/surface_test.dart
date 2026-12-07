@@ -53,7 +53,7 @@ void main() {
     expect((cell(0, 1).textContent, cell(0, 3).textContent), ('1', '2,38'));
     // What became of the workbook stands above its data and stays; the way on to Polars
     // stands in the head, and a switch there says where one is.
-    expect(textOf('#status'), 'model.xlsx ist geöffnet.');
+    await until(() => textOf('#status') == 'model.xlsx ist geöffnet.', what: 'the message that it is open');
     expect(the('.bar').textContent, allOf(contains('Aus model.xlsx:'), contains('Alle 4 berechneten Werte stimmen mit Excel überein.')));
     expect([for (final b in all('header button.on')) b.textContent], ['Daten']);
     expect(has('header button[data-id="program"]'), isTrue);
@@ -644,6 +644,21 @@ void main() {
     web.document.body!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
     await until(() => has('#grid th[data-col="einwohner"]'), what: 'the table pasted');
     expect((cell(0, 0).textContent, cell(0, 1).textContent, cell(1, 1).textContent), ('Kiel', '247,5', '330'));
+  });
+
+  test('a suggestion makes an analysis with its chart, drawn in the page and there again when it is shown anew', () async {
+    await app.backend.call('new_table', {'store': 'plan', 'name': 'Umsatz', 'text': 'region\tamount\tdate\nNord\t10\t2026-01-05\nSüd\t20\t2026-01-20\nNord\t5\t2026-02-03\nOst\t7\t2026-02-10\n'});
+    app.go(const Place('plan', Level.data, 'Umsatz'));
+    await until(() => has('a[data-id="suggest.sum"]', 'Summe von amount je region'), what: 'the suggestion');
+    press(the('a[data-id="suggest.sum"]'));
+    await until(() => has('figure.chart svg'), what: 'the chart');
+    expect(the('figure.chart').textContent, allOf(contains('amount je region'), contains('Süd')));
+    expect(all('figure.chart svg rect').length, greaterThan(3));
+    expect(has('figure.chart button[data-id="chart.save"]', W.saveChart), isTrue);
+    app.go(const Place('plan', Level.data, 'Umsatz'));
+    await until(() => !has('figure.chart'), what: 'the table of data, without a chart');
+    app.go(const Place('plan', Level.data, 'amount_je_region'));
+    await until(() => has('figure.chart svg'), what: 'the chart again');
   });
 
   test('the gallery: every kind of part is drawn with its words, in a window as low as a chat gives it', () async {

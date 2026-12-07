@@ -7,7 +7,7 @@ library;
 import 'parts.dart';
 
 /// The kinds of [Part] a surface must draw: what [gallery] shows of each, by name.
-const partKinds = ['Parts', 'Words', 'Landing', 'Gap', 'Act', 'Entry', 'Pick', 'Listing', 'DataGrid', 'SheetGrid'];
+const partKinds = ['Parts', 'Words', 'Landing', 'Gap', 'Act', 'Entry', 'Pick', 'Listing', 'DataGrid', 'SheetGrid', 'Chart'];
 
 /// The words every surface must show of the gallery (one of each kind and way).
 List<String> galleryWords() => [
@@ -15,7 +15,7 @@ List<String> galleryWords() => [
   for (final l in Lay.values) 'Lage ${l.name}',
   'Knopf an', 'Knopf aus', 'Knopf mit Menü', 'Verweis', 'Feld', 'Wahl eins', 'Kopf eins', 'Zeile eins',
   for (final g in Ground.values) 'Grund ${g.name}',
-  'Zelle A1', 'Hier etwas einfügen',
+  'Zelle A1', 'Hier etwas einfügen', 'Diagramm eins',
 ];
 
 Screen gallery({void Function(String what)? did}) {
@@ -71,6 +71,7 @@ Screen gallery({void Function(String what)? did}) {
         at: (0, 0),
       ),
       Landing('Hier etwas einfügen', paste: (text) => done('paste')),
+      const Chart(ChartKind.bar, 'Diagramm eins', [('Nord', 15, '15'), ('Ost', 7, '7'), ('Süd', 23, '23')]),
     ],
     foot: [Act('Blatt eins', () => done('tab'), on: true), Act('Blatt zwei', () => done('tab2'))],
     messages: [Message('Eine Meldung'), Message('Ein Fehler', error: true)],

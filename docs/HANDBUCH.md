@@ -511,6 +511,19 @@ Quelle, mit einer anderen Tabelle verbunden, gefiltert, gruppiert. Ändert sich 
   (`SUMIF(Je_Region[region], …)`), und aus einer Auswertung lässt sich eine weitere machen.
 - Eine Tabelle oder Spalte, aus der eine Auswertung gemacht ist, lässt sich nicht löschen, solange es die Auswertung
   gibt; wird sie umbenannt, folgt die Auswertung, und mit ihr die Formeln, die sie lesen.
+- Vorschläge: Über einer Tabelle mit Daten stehen bis zu drei Auswertungen, die zu ihren Spalten passen, mit einem
+  Klick gemacht und gleich mit Diagramm: »Summe von umsatz je region« (Balken; die Spalte mit Text, nach der
+  gruppiert wird, hat 2 bis 30 verschiedene Werte und wird einmal je Stand aus ihrem Profil gelesen), »Datum erkannt:
+  je Monat auswerten« (Linie; eine Datumsspalte nach Monaten), »Anzahl je region«. Das × daneben blendet einen
+  Vorschlag für diese Tabelle aus (gemerkt wie die anderen Einstellungen); einer, dessen Auswertung es schon gibt,
+  steht nicht mehr da. Spalten, deren Name nach Schlüssel klingt (`id`, `nr`, `jahr`, `plz` …), werden nicht summiert.
+- Diagramm: Im Menü »Diagramm ▾« der Auswertung: Balken oder Linie (der erste Wert je Gruppe), Verteilung einer
+  Zahlenspalte (wie viele Werte in jedem Bereich liegen), »Kein Diagramm«. Es steht über den Zeilen, mit Achsen in
+  deutscher Schreibweise; was es zeigt, gehört zur Auswertung (`chart` ihrer Ableitung) und steht nach dem Neuladen
+  wieder da. Vorlesehilfen hören es als Text (»Balkendiagramm »umsatz je region«: Nord: 15; …«). Auf der Seite
+  speichert »Diagramm als Bild speichern« es als PNG in hellen Farben. Eine Datumsspalte lässt sich in der Ableitung
+  nach Monat oder Jahr gruppieren (`every`: `{"datum": "month"}`; Python: `store.derive(…, every={"datum":
+  "month"}, chart={"kind": "line", "x": "datum", "y": "umsatz"})`).
 
 **Alle Polars-Datentypen.** Eine Spalte kann jeden Typ von Polars haben; im Spaltenkopf steht er, wie Polars ihn
 nennt: `Int8` bis `Int128`, `UInt8` bis `UInt64`, `Float32`, `Float64`, `Decimal(10, 2)`, `Boolean`, `String`,

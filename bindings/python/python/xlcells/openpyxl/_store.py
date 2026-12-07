@@ -374,7 +374,7 @@ class Store:
         name the table are written with it. Returns what ``recalculate`` returns."""
         return self._tables("rename_table", table=table, to=to)
 
-    def derive(self, name, source, *, join=None, on=None, filter=None, group=None, values=None, sort=None):
+    def derive(self, name, source, *, join=None, on=None, filter=None, group=None, values=None, sort=None, every=None, chart=None):
         """A table made from other tables, which follows them (an analysis: in data alone,
         or beside the workbook's tables, which it follows after every run): the rows of
         `source`; with `join` (another table) and `on` (``{"own column": "its column"}``,
@@ -385,7 +385,10 @@ class Store:
         "n": "count", "price": ("mean", "unit_price"), "top": 'pl.col("amount").max()'}``
         (name: how to take the column of that name; or how and of which column; or an
         expression of Polars); in the order of `sort` (``["region", ("amount",
-        "desc")]``). Called again with the same name, the table is made that other way.
+        "desc")]``). `every` groups a column of dates by month or year (``{"date":
+        "month"}``); `chart` is how the app draws the table (``{"kind": "bar", "x":
+        "region", "y": "amount"}``; kinds bar, line, spread). Called again with the same
+        name, the table is made that other way.
         Its rows cannot be changed themselves; it can have calculated columns of its own
         (``set_formula``). Returns what ``recalculate`` returns."""
         hows = ("sum", "mean", "median", "min", "max", "count", "n_unique", "first", "last")
@@ -406,6 +409,10 @@ class Store:
                 else:
                     made.append({"name": value, "expr": str(how)})
             spec["values"] = made
+        if every:
+            spec["every"] = dict(every)
+        if chart:
+            spec["chart"] = dict(chart)
         if sort is not None:
             spec["sort"] = [{"column": c, "desc": False} if isinstance(c, str) else {"column": c[0], "desc": str(c[1]).lower().startswith("desc")} for c in ([sort] if isinstance(sort, str) else sort)]
         return self._tables("derive", table=name, spec=spec)

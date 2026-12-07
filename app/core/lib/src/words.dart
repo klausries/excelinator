@@ -102,6 +102,13 @@ abstract final class W {
   static const enumOf = 'Auswahl aus den Werten, die jetzt darin stehen (Enum)';
   static const outOfDerive = 'Aus der Auswertung nehmen';
   static const addCount = '+ Anzahl';
+  static const chart = 'Diagramm';
+  static const bars = 'Balken';
+  static const line = 'Linie';
+  static const spread = 'Verteilung';
+  static const noChart = 'Kein Diagramm';
+  static const saveChart = 'Diagramm als Bild speichern';
+  static const suggested = 'Vorschläge:';
   static const sumAs = 'Zusammenfassen als';
   static const stateNow = 'Stand von jetzt';
   static const backHere = 'Zu diesem Stand zurück';

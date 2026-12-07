@@ -2,6 +2,14 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Suggestions and charts: above a table of data up to three analyses that fit its
+  columns (»Summe von umsatz je region«, »Datum erkannt: je Monat auswerten«, »Anzahl je
+  region«), each made with one press and with its chart; one pressed away stays away.
+  An analysis can be drawn as bars, a line or the spread of a column (menu »Diagramm«);
+  the chart is part of how it is made (`chart` in the spec of `derive`) and is there
+  after a reload. A new part `Chart`: SVG in the page (with »Diagramm als Bild
+  speichern« as PNG), painted on the desktop, read out as text. `every` groups a column
+  of dates by month or year.
 - Functions of today's Excel are calculated and translated: XLOOKUP, XMATCH, IFNA, IFS,
   SWITCH, LET, CONCAT and RANK.EQ are written with the classic functions in the working
   copy of a workbook (`xl_engine::modern`); the file keeps them. Forms that are not the

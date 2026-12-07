@@ -144,6 +144,17 @@ def test_a_table_is_made_from_others_and_follows_them(tmp_path):
         store.derive("Bad", "Orders", group="region", values={"x": ("middle", "qty")})
     assert "Bad" not in store.tables
 
+    # Dates by month, and how the app draws it.
+    import datetime
+    pl.DataFrame({"day": [datetime.date(2026, 1, 5), datetime.date(2026, 1, 20), datetime.date(2026, 2, 3)], "n": [1, 2, 4]}).write_parquet(folder / "Days.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+    store.derive("ByMonth", "Days", group="day", values={"n": "sum"}, every={"day": "month"}, sort="day", chart={"kind": "line", "x": "day", "y": "n"})
+    assert store.read("ByMonth").rows() == [(datetime.date(2026, 1, 1), 3), (datetime.date(2026, 2, 1), 4)]
+    assert store.tables["ByMonth"]["derived"]["chart"]["kind"] == "line"
+    with pytest.raises(ValueError, match="month or year"):
+        store.derive("ByWeek", "Days", group="day", values={"n": "sum"}, every={"day": "week"})
+
 
 
 def test_an_analysis_stands_beside_the_workbook_and_follows_it(tmp_path):

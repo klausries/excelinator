@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'backend.dart';
+import 'chart.dart';
 import 'grid.dart';
 import 'parts.dart';
 import 'suggest.dart';
@@ -81,6 +82,16 @@ class App {
   GridNav? nav;
   int total = 0, all = 0;
   Json summary = {};
+
+  /// The rows a chart of the table shown is drawn from (an analysis with a chart).
+  List<Json> chartRows = const [];
+
+  /// The table (store and name) [chartRows] are of: a chart is drawn of its own rows only.
+  String? chartOf;
+
+  /// For each table (by store, name and version of the store): the column of text
+  /// with few values that suggestions group by, read once from its profile.
+  final grouping = <String, String?>{};
   final picked = <int>{};
   String? pickedName;
 

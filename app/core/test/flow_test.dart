@@ -1038,6 +1038,47 @@ void main() {
     expect(filterOf('n', '= 1.000; 2,5; leer'), {'column': 'n', 'op': 'in', 'value': ['1000', '2.5', null]});
   });
 
+  test('suggestions above a table make an analysis with its chart, which stays; one pressed away is gone', () async {
+    await app.backend.call('new_table', {'store': 'Plan', 'name': 'Umsatz', 'text': 'region\tamount\tdate\nNord\t10\t2026-01-05\nSüd\t20\t2026-01-20\nNord\t5\t2026-02-03\nOst\t7\t2026-02-10\n'});
+    await after(() => app.go(const Place('Plan', Level.data, 'Umsatz')));
+    List<String> suggested() => [
+      for (final a in app.screen.parts.whereType<Act>())
+        if ('${a.id}'.startsWith('suggest.') && !'${a.id}'.endsWith('.no')) a.label,
+    ];
+    expect(suggested(), ['Summe von amount je region', 'Datum erkannt: je Monat auswerten', 'Anzahl je region']);
+    expect(app.press('suggest.sum'), isTrue);
+    await app.settled;
+    expect(app.place.item, 'amount_je_region');
+    var chart = app.screen.parts.whereType<Chart>().single;
+    expect((chart.kind, chart.title), (ChartKind.bar, 'amount je region'));
+    expect([for (final p in chart.points) '${p.$1} ${p.$3}'], ['Süd 20', 'Nord 15', 'Ost 7']);
+    // By month: a line, its points the months.
+    await after(() => app.go(const Place('Plan', Level.data, 'Umsatz')));
+    expect(suggested(), isNot(contains('Summe von amount je region')), reason: 'made already');
+    expect(app.press('suggest.month'), isTrue);
+    await app.settled;
+    chart = app.screen.parts.whereType<Chart>().single;
+    expect(chart.kind, ChartKind.line);
+    expect([for (final p in chart.points) '${p.$1} ${p.$3}'], ['01.2026 30', '02.2026 12']);
+    // Drawn another way from its menu; the chart is part of how the analysis is made, so a
+    // new start of the app shows it.
+    expect(app.press('chart.spread'), isTrue);
+    await app.settled;
+    expect(app.screen.parts.whereType<Chart>().single.kind, ChartKind.spread);
+    expect(app.press('chart.bar'), isTrue);
+    await app.settled;
+    final again = App(HttpBackend(server.base), host)..go(const Place('Plan', Level.data, 'amount_je_Monat'));
+    await again.settled;
+    expect(again.screen.parts.whereType<Chart>().single.kind, ChartKind.bar);
+    expect(app.press('chart.none'), isTrue);
+    await app.settled;
+    expect(app.screen.parts.whereType<Chart>(), isEmpty);
+    // Pressed away: not suggested again.
+    await after(() => app.go(const Place('Plan', Level.data, 'Umsatz')));
+    expect(app.press('suggest.count.no'), isTrue);
+    expect(suggested(), isEmpty, reason: 'one made, one made, one pressed away');
+  });
+
   test('a pivot table of a table opens as an analysis with the same sums', () async {
     File('$root/tests/m365/pivot.xlsx').copySync('${server.workspace.path}/pivot.xlsx');
     final store = (await app.backend.call('open', {'file': 'pivot.xlsx'}))['store'] as String;

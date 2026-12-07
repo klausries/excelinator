@@ -149,6 +149,8 @@ footer#status .error { color: var(--errorText); }
 .chip.table { color: var(--table); } .chip.cells { color: var(--cells); } .chip.block { color: var(--block); }
 a.chip:hover { text-decoration: none; background: var(--panel); }
 table.plain { border-collapse: collapse; margin: 6px 0 14px; }
+figure.chart { margin: 4px 12px 10px; display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+figure.chart svg { max-width: 100%; height: auto; border: 1px solid var(--line); }
 table.plain th { background: var(--head); font-weight: 600; border-bottom: 1px solid var(--line); }
 table.plain th, table.plain td { border-bottom: 1px solid var(--grid); padding: 5px 14px 5px 8px; text-align: left; vertical-align: top; }
 table.plain tr:hover td { background: color-mix(in srgb, var(--panel) 50%, var(--bg)); }

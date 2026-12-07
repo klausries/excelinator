@@ -19,6 +19,7 @@ void main() {
         Listing() => 'Listing',
         DataGrid() => 'DataGrid',
         SheetGrid() => 'SheetGrid',
+        Chart() => 'Chart',
       });
       switch (p) {
         case Parts(:final lay, :final kids):
