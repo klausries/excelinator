@@ -6,9 +6,9 @@
 # python   the package as it is released (its engine as WebAssembly), all Python tests
 # app      the app's core against the real server, the page in Chrome, and that the page
 #          kept in the repository is the page of its sources
-# web      the module the page runs on without a server, built, and its tests
-# windows  the package and the server on Windows (allowed to fail until it is clean:
-#          what fails there is listed in measure/known.tsv)
+# web      the module the page runs on without a server, built, and its tests; the page
+#          (tools/build_site.sh) for the bridge's tests on Windows
+# windows  the package, the server and the bridge (with the page built by web) on Windows
 name: ci
 on:
   push:
@@ -57,9 +57,14 @@ jobs:
         run: |
           test "$(sh tools/page_source.sh)" = "$(cat crates/xl-mcp/web/source.sha)" || { echo "crates/xl-mcp/web is older than app/core and app/web: run tools/build_app.sh"; exit 1; }
       - run: cargo build --profile quick -p xl-mcp
-      - run: cd app/core && dart pub get && dart test -r github
+      - name: the app's core against the server (what fails is said as an annotation)
+        run: |
+          cd app/core && dart pub get
+          dart test -r expanded 2>&1 | tee dart.txt || { msg=$(grep -A40 "\[E\]" dart.txt | head -120 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'); echo "::error title=app core::$msg"; exit 1; }
       - name: the page in Chrome (without the module of the page alone, see web)
-        run: cd app/web && dart pub get && dart test -r github -p chrome test/surface_test.dart test/grid_test.dart
+        run: |
+          cd app/web && dart pub get
+          dart test -r expanded -p chrome test/surface_test.dart test/grid_test.dart 2>&1 | tee dart.txt || { msg=$(grep -A40 "\[E\]" dart.txt | head -120 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'); echo "::error title=app web::$msg"; exit 1; }
 
   web:
     runs-on: ubuntu-latest
@@ -75,18 +80,28 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: 3.14.0-315.3.beta
+      - run: dart pub global activate jaspr_cli
       - name: wasi-sdk (C of the module, zstd, needs the headers of WebAssembly)
         run: |
           curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
           echo "CC_wasm32_wasip1=$RUNNER_TEMP/wasi-sdk-25.0-x86_64-linux/bin/clang" >> "$GITHUB_ENV"
-      - run: sh tools/build_web.sh
+      - run: sh tools/build_site.sh
       - run: cd app/web && dart pub get && dart test -r github -p chrome test/wasm_test.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: target/site
 
   windows:
     runs-on: windows-latest
-    continue-on-error: true
+    needs: web
     steps:
       - uses: actions/checkout@v4
+      # The page, for the bridge's tests (bindings/python/tests/test_bridge.py, with Chrome).
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: target/site
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
@@ -98,5 +113,7 @@ jobs:
         run: |
           uv venv check --python 3.12
           uv pip install --python check/Scripts/python.exe dist/*.whl pytest hypothesis openpyxl xlsxwriter python-calamine fastexcel xlrd xlwt lxml pillow pyarrow numpy
-          check/Scripts/python.exe -m pytest bindings/python/tests -q -p no:cacheprovider
+          check/Scripts/python.exe -m pytest bindings/python/tests -q -rfs -p no:cacheprovider 2>&1 | tee pytest.txt || { grep -E "^(FAILED|ERROR) " pytest.txt | sed 's/^/::error::/'; exit 1; }
+          tail -1 pytest.txt | sed 's/^/::notice::python on Windows: /'
+          grep -q "SKIPPED.*test_bridge" pytest.txt && echo "::notice::bridge skipped" || true
       - run: cargo test --profile quick -p xl-mcp
