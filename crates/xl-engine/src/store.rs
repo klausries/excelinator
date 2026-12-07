@@ -1864,7 +1864,7 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
     // The first run after the file was opened: what the engine calculates against what
     // Excel stored in the file (later runs compare the engine with itself).
     if !dir.join(ARRIVAL).exists() {
-        let _ = put(&dir.join(ARRIVAL), serde_json::to_string_pretty(&arrival(&wb, &done, &calc, &bytes)).unwrap_or_default());
+        let _ = put(&dir.join(ARRIVAL), serde_json::to_string_pretty(&arrival(&wb, &done, &calc, &bytes, &after)).unwrap_or_default());
     }
     let (out, kept_base) = xl_cells::update_bytes_report(bytes, &done).map_err(|e| e.to_string())?;
     report.kept_base = kept_base;
@@ -1896,7 +1896,7 @@ fn run_with(b: &dyn Backend, dir: &Path, cells: &[(String, String, J)]) -> Resul
 /// file holds that is not shown here (charts, pivot tables, macros, queries).
 pub const ARRIVAL: &str = "arrival.json";
 
-fn arrival(stored: &Workbook, done: &Workbook, calc: &crate::lift::Calculation, bytes: &[u8]) -> J {
+fn arrival(stored: &Workbook, done: &Workbook, calc: &crate::lift::Calculation, bytes: &[u8], regions: &[crate::regions::Region]) -> J {
     let left: HashSet<usize> = calc.uncomputed.iter().map(|(i, _)| *i).collect();
     let at = crate::frame::cell_index(done);
     let (mut same, mut differ, mut open) = (0u64, Vec::new(), 0u64);
@@ -1931,7 +1931,13 @@ fn arrival(stored: &Workbook, done: &Workbook, calc: &crate::lift::Calculation, 
         "first_different": differ.into_iter().take(20).collect::<Vec<_>>(),
         "not_compared": open,
         "charts": count("xl/charts/chart"),
-        "pivots": count("xl/pivotTables/"),
+        "pivots": count("xl/pivotTables/pivotTable"),
+        // Each pivot table: what it is made from, and whether it can be an analysis here.
+        "pivot_tables": crate::pivots::offered(
+            crate::pivots::read(bytes),
+            &regions.iter().map(|r| (r.name.clone(), done.sheets[r.area.sheet as usize].name.clone(), r.range())).collect::<Vec<_>>(),
+            &crate::pivots::excel_tables(stored),
+        ),
         "macros": names.iter().any(|n| n.ends_with("vbaProject.bin")),
         "queries": count("xl/queryTables/") + count("xl/connections.xml"),
         "functions": functions,

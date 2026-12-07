@@ -2,6 +2,16 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- Functions of today's Excel are calculated and translated: XLOOKUP, XMATCH, IFNA, IFS,
+  SWITCH, LET, CONCAT and RANK.EQ are written with the classic functions in the working
+  copy of a workbook (`xl_engine::modern`); the file keeps them. Forms that are not the
+  same (a search mode, from the end, a result of several columns) stay with Excel.
+  MAXIFS, MINIFS and TEXTJOIN are not yet calculated.
+- Pivot tables are read from the file (`xl_engine::pivots`): source, row, column and
+  value fields; `arrival.json` has them as `pivot_tables`. One made from a table of the
+  store with rows and values only is offered as an analysis (»Pivot ›…‹ hier als
+  Auswertung öffnen«, the same sums); the others say why they stay in the workbook.
+  Test workbook `tests/m365/pivot.xlsx` (`tools/make_pivot.py`).
 - A wildcard in a criterion or lookup key no longer leaves the whole column: the rows the
   plan is not right for keep their values (the workbook's), the others are calculated,
   and the column says »n Zeilen rechnen über die Excel-Mappe« (data alone: »nicht

@@ -963,6 +963,78 @@ fn on_arrival_the_store_says_whether_it_calculates_as_excel_and_what_stays_in_th
 }
 
 #[test]
+fn todays_excel_functions_calculate_as_excel_and_without_the_workbook() {
+    let app = App::start("modern");
+    let m365 = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/m365");
+    for file in ["ifs_switch.xlsx", "ifna_vlookup.xlsx", "let.xlsx", "xlookup.xlsx", "xmatch_index.xlsx"] {
+        std::fs::copy(m365.join(file), app.dir.join(file)).unwrap();
+        let s = app.call("open", json!({ "file": file }))["store"].as_str().unwrap().to_string();
+        app.call("run", json!({ "store": &s }));
+        let t = app.call("tables", json!({ "store": &s }));
+        assert_eq!(t["arrival"]["different"], 0, "{file}: {}", t["arrival"]);
+        let columns: Vec<J> = t["tables"].as_array().unwrap().iter().flat_map(|t| t["columns"].as_array().cloned().unwrap_or_default()).filter(|c| c["logic"].is_string()).collect();
+        // Each is translated: what keeps a column with the workbook is not the function
+        // (an exact lookup of text keeps it for what Excel reads as a pattern).
+        assert!(columns.len() >= 2, "{file}: {t}");
+        for c in columns.iter().filter(|c| c["state"] == "kept") {
+            assert!(c["why"].as_str().unwrap().contains("wildcard in a lookup key"), "{file}: {c}");
+        }
+        assert!(t["arrival"]["functions"].as_array().unwrap().is_empty(), "{file}: {}", t["arrival"]);
+    }
+}
+
+#[test]
+fn a_pivot_table_of_a_table_opens_as_an_analysis_with_the_same_sums() {
+    let app = App::start("pivot");
+    let m365 = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/m365");
+    // tests/m365/pivot.xlsx (tools/make_pivot.py): the table »Umsatz« and a pivot table over it.
+    std::fs::copy(m365.join("pivot.xlsx"), app.dir.join("pivot.xlsx")).unwrap();
+    let s = app.call("open", json!({ "file": "pivot.xlsx" }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": &s }));
+    let a = app.call("tables", json!({ "store": &s }))["arrival"].clone();
+    let p = a["pivot_tables"][0].clone();
+    assert_eq!((p["name"].as_str(), p["sheet"].as_str(), p["table"].as_str()), (Some("Umsatz je Region"), Some("Pivot"), Some("Umsatz")), "{a}");
+    assert!(p["why"].is_null(), "{p}");
+    // Opened as an analysis: the sums the pivot table shows.
+    assert_eq!(p["as"], "Umsatz_je_Region");
+    app.call("derive", json!({ "store": &s, "name": p["as"], "spec": p["spec"] }));
+    assert_eq!(app.column(&s, "Umsatz_je_Region", "region"), vec![json!("Nord"), json!("Ost"), json!("Süd")]);
+    assert_eq!(app.column(&s, "Umsatz_je_Region", "Summe von amount"), vec![json!(15), json!(7), json!(23)]);
+    assert_eq!(app.column(&s, "Umsatz_je_Region", "Anzahl von qty"), vec![json!(2), json!(1), json!(2)]);
+    // What the pivot sheet holds says the same.
+    let wb = xl_cells::read_bytes(std::fs::read(m365.join("pivot.xlsx")).unwrap()).unwrap();
+    let c = &wb.cells;
+    let shown: Vec<f64> = (0..c.len()).filter(|&i| wb.sheets[c.sheet[i] as usize].name == "Pivot" && c.col[i] == 1 && (1..4).contains(&c.row[i])).map(|i| c.num[i]).collect();
+    assert_eq!(shown, vec![15.0, 7.0, 23.0]);
+
+    // One with a column field stays in the workbook and says why.
+    let mut bytes = Vec::new();
+    {
+        use std::io::{Read, Write};
+        let mut from = zip::ZipArchive::new(std::fs::File::open(m365.join("pivot.xlsx")).unwrap()).unwrap();
+        let mut to = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for i in 0..from.len() {
+            let mut f = from.by_index(i).unwrap();
+            let name = f.name().unwrap().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "xl/pivotTables/pivotTable1.xml" {
+                data = String::from_utf8(data).unwrap().replace("<dataFields", "<colFields count=\"1\"><field x=\"1\"/></colFields><dataFields").into_bytes();
+            }
+            to.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            to.write_all(&data).unwrap();
+        }
+        to.finish().unwrap();
+    }
+    std::fs::write(app.dir.join("wide.xlsx"), &bytes).unwrap();
+    let s = app.call("open", json!({ "file": "wide.xlsx" }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": &s }));
+    let p = app.call("tables", json!({ "store": &s }))["arrival"]["pivot_tables"][0].clone();
+    assert_eq!((p["why"].as_str(), p["columns"][0].as_str()), (Some("columns"), Some("product")), "{p}");
+    assert!(p["spec"].is_null());
+}
+
+#[test]
 fn an_analysis_stands_beside_the_workbook_and_follows_it() {
     let app = App::start("beside");
     std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();

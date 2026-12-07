@@ -1,20 +1,20 @@
 # notes_check corpus/src-enron 40 corpus/lo-oracle 3 tests/m365 1  (MAX_CELLS=20000)
-workbooks	524
+workbooks	525
 left_out	174
 cells	98880
 exception_cells	1184
-done	82693
-same	74554
+done	82740
+same	74602
 different	0
 stale_same	1822
-stale_different	343
-no_reference	5974
-kept	16187
+stale_different	355
+no_reference	5961
+kept	16140
 from_kept	5880
-why	7529	it depends on the value of a cell
+why	7548	it depends on the value of a cell
 why	1725	function INDGENCOST
 why	1399	live data link (DDE)
-why	1261	rows the translation does not hold for
+why	1297	rows the translation does not hold for
 why	1124	data held numbers and holds String now
 why	791	on a circular reference
 why	421	function DAYS360
@@ -33,7 +33,6 @@ why	24	range where one value is wanted, partly beside the formula's rows
 why	22	function MDURATION
 why	22	function SUBSTITUTE
 why	20	function RADIANS
-why	20	function _XLFN.IFNA
 why	19	function MODE
 why	19	lookup table form
 why	17	function LARGE
@@ -47,7 +46,6 @@ why	14	function ACOS
 why	14	function ATAN
 why	14	function SIN
 why	14	function SMALL
-why	14	function _XLFN.CONCAT
 why	13	approximate lookup in keys that are not in order
 why	13	function ASIN
 why	13	function ASINH
@@ -59,12 +57,6 @@ why	12	function DEC2BIN
 why	12	function DEGREES
 why	12	function SINH
 why	12	function T
-why	12	function _XLFN.IFS
-why	12	function _XLFN.LET
-why	12	function _XLFN.RANK.EQ
-why	12	function _XLFN.SWITCH
-why	12	function _XLFN.XLOOKUP
-why	12	function _XLFN.XMATCH
 why	11	function ATAN2
 why	11	function ATANH
 why	11	function COSH
@@ -108,6 +100,7 @@ why	5	reference to another workbook that is not kept in the file
 why	4	SUBTOTAL that leaves out hidden rows
 why	4	data held a number and holds none now
 why	4	function CODE
+why	4	function _XLFN.CONCAT
 why	4	function _XLFN.MAXIFS
 why	4	function _XLFN.MINIFS
 why	3	a large range over part of a table

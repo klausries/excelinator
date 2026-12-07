@@ -20,6 +20,8 @@ pub mod excel;
 pub mod frame;
 pub mod ir;
 pub mod lift;
+pub mod modern;
+pub mod pivots;
 pub mod long;
 pub mod plans;
 pub mod refresh;

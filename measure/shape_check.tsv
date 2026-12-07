@@ -1,11 +1,11 @@
 # shape_check corpus/src-enron 40 corpus/lo-oracle 3 tests/m365 1
 23	a row less: not written
-736	a row less: the regions are the same
+738	a row less: the regions are the same
 1	and back: NOT the workbook it was
-758	and back: the workbook as it was
+760	and back: the workbook as it was
 14	more rows: not written
-759	more rows: the regions are the same, the table two rows longer
-66	runs that wrote the workbook afresh (not onto its old file)
-773	tables
-524	workbooks
+761	more rows: the regions are the same, the table two rows longer
+69	runs that wrote the workbook afresh (not onto its old file)
+775	tables
+525	workbooks
 3	workbooks left out (no store, or not run)

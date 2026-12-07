@@ -246,6 +246,20 @@ Das Blatt der Mappe zeigt die Zellen, wie die Mappe sie formatiert.
 mit Punkt oder Umlaut), rechnet der Rechenkern und übersetzt sie in Pläne; dafür liest er die Tabellen der Datei und
 setzt für jeden Bezug den Bereich ein, für den er steht. In der Datei bleiben die Formeln, wie sie geschrieben sind.
 
+**Neuere Funktionen.** XVERWEIS, XVERGLEICH, WENNNV, WENNS, ERSTERWERT, LET, TEXTKETTE (ohne Bereiche) und RANG.GLEICH
+schreibt der Rechenkern in seiner Arbeitskopie mit den klassischen Funktionen (WENNNV als `WENN(ISTNV(…))`, XVERWEIS
+als `INDEX(…; VERGLEICH(…; 0))`, LET durch Einsetzen der Namen) und rechnet und übersetzt sie so; in der Datei bleiben
+sie, wie sie geschrieben sind. Formen, die nicht dasselbe sind, bleiben bei Excel: XVERWEIS mit Suchmodus, von hinten
+oder mit mehreren Ergebnisspalten. MAXWENNS, MINWENNS und TEXTVERKETTEN rechnet der Rechenkern noch nicht.
+
+**Pivot-Tabellen.** Beim Öffnen liest der Speicher jede Pivot-Tabelle der Datei: woraus sie gemacht ist, ihre
+Zeilen-, Spalten- und Wertfelder. Ist sie aus einer Tabelle gemacht, die hier eine Tabelle ist, und hat sie nur
+Zeilenfelder und Werte (Summe, Anzahl, Mittelwert, Max, Min), bietet die Zeile über den Daten »Pivot ›Umsatz je
+Region‹ hier als Auswertung öffnen«: eine Auswertung mit denselben Zeilen und Werten, die den Daten folgt. Sonst sagt
+die Zeile, warum sie in der Mappe bleibt (Spaltenfelder, berechnete Felder, Filter, Gruppen, Werte als Anteil, eine
+andere Funktion, Daten aus einer anderen Datei). Die Pivot-Tabelle selbst bleibt in jedem Fall in der Mappe.
+`arrival.json` hat sie unter `pivot_tables` (mit `spec`, der Ableitung für `derive`, wo es geht).
+
 **Wenn ein Plan nicht hält.** Manche Formeln rechnen hier nur für die meisten Werte genau wie Excel: SUMMEWENN mit
 einem Kriterium, das einen Platzhalter (`*`, `?`) oder einen Vergleich (`>10`) enthält, ein Suchwert mit Platzhalter.
 Trifft die Neuberechnung auf so einen Wert, behalten genau diese Zeilen ihre Werte (mit Mappe die von Excel), alle
@@ -1137,17 +1151,17 @@ nicht. Die Übersetzung schreibt Ausnahmezeilen mit eigener Formel noch nicht au
 
 **Geprüft und nicht geprüft**
 
-- Gemessen und festgehalten (`tools/measure.sh`, Dateien in `measure/`, Stand 2026-12-06): an 501 Mappen des Korpus
-  (Enron jede 40., LibreOffice-Testmappen jede 3.) und 23 eigenen, mit Microsoft 365 gebauten und von Excel gerechneten
-  Mappen (`tests/m365`): Aus den Notizen gerechnet werden 83,4 % der berechneten Zellen, keine abweichend von der
-  Rechnung der Mappe. Der Rechenkern gegen die Werte, die Excel gespeichert hat: 402 Enron-Mappen und die 23 eigenen,
-  keine Zelle abweichend; von den 448 Formelzellen der eigenen Mappen rechnet er 120, nicht aber Formeln mit
-  Tabellenbezügen (`Orders[amount]`) und die neueren Funktionen (XVERWEIS, WENNS, LET …). Dazu Rückschreiben ohne
+- Gemessen und festgehalten (`tools/measure.sh`, Dateien in `measure/`, Stand 2026-12-07): an 501 Mappen des Korpus
+  (Enron jede 40., LibreOffice-Testmappen jede 3.) und 24 eigenen, mit Microsoft 365 gebauten und von Excel gerechneten
+  Mappen (`tests/m365`): Aus den Notizen gerechnet werden 83,7 % der berechneten Zellen, keine abweichend von der
+  Rechnung der Mappe. Der Rechenkern gegen die Werte, die Excel gespeichert hat: 402 Enron-Mappen und die 24 eigenen,
+  keine Zelle abweichend; von den 448 Formelzellen der eigenen Mappen rechnet er 426 (mit Tabellenbezügen und den
+  neueren Funktionen; nicht MAXWENNS, MINWENNS, TEXTVERKETTEN und Formeln, die Zellen davon lesen). Dazu Rückschreiben ohne
   geänderte Zelle; ein Agentenlauf über MCP an zwei Mappen; Claude Desktop über MCP mit drei Aufgaben an zwei Mappen
   (alle richtig gelöst, vor Kopfzeilen und Stapeln).
-- Rückweg bei geänderter Zeilenzahl, an denselben Mappen (`shape_check`, bis zu drei Tabellen je Mappe, 773
-  Tabellen): zwei Zeilen mehr gehen bei 759 mit unverändertem Aufbau, 14 lehnt `run` ab; von den 759 kommen 758 nach dem
-  Wegnehmen der Zeilen Zelle für Zelle zur alten Mappe zurück; eine Zeile weniger geht bei 736, 23 lehnt `run` ab. 66
+- Rückweg bei geänderter Zeilenzahl, an denselben Mappen (`shape_check`, bis zu drei Tabellen je Mappe, 775
+  Tabellen): zwei Zeilen mehr gehen bei 761 mit unverändertem Aufbau, 14 lehnt `run` ab; von den 761 kommen 760 nach dem
+  Wegnehmen der Zeilen Zelle für Zelle zur alten Mappe zurück; eine Zeile weniger geht bei 738, 23 lehnt `run` ab. 69
   Läufe mussten die Mappe neu schreiben statt auf die alte Datei (vor allem `.xls`).
 - In Excel geprüft (`tools/excel_shape.py`, eine gebaute Mappe mit Excel-Tabelle, Summe, bedingtem Format,
   Gültigkeitsregel, definiertem Namen): Die um drei Zeilen gewachsene Mappe öffnet ohne Reparatur, Excel rechnet

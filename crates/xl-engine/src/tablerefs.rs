@@ -135,14 +135,15 @@ fn range_of(t: &Table, spec: &str, sheet: u32, row: u32, sheets: &[String]) -> O
 /// A formula of the cell at (sheet, row, col) with its references to tables written as
 /// the ranges they stand for (what cannot be stays as it is).
 pub fn resolve_formula(wb: &Workbook, formula: &str, sheet: u32, row: u32, col: u32) -> String {
-    if !formula.contains('[') {
+    let modern = crate::modern::has_modern(formula);
+    if !formula.contains('[') && !modern {
         return formula.to_string();
     }
     let all = tables(wb);
-    if all.is_empty() {
-        return formula.to_string();
-    }
     let Ok(e) = xl_formula::parse(formula.trim_start_matches('=')) else { return formula.to_string() };
+    if all.is_empty() {
+        return if modern { crate::modern::classic(&e).to_string() } else { formula.to_string() };
+    }
     let sheets: Vec<String> = wb.sheets.iter().map(|s| s.name.clone()).collect();
     let home = all.values().find(|t| t.sheet == sheet && row >= t.first_row && row <= t.last_row && col >= t.first_col && col < t.first_col + t.columns.len() as u32);
     let mut hit = false;
@@ -158,7 +159,9 @@ pub fn resolve_formula(wb: &Workbook, formula: &str, sheet: u32, row: u32, col: 
         }
         _ => None,
     });
-    if hit { new.to_string() } else { formula.to_string() }
+    // Today's functions as the classic ones (after the tables: a result column is seen).
+    let new = if modern { crate::modern::classic(&new) } else { new };
+    if hit || modern { new.to_string() } else { formula.to_string() }
 }
 
 /// The workbook with its formulas' references to tables written as ranges (what cannot
@@ -166,7 +169,8 @@ pub fn resolve_formula(wb: &Workbook, formula: &str, sheet: u32, row: u32, col: 
 /// cells of the workbook it was made from.
 pub fn resolved(wb: &Workbook) -> std::borrow::Cow<'_, Workbook> {
     let all = tables(wb);
-    if all.is_empty() || !wb.cells.formula.iter().flatten().any(|f| f.contains('[')) {
+    let any_modern = wb.cells.formula.iter().flatten().any(|f| crate::modern::has_modern(f));
+    if (all.is_empty() || !wb.cells.formula.iter().flatten().any(|f| f.contains('['))) && !any_modern {
         return std::borrow::Cow::Borrowed(wb);
     }
     let sheets: Vec<String> = wb.sheets.iter().map(|s| s.name.clone()).collect();
@@ -175,7 +179,8 @@ pub fn resolved(wb: &Workbook) -> std::borrow::Cow<'_, Workbook> {
     let mut out = wb.clone();
     for i in 0..wb.cells.len() {
         let Some(f) = &wb.cells.formula[i] else { continue };
-        if !f.contains('[') {
+        let modern = crate::modern::has_modern(f);
+        if !f.contains('[') && !modern {
             continue;
         }
         let Ok(e) = xl_formula::parse(f) else { continue };
@@ -193,7 +198,8 @@ pub fn resolved(wb: &Workbook) -> std::borrow::Cow<'_, Workbook> {
             }
             _ => None,
         });
-        if hit {
+        let new = if modern { crate::modern::classic(&new) } else { new };
+        if hit || modern {
             out.cells.formula[i] = Some(new.to_string());
         }
     }

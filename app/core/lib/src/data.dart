@@ -1010,6 +1010,19 @@ extension _Data on App {
     ];
   }
 
+  /// Why a pivot table stays in the workbook (what `pivots::read` says), in words.
+  static String _pivotWhy(String why) => switch (why) {
+    'columns' => 'Sie verteilt Werte auf Spalten',
+    'calculated' => 'Sie hat berechnete Felder oder Elemente',
+    'filtered' => 'Sie zeigt nur einen Teil der Zeilen (Filter)',
+    'grouped' => 'Sie fasst Datumswerte oder Zahlen zu Gruppen zusammen',
+    'shown_as' => 'Sie zeigt Werte als Anteile oder Differenzen',
+    'source' => 'Ihre Daten kommen aus einer anderen Datei oder Abfrage',
+    'no_table' => 'Ihre Daten sind hier keine Tabelle',
+    _ when why.startsWith('function ') => 'Sie fasst Werte mit ›${why.substring(9)}‹ zusammen',
+    _ => 'Sie ist hier nicht nachzubauen',
+  };
+
   List<Part> _arrival() {
     if (!hasBook || _kept('closed').contains(place.store)) return const [];
     final (polars, all, _) = _moved;
@@ -1055,6 +1068,12 @@ extension _Data on App {
             say('$at: Excel hat ${shown(firstOff['excel'])}, hier ${shown(firstOff['here'])}.', error: true);
           }), link: true, tip: 'Zur ersten Zelle, die abweicht'),
         if (kept.isNotEmpty) Words('Die Mappe enthält ${kept.join(', ')}: Sie bleiben in der Mappe und kommen beim Speichern als Excel-Datei wieder mit.', Tone.soft),
+        // A pivot table made from a table here: opened as an analysis of it, which follows the data.
+        for (final p in list(arrival?['pivot_tables']))
+          if (p['spec'] is Map)
+            Act('Pivot ›${p['name']}‹ hier als Auswertung öffnen', id: 'pivot.${p['name']}', () => _do(() => _deriveNew('${p['as'] ?? p['name']}', (p['spec'] as Map).cast<String, Object?>())), link: true, tip: 'Eine Auswertung von »${p['table']}« mit denselben Zeilen und Werten. Sie folgt den Daten; die Pivot-Tabelle bleibt in der Mappe.')
+          else
+            Words('Pivot ›${p['name']}‹ bleibt in der Mappe: ${_pivotWhy('${p['why']}')}.', Tone.soft),
         if (unworked > 0) Words('${counted(unworked, 'Zelle benutzt', 'Zellen benutzen')} Funktionen, die hier nicht gerechnet werden ($names): Ihre Werte bleiben, wie Excel sie gespeichert hat.', Tone.soft),
         if (first case (final table, final c))
           Act(W.show, id: 'show', () => _do(() async {

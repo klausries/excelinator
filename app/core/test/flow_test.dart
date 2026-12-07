@@ -1038,6 +1038,19 @@ void main() {
     expect(filterOf('n', '= 1.000; 2,5; leer'), {'column': 'n', 'op': 'in', 'value': ['1000', '2.5', null]});
   });
 
+  test('a pivot table of a table opens as an analysis with the same sums', () async {
+    File('$root/tests/m365/pivot.xlsx').copySync('${server.workspace.path}/pivot.xlsx');
+    final store = (await app.backend.call('open', {'file': 'pivot.xlsx'}))['store'] as String;
+    await app.backend.call('run', {'store': store});
+    await after(() => app.go(Place(store, Level.data, 'Umsatz')));
+    expect(app.screen.words, contains('Die Mappe enthält 1 Pivot-Tabelle'));
+    expect(app.press('pivot.Umsatz je Region'), isTrue);
+    await app.settled;
+    expect(app.place.item, 'Umsatz_je_Region');
+    expect(app.screen.grid.column('region'), ['Nord', 'Ost', 'Süd']);
+    expect(app.screen.grid.column('Summe von amount'), ['15', '7', '23']);
+  });
+
   test('numbers as the workbook formats them, single values each as its cell; kept when the data goes on alone, and given there', () async {
     File('$root/app/core/test/data/formats.xlsx').copySync('${server.workspace.path}/formats.xlsx');
     final store = (await app.backend.call('open', {'file': 'formats.xlsx'}))['store'] as String;
