@@ -2,6 +2,13 @@
 
 ## 0.1.0.dev2 (pre-alpha)
 
+- References to Excel tables in cell formulas (`Orders[amount]`,
+  `Umsätze_2024[[#This Row],[qty]]`, `Sales.Q1[#Data]`, `[#Totals]`) are calculated and
+  translated into plans: a working copy of the workbook has them as the ranges they
+  stand for (`xl_engine::tablerefs`); the formulas of the file stay as they are written.
+  The M365 test workbooks now calculate 71.4 % of their formula cells from the notes
+  (was 27.5 %), none different. The check of a port finds its regions by sheet and range
+  after a region was named anew.
 - A plan that did not hold when it last ran (a wildcard in a criterion of SUMIF, in a
   lookup key) is kept beside the notes (`held.json`), given by `tables` as `kept` with
   why, and shown at its column in the words of here, also after the data is read anew.

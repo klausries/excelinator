@@ -225,6 +225,9 @@ fn format_of_column(wb: &Workbook, at: &crate::frame::CellIndex, r: &Region, col
 }
 
 pub(crate) fn notes_of(ex: &dyn Executor, wb: &Workbook, found: &[Region], guarded: bool) -> Vec<J> {
+    // (References to tables as the ranges they stand for, for the plans.)
+    let resolved = crate::tablerefs::resolved(wb);
+    let wb: &Workbook = &resolved;
     let at = crate::frame::cell_index(wb);
     let context = crate::plans::Context::new(wb, found);
     let mut mapper = crate::plans::Mapper::new(wb, found, &context, Some(ex));

@@ -30,5 +30,6 @@ pub mod rows;
 pub mod said;
 pub mod stack;
 pub mod store;
+pub mod tablerefs;
 pub mod tables;
 pub mod view;

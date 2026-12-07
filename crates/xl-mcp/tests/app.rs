@@ -1012,6 +1012,8 @@ fn an_analysis_stands_beside_the_workbook_and_follows_it() {
     assert!(status == 400 && why["error"].as_str().unwrap().starts_with("table_exists(ByItem)"), "{why}");
     app.call("rename", json!({ "store": s, "region": "Orders", "name": "Sales" }));
     assert_eq!(table("ByItem").unwrap()["derived"]["source"], "Sales");
+    // (The port is checked by its regions' places, whatever the store calls them.)
+    app.call("export_port", json!({ "store": s, "replace": true }));
     app.call("patch", json!({ "store": s, "region": "Sales", "patch": { "set": [{ "row": 2, "column": "qty", "value": 1 }] }, "then": "run" }));
     assert_eq!(app.column(s, "ByItem", "amount"), vec![json!(2.0), json!(8.0), json!(2.0)]);
 

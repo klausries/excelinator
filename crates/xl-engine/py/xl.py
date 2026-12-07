@@ -182,7 +182,14 @@ def engine_values(frames):
     workbook's own."""
     import xlcells.openpyxl as real
 
-    return real.load_workbook(HOME / logic()["workbook"]).evaluate({name: f for name, f in frames.items() if f.width})
+    wb = real.load_workbook(HOME / logic()["workbook"])
+    # The regions as the workbook names them (a region named anew in the store keeps its
+    # place): by sheet and range.
+    theirs = {(r.sheet.title, r.ref): r.name for r in wb.regions.values()}
+    name_of = {r["name"]: theirs.get((r["sheet"], r["ref"]), r["name"]) for r in logic()["regions"]}
+    done = wb.evaluate({name_of.get(name, name): f for name, f in frames.items() if f.width})
+    back = {v: k for k, v in name_of.items()}
+    return {back.get(name, name): f for name, f in done.items()}
 
 
 def load_workbook(folder):

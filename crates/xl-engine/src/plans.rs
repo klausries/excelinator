@@ -387,8 +387,10 @@ impl<'a> Mapper<'a> {
         Ok(m)
     }
 
-    fn map_run(&self, run: Run, rows: (u32, u32), single: bool) -> Result<Mapped, String> {
+    fn map_run(&self, mut run: Run, rows: (u32, u32), single: bool) -> Result<Mapped, String> {
         let ex = self.ex.ok_or("no engine to translate with")?;
+        // References to tables as the ranges they stand for, from the run's first row.
+        run.formula = crate::tablerefs::resolve_formula(self.wb, &run.formula, run.sheet, run.row, run.col);
         let t = translate_program_in(ex, self.wb, self.at, self.last_rows, &run)?;
         let l = &t.lifted;
         if l.own.is_some() {

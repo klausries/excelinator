@@ -26,7 +26,7 @@ calculated_values_match_what_excel_stored	why	5982	the result is an error (which
 calculated_values_match_what_excel_stored	why	65	circular reference
 calculated_values_match_what_excel_stored	why	66	function YIELD
 calculated_values_match_what_excel_stored	why	915	reads cells known only when evaluated
-workbooks_of_today_calculate_as_excel_stored_them	computed	120
+workbooks_of_today_calculate_as_excel_stored_them	computed	326
 workbooks_of_today_calculate_as_excel_stored_them	different	0
 workbooks_of_today_calculate_as_excel_stored_them	files	23
 workbooks_of_today_calculate_as_excel_stored_them	formula_cells	448
@@ -40,8 +40,8 @@ workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.LET
 workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.RANK.EQ
 workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.SWITCH
 workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.XLOOKUP
-workbooks_of_today_calculate_as_excel_stored_them	why	14	lookup table form
-workbooks_of_today_calculate_as_excel_stored_them	why	216	table reference
+workbooks_of_today_calculate_as_excel_stored_them	why	12	function _XLFN.XMATCH
+workbooks_of_today_calculate_as_excel_stored_them	why	12	reads a cell not computed
 workbooks_of_today_calculate_as_excel_stored_them	why	4	function _XLFN.CONCAT
 workbooks_of_today_calculate_as_excel_stored_them	why	4	function _XLFN.MAXIFS
 workbooks_of_today_calculate_as_excel_stored_them	why	4	function _XLFN.MINIFS

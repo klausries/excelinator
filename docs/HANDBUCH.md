@@ -241,6 +241,11 @@ Punkt trennt Tausender nur, wo er so steht: `1.234` ist eintausendzweihundertvie
 im Filter `> 1.000` und `< 31.01.2026` ebenso. Kopiert wird in derselben Form, sodass Excel die Werte als Zahlen einfügt.
 Das Blatt der Mappe zeigt die Zellen, wie die Mappe sie formatiert.
 
+**Tabellenbezüge.** Formeln, die Excel-Tabellen beim Namen nennen (`=SUMME(Umsätze_2024[amount])`,
+`=[@qty]*[@price]` in der Datei als `Tabelle[[#This Row],[qty]]`, `[#Daten]`, `[#Ergebnisse]`, auch Tabellennamen
+mit Punkt oder Umlaut), rechnet der Rechenkern und übersetzt sie in Pläne; dafür liest er die Tabellen der Datei und
+setzt für jeden Bezug den Bereich ein, für den er steht. In der Datei bleiben die Formeln, wie sie geschrieben sind.
+
 **Wenn ein Plan nicht hält.** Manche Formeln rechnen hier nur für die meisten Werte genau wie Excel: SUMMEWENN mit
 einem Kriterium, das einen Platzhalter (`*`, `?`) oder einen Vergleich (`>10`) enthält, ein Suchwert mit Platzhalter.
 Trifft die Neuberechnung auf so einen Wert, rechnet sie die Spalte nicht und lässt ihre Werte; die Spalte zeigt

@@ -3,23 +3,22 @@ workbooks	524
 left_out	174
 cells	98880
 exception_cells	1184
-done	82491
-same	74361
+done	82688
+same	74554
 different	0
 stale_same	1822
 stale_different	343
-no_reference	5965
-kept	16389
-from_kept	5879
-why	7528	it depends on the value of a cell
+no_reference	5969
+kept	16192
+from_kept	5880
+why	7529	it depends on the value of a cell
 why	1725	function INDGENCOST
 why	1399	live data link (DDE)
-why	1249	rows the translation does not hold for
+why	1261	rows the translation does not hold for
 why	1124	data held numbers and holds String now
 why	791	on a circular reference
 why	421	function DAYS360
 why	313	volatile function
-why	208	table reference
 why	190	reference to deleted cells (#REF!) as an argument
 why	155	function MEDIAN
 why	123	function HPVAL
@@ -30,13 +29,13 @@ why	55	it reads text as numbers
 why	51	TEXT with a computed format
 why	38	a column it reads holds error values
 why	36	function GENCOST
-why	33	lookup table form
 why	24	range where one value is wanted, partly beside the formula's rows
 why	22	function MDURATION
 why	22	function SUBSTITUTE
 why	20	function RADIANS
 why	20	function _XLFN.IFNA
 why	19	function MODE
+why	19	lookup table form
 why	17	function LARGE
 why	16	ROUND with computed digits
 why	16	function FACT
@@ -65,6 +64,7 @@ why	12	function _XLFN.LET
 why	12	function _XLFN.RANK.EQ
 why	12	function _XLFN.SWITCH
 why	12	function _XLFN.XLOOKUP
+why	12	function _XLFN.XMATCH
 why	11	function ATAN2
 why	11	function ATANH
 why	11	function COSH

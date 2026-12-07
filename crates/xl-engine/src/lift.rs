@@ -3622,6 +3622,10 @@ pub fn calculate_with(ex: &dyn Executor, original: &Workbook) -> (Workbook, Calc
 pub fn calculate_opts(ex: &dyn Executor, original: &Workbook, opts: Options) -> (Workbook, Calculation) {
     const MAX_ROUNDS: u32 = 64;
     let mut out = original.clone();
+    // References to tables as the ranges they stand for (the formulas of `out`, which go
+    // into the file, stay as they are written).
+    let resolved = crate::tablerefs::resolved(original);
+    let original: &Workbook = &resolved;
     let mut calc = Calculation::default();
     let has_externals = original.externals.iter().any(|e| !e.cells.is_empty() || !e.names.is_empty());
     let mut wb = if has_externals { with_externals(original) } else { original.clone() };
