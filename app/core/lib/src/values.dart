@@ -412,7 +412,7 @@ const commonTypes = [
   ('Categorical', 'Kategorie, Werte nach Bedarf'),
 ];
 
-const kinds = {'table': 'Tabelle', 'cells': 'Einzelwerte', 'block': 'Bereich', 'stack': 'Gleiche Blätter', 'derived': 'Auswertung'};
+const kinds = {'table': 'Tabelle', 'cells': 'Einzelwerte', 'block': 'Bereich', 'stack': 'Gleiche Blätter', 'derived': 'PivotTable'};
 
 /// The ways to take one value of the rows of a group: as the engine names them, and in words.
 const groupValues = [

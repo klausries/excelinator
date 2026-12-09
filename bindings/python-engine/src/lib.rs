@@ -581,6 +581,14 @@ fn store_add_sheet(py: Python<'_>, dir: &str, like: &str, name: &str, seen: Opti
     py.detach(|| changing(dir, seen, &format!("sheet {name}"), |d| xl_engine::store::add_sheet(&*engine::backend(), d, like, name))).map_err(PyValueError::new_err)
 }
 
+/// Make a range of a sheet a table (an Excel table in the store's workbook, as Excel's
+/// »Tabelle erstellen« makes one); the regions with their rows afterwards.
+#[pyfunction]
+#[pyo3(signature = (dir, sheet, range, name, header=true, seen=None))]
+fn store_define_table(py: Python<'_>, dir: &str, sheet: &str, range: &str, name: &str, header: bool, seen: Option<u64>) -> PyResult<Vec<(String, usize)>> {
+    py.detach(|| changing(dir, seen, &format!("table {name}"), |d| xl_engine::define::define_table(&*engine::backend(), d, sheet, range, header, name))).map_err(PyValueError::new_err)
+}
+
 /// Change rows of a region of a store, or of a directory of Parquet files with notes: a
 /// patch as JSON (see `xl_engine::view::patched`); the rows the region has afterwards.
 #[pyfunction]
@@ -786,6 +794,7 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(store_read, m)?)?;
     m.add_function(wrap_pyfunction!(store_read_wide, m)?)?;
     m.add_function(wrap_pyfunction!(store_add_sheet, m)?)?;
+    m.add_function(wrap_pyfunction!(store_define_table, m)?)?;
     m.add_function(wrap_pyfunction!(store_patch, m)?)?;
     m.add_function(wrap_pyfunction!(store_rename_region, m)?)?;
     m.add_function(wrap_pyfunction!(store_tables, m)?)?;

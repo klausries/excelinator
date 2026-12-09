@@ -160,3 +160,22 @@ def test_rows_change_in_place_a_change_is_taken_back_and_files_alone_are_data(tm
     plain.recalculate()
     assert plain.read("Orders")["amount"].to_list()[0] == pytest.approx(14.88)
     assert store.read("Orders")["amount"].to_list()[0] == pytest.approx(2.98)
+
+
+def test_a_range_given_is_a_table_as_excel_makes_one(tmp_path):
+    store = book().to_store(tmp_path / "s")
+    gross = store.values("Model")["Gross"]
+    regions = dict(store.define_table("Sales", "A2:D6", "Kern"))
+    assert regions["Kern"] == 4
+    assert store.read("Kern").columns == ["item", "product", "qty", "price"]
+    assert "Kern" in store.regions and "Orders" not in store.regions
+    # What lay beside it is found anew, and calculates as before.
+    assert store.values("Model")["Gross"] == pytest.approx(gross)
+    # The real openpyxl reads it as the Excel table it is.
+    openpyxl = pytest.importorskip("openpyxl")
+    if openpyxl.__name__.startswith("xlcells"):
+        pytest.skip("openpyxl itself is not there")
+    ws = openpyxl.load_workbook(tmp_path / "s" / "workbook.xlsx")["Sales"]
+    assert ws.tables["Kern"].ref == "A2:D6"
+    with pytest.raises(ValueError, match="tables_overlap"):
+        store.define_table("Sales", "C2:F6", "Zwei")

@@ -32,8 +32,6 @@ void main() {
     words.listen(ready.foreign.sink.add);
     ready.foreign.stream.listen(server.sink.add);
     app = App(ChannelBackend(ready.local), PageHost(opened.add));
-    // (These tests go through all the head has; »einfach« has a test of its own.)
-    app.host.remember('detail', 'alles');
     runApp(Surface(app, app.host as PageHost));
     app.start();
   });
@@ -48,15 +46,18 @@ void main() {
     press(the('table.plain button[data-id="open"]'));
     await until(() => has('#grid td[data-at="0,1"]'), what: 'the table');
     expect(the('#sheets .tab.on').textContent, 'Sales', reason: 'the tables are tabs at the foot');
-    expect((has('.tabs button'), has('header .ribbon')), (false, false), reason: 'one sheet: no levels to choose from, the head is one line');
+    expect(has('.tabs button'), isFalse, reason: 'one sheet: no levels to choose from, the head is one line');
+    expect([for (final t in all('#band [role="tab"]')) t.textContent], ['Datei', 'Start', 'Einfügen', 'Daten', 'Formeln', 'Tabellenentwurf', 'Ansicht'], reason: 'the ribbon as in Excel');
     expect([for (final th in all('#grid thead tr:first-child th span')) th.textContent], ['item', 'qty', 'price', 'ƒ amount', '+']);
     expect((cell(0, 1).textContent, cell(0, 3).textContent), ('1', '2,38'));
     // What became of the workbook stands above its data and stays; the way on to Polars
     // stands in the head, and a switch there says where one is.
     await until(() => textOf('#status') == 'model.xlsx ist geöffnet.', what: 'the message that it is open');
-    expect(the('.bar').textContent, allOf(contains('Aus model.xlsx:'), contains('Alle 4 berechneten Werte stimmen mit Excel überein.')));
-    expect([for (final b in all('header button.on')) b.textContent], ['Daten']);
-    expect(has('header button[data-id="program"]'), isTrue);
+    expect(the('.bar', 'Aus model.xlsx:').textContent, contains('Alle 4 berechneten Werte stimmen mit Excel überein.'));
+    // Above it, the way to a database: where one is on it, and what is next.
+    expect(the('.bar', 'In drei Schritten').textContent, allOf(contains('① Mappe geöffnet ✓'), contains('② Tabellen bestätigen')));
+    expect((await inRibbon(app, 'data')).classList.contains('on'), isTrue, reason: '»Ansicht« says where one is');
+    expect(await inRibbon(app, 'program'), isNotNull);
     // A formula says where it runs, and shows itself as Polars writes it when asked.
     press(cell(0, 3));
     await until(() => has('.badge', W.runsHere), what: 'how far the formula is');
@@ -64,6 +65,25 @@ void main() {
     await until(() => has('pre', 'pl.col("qty") * pl.col("price")'), what: 'the formula as Polars writes it');
     press(the('.formula button[data-id="as.polars"]'));
     await until(() => !has('pre'), what: 'the line alone again');
+  });
+
+  test('the way to a database (U2): three steps, each a press on what the page says', () async {
+    press(the('button[data-id="step.confirm"]'));
+    await until(() => has('h2', 'Ihre Datenbank'), what: 'the page »Datei«');
+    expect(the('#band [aria-selected="true"]').textContent, 'Datei');
+    press(the('button[data-id="confirm.all"]'));
+    await until(() => has('.bar', '② Tabellen übernommen ✓'), what: 'step 2 done');
+    press(the('button[data-id="step.pivot"]'));
+    await until(() => has('#sheets .tab.on', 'Sales_Auswertung'), what: 'the PivotTable');
+    expect(has('.bar', 'In drei Schritten'), isFalse, reason: 'the way is gone, once gone');
+    expect(has('#band [data-tab="PivotTable-Analyse"]'), isTrue);
+    // (Taken back: the tests after this one find the store as it was opened.)
+    press(the('header button[data-id="undo"]'));
+    await until(() => !has('#sheets .tab', 'Sales_Auswertung'), what: 'the PivotTable taken back');
+    press(the('#sheets .tab', 'Sales'));
+    await until(() => has('#sheets .tab.on', 'Sales') && has('#grid td[data-at="0,1"]'), what: 'Sales again');
+    await app.settled;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
   });
 
   test('a double click on a value puts a field in its place; Enter takes it', () async {
@@ -123,24 +143,22 @@ void main() {
     press(the('button', 'item: = item0; item2 ×'));
     await until(() => rows() == 4, what: 'all rows');
     expect(has('.bar', '4 Zeilen'), isTrue);
-    press(the('header button[data-id="card"]'));
+    press(await inRibbon(app, 'card'));
     await until(() => !has('#side .item'), what: 'the side closed');
   });
 
-  test('»einfach« first: the rest of the head under »Mehr«, and »?« says what signs and colours mean', () async {
-    app.host.remember('detail', 'einfach');
-    app.go(app.place);
-    await until(() => has('header button[data-id="menu"]'), what: 'the simple head');
-    expect(has('header button[data-id="formulas"]'), isFalse);
-    press(the('header button[data-id="menu"]'));
-    await until(() => has('.menu button[data-id="formulas"]'), what: 'the menu of the head');
-    press(the('.menu button[data-id="detail"]'));
-    await until(() => has('header button[data-id="formulas"]'), what: 'all of the head');
-    press(the('header button[data-id="legend"]'));
+  test('the ribbon: a tab is chosen with a press or the arrow keys; »?« says what signs and colours mean', () async {
+    press(the('#band [data-tab="Einfügen"]'));
+    await until(() => the('#band [aria-selected="true"]').textContent == 'Einfügen', what: 'the tab Einfügen');
+    expect([for (final g in all('#band [role="group"]')) g.getAttribute('aria-label')], ['Tabellen', 'Diagramme']);
+    keyIn(the('#band [data-tab="Einfügen"]'), 'ArrowRight');
+    await until(() => the('#band [aria-selected="true"]').textContent == 'Daten', what: 'the next tab');
+    expect(web.document.activeElement?.getAttribute('data-tab'), 'Daten', reason: 'the key stays on the tabs');
+    press(await inRibbon(app, 'legend'));
     await until(() => has('#side', 'Zeichen und Farben'), what: 'the legend');
-    press(the('header button[data-id="legend"]'));
+    press(await inRibbon(app, 'legend'));
     await until(() => !has('#side', 'Zeichen und Farben'), what: 'the legend closed');
-    expect(app.host.recall('detail'), 'alles');
+    expect(app.host.recall('ribbon'), 'Ansicht');
   });
 
   test('undo takes the change back', () async {
@@ -150,9 +168,9 @@ void main() {
   });
 
   test('the workbook level is a sheet with a name box, ƒx and the sheets as tabs at the foot', () async {
-    press(the('header button[data-id="book"]'));
+    press(await inRibbon(app, 'book'));
     await until(() => has('#grid.sheet'), what: 'the sheet');
-    expect([for (final b in all('header button.on')) b.textContent], ['Mappe']);
+    expect((await inRibbon(app, 'book')).classList.contains('on'), isTrue);
     expect(has('.bar .badge', 'Excel-Mappe'), isTrue);
     expect([for (final t in all('#sheets .tab')) t.textContent], ['Sales', 'Model']);
     expect(the('#sheets .tab.on').textContent, 'Sales');
@@ -175,7 +193,7 @@ void main() {
   });
 
   test('the model level renames a table through a dialog on the page', () async {
-    press(the('header button[data-id="formulas"]'));
+    press(await inRibbon(app, 'formulas'));
     await until(() => has('h2', 'Was sofort rechnet'), what: 'the model');
     press(the('#sheets .tab', 'Sales'));
     await until(() => has('button[data-id="rename.item"]'));
@@ -189,7 +207,7 @@ void main() {
   test('a question can be declined', () async {
     // (The app is done with what the test before asked of it.)
     await app.settled;
-    press(the('header .title button[data-id="start"]'));
+    press(await inRibbon(app, 'start'));
     await until(() => has('table.plain button[data-id="reopen"]'), what: 'the start');
     press(the('table.plain button[data-id="reopen"]'));
     await until(() => has('.dialog'), what: 'the question');
@@ -382,7 +400,7 @@ void main() {
     await until(() => !has('.menu') && active() == the('#grid'), what: 'the menu closed, the cursor back');
     // Alt+↓: the menu of its column.
     keyIn(the('#grid'), 'ArrowDown', alt: true);
-    await until(() => active()?.textContent == 'Aufsteigend sortieren', what: 'the menu of the column');
+    await until(() => active()?.textContent == W.sortUp, what: 'the menu of the column');
     keyIn(active()!, 'Escape');
     await until(() => !has('.menu'));
     // Tab stays in the grid, as in Excel; Escape leaves it, and F6 goes from part to part.
@@ -533,7 +551,7 @@ void main() {
     press(the('.menu button[data-id="group.by"]'));
     await until(() => has('#sheets .tab.on') && the('#sheets .tab.on').textContent == 'Bestand_nach_artikel', what: 'the table made');
     await until(() => has('#grid th[data-col="anzahl"]'), what: 'its columns');
-    expect(has('.bar small', 'Auswertung aus'), isTrue);
+    expect(has('.bar small', 'PivotTable aus'), isTrue);
     expect([for (final th in all('#grid thead tr:first-child th span')) th.textContent], ['artikel', 'menge', 'preis', 'wert', 'anzahl', '+']);
     expect(has('#grid tbody tr.fresh'), isFalse, reason: 'its rows are what its source gives');
     await until(() => has('#grid td[data-at="1,0"]', 'Mutter'), what: 'its rows');
@@ -582,8 +600,8 @@ void main() {
     keyIn(web.document.body!, 'k', ctrl: true);
     expect(web.document.activeElement, command);
     typing(command, 'sort menge');
-    await until(() => has('.suggest div', 'menge › Absteigend sortieren'), what: 'the commands that fit');
-    the('.suggest div', 'menge › Absteigend sortieren').dispatchEvent(web.MouseEvent('mousedown', web.MouseEventInit(bubbles: true, cancelable: true)));
+    await until(() => has('.suggest div', 'menge › ${W.sortDown}'), what: 'the commands that fit');
+    the('.suggest div', 'menge › ${W.sortDown}').dispatchEvent(web.MouseEvent('mousedown', web.MouseEventInit(bubbles: true, cancelable: true)));
     await until(() => the('#grid th[data-col="menge"] span').textContent == 'menge ▼', what: 'the rows sorted');
     expect((command.value, has('.suggest')), ('', false));
     // Enter does the first that fits.
@@ -614,7 +632,7 @@ void main() {
 
     // Beside the data: what the picked column holds; a press on a value filters.
     expect(has('#side .item'), isFalse);
-    press(the('header button[data-id="card"]'));
+    press(await inRibbon(app, 'card'));
     press(the('#grid th[data-col="artikel"]'));
     await until(() => has('#side .item', 'Mutter'), what: 'the values of the column');
     final rows = all('#grid tbody tr:not(.fresh)').length;
@@ -624,21 +642,21 @@ void main() {
     expect((the('#grid tr.filters th:nth-child(2) input') as web.HTMLInputElement).value, '= Mutter');
     press(the('#side .item.on'));
     await until(() => all('#grid tbody tr:not(.fresh)').length == rows, what: 'all rows again');
-    press(the('header button[data-id="card"]'));
+    press(await inRibbon(app, 'card'));
     await until(() => !has('#side .item'), what: 'the side empty');
 
     // The changes so far: one is looked at, and the look is left again.
-    press(the('header button[data-id="history"]'));
+    press(await inRibbon(app, 'history'));
     await until(() => has('#side .item.on', 'Stand von jetzt'), what: 'the history');
     press(all('#side .item')[1]);
     await until(() => has('.bar b', 'Stand nach:'), what: 'the state after a change');
     expect(has('#sheets'), isFalse);
     press(the('.bar button[data-id="now"]'));
     await until(() => !has('.bar b', 'Stand nach:') && has('#sheets .tab.on'), what: 'the data as it is');
-    press(the('header button[data-id="history"]'));
+    press(await inRibbon(app, 'history'));
 
     // At the start, cells pasted are a table.
-    press(the('header .title button[data-id="start"]'));
+    press(await inRibbon(app, 'start'));
     await until(() => has('#landing'), what: 'the start');
     final copied = web.DataTransfer()..setData('text/plain', 'stadt\teinwohner\nKiel\t247,5\nBonn\t330\n');
     web.document.body!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
@@ -670,9 +688,13 @@ void main() {
     for (final word in galleryWords()) {
       expect(text.contains(word) || typed.contains(word), isTrue, reason: 'not drawn: $word');
     }
-    for (final id in ['gallery.on', 'gallery.off', 'gallery.menu']) {
+    for (final id in ['gallery.on', 'gallery.off', 'gallery.menu', 'gallery.ribbon']) {
       expect(has('button[data-id="$id"]'), isTrue, reason: 'no button $id');
     }
+    // The ribbon: its tabs as a reader of the screen knows them, the one chosen, its groups.
+    expect([for (final t in all('#band [role="tab"]')) t.textContent], ['Datei', 'Reiter eins', 'Reiter zwei', 'Reiter im Zusammenhang']);
+    expect(the('#band [aria-selected="true"]').textContent, 'Reiter eins');
+    expect([for (final g in all('#band [role="group"]')) g.getAttribute('aria-label')], ['Gruppe eins', 'Gruppe zwei']);
     expect(the('button[data-id="gallery.off"]').hasAttribute('disabled'), isTrue);
     expect(has('#grid'), isTrue, reason: 'the grid');
     // As a reader of the screen knows a grid: rows counted, each row with its place.

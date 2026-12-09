@@ -42,9 +42,9 @@ extension Assist on App {
       if (a.label.isEmpty || a.label == '+') return;
       final label = '$before${a.label}';
       if (a.run != null) all.add((label, note, a.run!));
-      // (What »Mehr« and »Mappe« hold is named as it is.)
+      // (What »Mappe« holds is named as it is.)
       for (final m in a.menu) {
-        take(a.id == 'more' || a.id == 'book' ? before : '$label › ', m, note);
+        take(a.id == 'book' ? before : '$label › ', m, note);
       }
     }
 
@@ -65,6 +65,11 @@ extension Assist on App {
     final s = screen;
     walk(s.main, kindOf(t?['kind'] ?? 'table'));
     walk(s.head, '');
+    for (final t in s.ribbon?.tabs ?? const <RibbonTab>[]) {
+      for (final g in t.groups) {
+        walk(g.parts, t.name);
+      }
+    }
     for (final a in s.foot) {
       if (a.run != null && a.label != '+' && !a.on) all.add(('Gehe zu ${a.label}', a.note ?? 'Blatt', a.run!));
     }
@@ -72,6 +77,8 @@ extension Assist on App {
     // Every word typed begins a word of the name (or nearly: »sortiere« finds »sortieren«).
     final tokens = typed.toLowerCase().split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)).where((w) => w.isNotEmpty).toList();
     int? fits(String label) {
+      // (A command named just as typed comes first.)
+      if (label.toLowerCase() == typed.trim().toLowerCase()) return -1;
       final words = label.toLowerCase().split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)).where((w) => w.isNotEmpty).toList();
       var score = 0;
       for (final token in tokens) {
@@ -446,4 +453,3 @@ extension Assist on App {
 }
 
 /// The name of the button that holds what is needed less often.
-const more = W.more;

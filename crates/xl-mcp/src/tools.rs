@@ -32,6 +32,8 @@ pub(crate) fn tools(remote: bool) -> J {
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "rows": { "type": "array", "items": { "type": "object" } } }, "required": ["store", "region", "rows"] } },
         { "name": "set_value", "description": "Set the value of one single cell of a `cells` region (an input such as a rate). Call run afterwards.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string", "description": "The cell's name as describe shows it." }, "value": { "description": "A number, text, true/false or null." } }, "required": ["store", "region", "name", "value"] } },
+        { "name": "define_table", "description": "Make a range of a sheet a table, as Excel's Create Table (Ctrl+T) does: an Excel table over it is written into the workbook, and the regions are found anew (the range given wins: what it covers of a region found before is no part of that one any more; the other regions keep their names; analyses are worked out anew). A table of that name is given the range anew. Use it where the regions found are not the tables meant. The store is run before and after.",
+          "inputSchema": { "type": "object", "properties": { "store": store, "sheet": { "type": "string", "description": "The sheet the range is on." }, "range": { "type": "string", "description": "The range, header row included, e.g. A1:D20." }, "header": { "type": "boolean", "description": "Whether the first row of the range is its header (default true); without one the columns are named Spalte1, Spalte2, …" }, "name": { "type": "string", "description": "The name of the table: letters, digits and _, beginning with a letter or _." } }, "required": ["store", "sheet", "range", "name"] } },
         { "name": "add_sheet", "description": "Add a sheet to the workbook as a copy of an existing one (layout, formulas and data; the data are then replaced with write_region). For one more sheet of a stack, e.g. a new month. Call run afterwards.",
           "inputSchema": { "type": "object", "properties": { "store": store, "like": { "type": "string", "description": "The sheet to copy." }, "name": { "type": "string", "description": "The name of the new sheet." } }, "required": ["store", "like", "name"] } },
         { "name": "set_logic", "description": "Set the logic of a column or cell: a formula, e.g. [@qty]*[@price] (columns of the same row), SUM(Orders[amount]) (a whole column of a table), Tax_rate*2 (the single cell `Tax rate`: names are written with _ for spaces and signs), Model!$B$1 (any cell by address). The formula is checked at once. Omit `logic` to turn a calculated column or cell into plain data. Call run afterwards. In data without a workbook (after detach) a column of the own row may be written by its bare name (qty*price), and the formula is calculated at once: no run.",
@@ -223,7 +225,7 @@ pub(crate) fn call(cfg: &Config, name: &str, args: &J) -> Result<String, String>
 }
 
 fn called(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
-    if ["write_region", "append_rows", "set_value", "add_sheet", "set_logic", "run"].contains(&name) {
+    if ["write_region", "append_rows", "set_value", "add_sheet", "define_table", "set_logic", "run"].contains(&name) {
         let dir = cfg.place(text_arg(args, "store")?)?;
         return crate::api::change(&dir, name, || tool(cfg, name, args));
     }
@@ -411,6 +413,11 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
             let df = store::frame_from_rows(&args["rows"], &like)?;
             store::write_frame(&dir, region, &df)?;
             Ok(format!("{region}: {} rows written. Call run to recalculate.", df.height))
+        }
+        "define_table" => {
+            let (sheet, range, table) = (text_arg(args, "sheet")?, text_arg(args, "range")?, text_arg(args, "name")?);
+            let regions = store::define_table(&dir()?, sheet, range, args["header"].as_bool().unwrap_or(true), table)?;
+            Ok(format!("{table} is an Excel table over {sheet}!{range} now. The regions: {}.", regions.iter().map(|(n, rows)| format!("{n} ({rows} rows)")).collect::<Vec<_>>().join(", ")))
         }
         "add_sheet" => {
             let (like, new) = (text_arg(args, "like")?, text_arg(args, "name")?);

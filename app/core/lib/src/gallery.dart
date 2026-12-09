@@ -7,7 +7,7 @@ library;
 import 'parts.dart';
 
 /// The kinds of [Part] a surface must draw: what [gallery] shows of each, by name.
-const partKinds = ['Parts', 'Words', 'Landing', 'Gap', 'Act', 'Entry', 'Pick', 'Listing', 'DataGrid', 'SheetGrid', 'Chart'];
+const partKinds = ['Parts', 'Words', 'Landing', 'Gap', 'Act', 'Entry', 'Pick', 'Listing', 'DataGrid', 'SheetGrid', 'Chart', 'Ribbon'];
 
 /// The words every surface must show of the gallery (one of each kind and way).
 List<String> galleryWords() => [
@@ -15,7 +15,7 @@ List<String> galleryWords() => [
   for (final l in Lay.values) 'Lage ${l.name}',
   'Knopf an', 'Knopf aus', 'Knopf mit Menü', 'Verweis', 'Feld', 'Wahl eins', 'Kopf eins', 'Zeile eins',
   for (final g in Ground.values) 'Grund ${g.name}',
-  'Zelle A1', 'Hier etwas einfügen', 'Diagramm eins',
+  'Zelle A1', 'Hier etwas einfügen', 'Diagramm eins', 'Reiter eins', 'Gruppe eins', 'Knopf im Band',
 ];
 
 Screen gallery({void Function(String what)? did}) {
@@ -30,6 +30,19 @@ Screen gallery({void Function(String what)? did}) {
       const Gap(),
       Act('Verweis', () => done('link'), link: true, href: '#/gallery'),
     ],
+    ribbon: Ribbon(
+      [
+        RibbonTab('Datei', const [], open: () => done('file')),
+        RibbonTab('Reiter eins', [
+          RibbonGroup('Gruppe eins', [Act('Knopf im Band', () => done('ribbon'), id: 'gallery.ribbon'), Act('Noch einer', null)]),
+          RibbonGroup('Gruppe zwei', [Act('Mit Menü', null, menu: [Act('Zeile', () => done('ribbon menu'))])]),
+        ]),
+        RibbonTab('Reiter zwei', const []),
+        RibbonTab('Reiter im Zusammenhang', const [], context: true),
+      ],
+      'Reiter eins',
+      (tab) => done('tab $tab'),
+    ),
     side: [
       Act('Tabelle eins', () => done('side'), link: true, note: 'Tabelle', share: .4),
       const Words('Ton read', Tone.read),

@@ -28,6 +28,10 @@ pub const IDS: &[(&str, &[&str])] = &[
     ("may_not", &["who", "op"]),
     ("not_fitting", &["what"]),
     ("lost_state", &[]),
+    ("header_empty", &["at"]),
+    ("header_twice", &["name"]),
+    ("table_rows", &["range"]),
+    ("tables_overlap", &["range", "table"]),
     ("may_only_read", &["who", "op"]),
 ];
 

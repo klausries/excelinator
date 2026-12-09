@@ -122,6 +122,10 @@ pub mod store {
         xl_engine::store::recalculate(&*backend(), dir)
     }
 
+    pub fn define_table(dir: &Path, sheet: &str, range: &str, header: bool, name: &str) -> Result<Vec<(String, usize)>, String> {
+        xl_engine::define::define_table(&*backend(), dir, sheet, range, header, name)
+    }
+
     pub fn add_sheet(dir: &Path, like: &str, name: &str) -> Result<Vec<String>, String> {
         xl_engine::store::add_sheet(&*backend(), dir, like, name)
     }

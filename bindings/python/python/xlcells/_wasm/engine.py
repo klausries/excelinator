@@ -114,6 +114,10 @@ def store_add_sheet(dir, like, name, seen=None):
     return call("store_add_sheet", _path(dir), like, name, seen)
 
 
+def store_define_table(dir, sheet, range, name, header=True, seen=None):
+    return [tuple(r) for r in call("store_define_table", _path(dir), sheet, range, name, header, seen)]
+
+
 def store_patch(dir, name, patch, seen=None):
     return call("store_patch", _path(dir), name, patch, seen)
 

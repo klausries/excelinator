@@ -110,7 +110,8 @@ Iterable<Part> every(Iterable<Part> parts) sync* {
 }
 
 extension Find on Screen {
-  Iterable<Part> get parts => every([...head, ...side, ...main, ...foot]);
+  /// (The ribbon with all its tabs: each command is a tab and a press away.)
+  Iterable<Part> get parts => every([...head, ...?ribbon?.all, ...side, ...main, ...foot]);
 
   /// The button or link with a label (or the start of one).
   Act act(String label) {

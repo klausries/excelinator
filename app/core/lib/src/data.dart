@@ -181,7 +181,7 @@ extension _Data on App {
     for (var n = 2; taken.contains(name.toLowerCase()); n++) {
       name = '${_tableName(suggested)}_$n';
     }
-    final r = await _change('derive', {'name': name, 'spec': spec}, (_) => 'Auswertung »$name« angelegt: Spalten in »je« und »Werte« ziehen. Ein Doppelklick auf ihren Reiter benennt sie um.');
+    final r = await _change('derive', {'name': name, 'spec': spec}, (_) => 'PivotTable »$name« angelegt: Felder in »Zeilen« und »Werte« ziehen. Ein Doppelklick auf ihren Reiter benennt sie um.');
     if (r != null) await _go(Place(place.store, Level.data, name));
   }
 
@@ -263,7 +263,7 @@ extension _Data on App {
       Parts(Lay.bar, [
         const Words(W.suggested, Tone.soft),
         for (final (k, words, made, spec) in all) ...[
-          Act(words, id: 'suggest.$k', () => _do(() => _deriveNew(made, spec)), link: true, tip: 'Eine Auswertung mit Diagramm, die den Daten folgt'),
+          Act(words, id: 'suggest.$k', () => _do(() => _deriveNew(made, spec)), link: true, tip: 'Eine PivotTable mit Diagramm, die den Daten folgt'),
           Act('×', id: 'suggest.$k.no', () {
             _keep('suggestions', '${place.store}|$name|$k', true);
             _changed();
@@ -294,7 +294,7 @@ extension _Data on App {
   /// Makes the table shown another way (it is one made from others).
   Future<void> _derive(Json spec) async {
     spec.removeWhere((key, value) => value == null || (value is List && value.isEmpty) || (value is String && value.isEmpty));
-    await _change('derive', {'name': place.item, 'spec': spec}, (r) => 'Auswertung neu gemacht. ${outcome(r)}');
+    await _change('derive', {'name': place.item, 'spec': spec}, (r) => 'PivotTable neu berechnet. ${outcome(r)}');
   }
 
   /// The kinds of chart an analysis can be drawn as: bars or a line of its first value
@@ -379,9 +379,9 @@ extension _Data on App {
       // What it is made from is gone: it shows the rows it had, and says why.
       if (t['failed'] != null) Parts(Lay.bar, [Words('Lässt sich nicht neu berechnen: ${plainly(t['failed'] as String)} Sie zeigt die Zeilen von vorher.', Tone.warn)]),
       // Beside a workbook not calculated with the data of now: it reads values of before.
-      if (hasBook && info?['pending'] == true) Parts(Lay.bar, [const Words('Liest Werte, die auf die Mappe warten (»Mappe rechnen«).', Tone.warn)]),
+      if (hasBook && info?['pending'] == true) Parts(Lay.bar, [const Words('Liest Werte, die auf die Mappe warten (Formeln › Neu berechnen).', Tone.warn)]),
       Parts(Lay.bar, [
-        const Words('Auswertung aus', Tone.soft),
+        const Words('PivotTable aus', Tone.soft),
         Pick([for (final x in others) (x['name'] as String, x['name'] as String)], spec['source'] as String?, (v) => set({'source': v, 'join': null, 'group': null, 'values': null, 'filter': null, 'filter_text': null, 'sort': null}), hint: 'Tabelle …'),
         const Words('verbunden mit', Tone.soft),
         Pick(
@@ -464,14 +464,12 @@ extension _Data on App {
                   'values': [for (final x in values) x == v ? {...x, 'how': key} : x],
                 }), on: v['how'] == key),
               if (v['expr'] == null && v['how'] != 'count') Act.line,
-              Act(W.remove, id: 'remove', () => set({
+              Act(W.removeField, id: 'remove', () => set({
                 'values': [for (final x in values) if (x != v) x],
               })),
             ]),
           if (group.isNotEmpty && !values.any((v) => v['how'] == 'count')) Act(W.addCount, id: 'add.count', () => addValue('#'), tip: 'Wie viele Zeilen jede Gruppe hat'),
         ], drop: addValue),
-        // What it is drawn as, above its rows.
-        if (chartMenu(t, spec, group, values) case final menu when menu.isNotEmpty) Act('${W.chart} ▾', null, id: 'chart', menu: menu, tip: 'Die Auswertung als Diagramm über ihren Zeilen'),
       ]),
     ];
   }
@@ -513,6 +511,16 @@ extension _Data on App {
       ..rows = rows
       ..spareCols = built ? 1 : 0
       ..spareRows = spare ? 1 : 0;
+    // The options of the table as Excel's »Tabellenentwurf« has them (kept per table):
+    // the row of totals under it, the fields to filter by in its head; of a PivotTable,
+    // its field list above it.
+    final option = '${place.store}|${t['name']}';
+    final totals = !_kept('nototals').contains(option), filters = !_kept('nofilters').contains(option), fields = !_kept('nofields').contains(option);
+    void toggle(String key) {
+      _keep(key, option, !_kept(key).contains(option));
+      _changed();
+    }
+
     final Json lay = ((info?['layout'] as Map?)?[t['name']] as Map?)?.cast() ?? const {};
     final widths = (lay['widths'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
     final frozen = (lay['frozen'] as num?)?.toInt() ?? 0;
@@ -635,7 +643,7 @@ extension _Data on App {
           null => null,
         },
         ground: except != null ? Ground.own : !logic ? Ground.plain : meta['state'] != 'kept' ? Ground.calc : stale ? Ground.stale : Ground.kept,
-        tip: logic && except == null && meta['state'] == 'kept' && stale ? 'Noch der Wert vor der Änderung: Diese Formel rechnet die Mappe (»Mappe rechnen«). = ${de(meta['logic'])}' : except != null ? (except['logic'] != null ? 'Eigene Formel dieser Zeile: = ${de(except['logic'])}' : 'Fester Wert in einer berechneten Spalte') : logic ? '= ${de(meta['logic'])}' : meta['derived'] == true ? 'Ergibt sich aus ${spec?['source']}: dort ändern' : null,
+        tip: logic && except == null && meta['state'] == 'kept' && stale ? 'Noch der Wert vor der Änderung: Diese Formel rechnet die Mappe (Formeln › Neu berechnen). = ${de(meta['logic'])}' : except != null ? (except['logic'] != null ? 'Eigene Formel dieser Zeile: = ${de(except['logic'])}' : 'Fester Wert in einer berechneten Spalte') : logic ? '= ${de(meta['logic'])}' : meta['derived'] == true ? 'Ergibt sich aus ${spec?['source']}: dort ändern' : null,
         tap: () {
           pickedCell = (r, name);
           pick(item, except);
@@ -870,18 +878,9 @@ extension _Data on App {
       ];
     }
 
-    return [
-      ..._sources(),
-      ..._arrival(),
-      Parts(Lay.bar, [
-        Words(t['name'] as String, Tone.strong),
-        Words('${kindOf(t['kind'])}${'${t['sheet'] ?? ''}'.isEmpty ? '' : ' · ${t['sheet']}${'${t['ref'] ?? ''}'.isEmpty ? '' : '!${t['ref']}'}'}', Tone.soft, made ? 'Ergibt sich aus anderen Tabellen und folgt ihnen; ihre Zeilen ändert man dort' : null),
-        Entry(view.search, (text) => _review(() => view.search = text), hint: 'Suchen …'),
-        Words(total == all ? counted(all, 'Zeile', 'Zeilen') : '$total von ${counted(all, 'Zeile', 'Zeilen')}', total == all ? Tone.soft : Tone.strong),
-        // The filters at work, each to be taken away.
-        for (final e in view.filter.entries) Act('${e.key}: ${e.value} ×', () => _review(() => view.filter.remove(e.key)), tip: 'Diesen Filter aufheben'),
-        if (_pickedSum(columns) case final String sum) Words(sum, Tone.soft, 'Die gewählten Zellen'),
-        const Gap(),
+    // What is done with the table and the column picked stands in the ribbon, where Excel
+    // has it (see `_ribbon`).
+    for (final a in <Act>[
         if (plain)
           Act(W.addRow, id: 'add.row', () => _do(() => _patch({
             'insert': {
@@ -897,7 +896,7 @@ extension _Data on App {
             return _patch({'delete': gone});
           })),
         // What is needed less often.
-        Act(more, null, id: 'more', tip: 'Ersetzen, Ansicht merken, als Datei geben', menu: [
+        ...[
             if (plain && !stack)
               Act(W.replace, id: 'replace', () => _do(() async {
                 final column = pickedName != null && byName[pickedName]?['logic'] == null ? pickedName : null;
@@ -925,9 +924,48 @@ extension _Data on App {
             Act(W.csvExcel, id: 'csv.excel', () => _do(() => _export({'what': 'csv_excel', 'region': place.item, 'view': view.spec}, (r) => 'Geschrieben: ${r['file']} (Strichpunkt, Dezimalkomma: Excel öffnet sie mit einem Doppelklick)')), tip: 'Eine CSV-Datei, wie Excel auf Deutsch sie öffnet'),
             Act(W.csv, id: 'csv', () => _do(() => _export({'what': 'csv', 'region': place.item, 'view': view.spec}, (r) => 'Geschrieben: ${r['file']}'))),
             if (!stack) Act(W.parquet, id: 'parquet', () => _do(() => _export({'what': 'parquet', 'region': place.item}, (r) => 'Geschrieben: ${r['file']}')), tip: 'Die Parquet-Datei mit ihrer Notiz'),
-        ]),
+        ],
+    ]) {
+      if (a.id != null) band[a.id!] = a;
+      for (final m in a.menu) {
+        if (m.id != null) band.putIfAbsent(m.id!, () => m);
+      }
+    }
+    band['table.totals'] = Act('${totals ? '☑' : '☐'} ${W.totalRow}', id: 'table.totals', () => toggle('nototals'), on: totals, tip: 'Unter der Tabelle die Summe jeder Zahlenspalte');
+    if (!cells) band['table.filters'] = Act('${filters ? '☑' : '☐'} ${W.filterButton}', id: 'table.filters', () => toggle('nofilters'), on: filters, tip: 'Im Kopf jeder Spalte ein Feld zum Filtern');
+    if (plain && !stack && canChange) {
+      band['dedupe'] = Act(W.dedupe, id: 'dedupe', () => _do(() => _change('dedupe', {'region': t['name']}, (r) => r['removed'] == 0 ? 'Keine doppelten Zeilen: Jede Zeile kommt nur einmal vor.' : '${counted(r['removed'] as int, 'doppelte Zeile', 'doppelte Zeilen')} entfernt; ${counted(r['rows'] as int, 'Zeile bleibt', 'Zeilen bleiben')}.')), tip: 'Zeilen, die genau wie eine darüber sind, fallen weg; die erste bleibt');
+    }
+    if (made) {
+      band['fields'] = Act('${fields ? '☑' : '☐'} ${W.fieldList}', id: 'fields', () => toggle('nofields'), on: fields, tip: 'Über der PivotTable: woraus sie gemacht ist, je Gruppe und Werte');
+      band['pivot.refresh'] = Act(W.refreshPivot, id: 'pivot.refresh', () => _do(() => _derive({...spec})), tip: 'Die PivotTable aus ihrer Quelle neu rechnen');
+      band['pivot.source'] = Act(W.changeSource, id: 'pivot.source', () => _do(() async {
+        final names = [for (final x in tables) if (x['name'] != t['name'] && (x['kind'] == 'table' || x['kind'] == 'derived')) '${x['name']}'];
+        final to = await host.ask('Aus welcher Tabelle? (${names.join(', ')})', initial: '${spec['source']}');
+        if (to != null && to.trim().isNotEmpty && to.trim() != spec['source']) await _derive({...spec, 'source': to.trim()});
+      }), tip: 'Die Tabelle, aus der die PivotTable gemacht ist');
+    }
+    if (made ? chartMenu(t, spec, group, values) : const <Act>[] case final menu when menu.isNotEmpty) band['chart'] = Act('${W.chart} ▾', null, id: 'chart', menu: menu, tip: 'Die PivotTable als Diagramm über ihren Zeilen');
+    final pickedAt = cells || pickedName == null ? -1 : columns.indexWhere((c) => c['name'] == pickedName);
+    if (pickedAt >= 0) {
+      for (final a in menu(-1, pickedAt)) {
+        if (a.id != null) band.putIfAbsent(a.id!, () => a);
+      }
+    }
+    return [
+      ..._steps(),
+      ..._sources(),
+      ..._arrival(),
+      Parts(Lay.bar, [
+        Words(t['name'] as String, Tone.strong),
+        Words('${kindOf(t['kind'])}${'${t['sheet'] ?? ''}'.isEmpty ? '' : ' · ${t['sheet']}${'${t['ref'] ?? ''}'.isEmpty ? '' : '!${t['ref']}'}'}', Tone.soft, made ? 'Ergibt sich aus anderen Tabellen und folgt ihnen; ihre Zeilen ändert man dort' : null),
+        Entry(view.search, (text) => _review(() => view.search = text), hint: 'Suchen …'),
+        Words(total == all ? counted(all, 'Zeile', 'Zeilen') : '$total von ${counted(all, 'Zeile', 'Zeilen')}', total == all ? Tone.soft : Tone.strong),
+        // The filters at work, each to be taken away.
+        for (final e in view.filter.entries) Act('${e.key}: ${e.value} ×', () => _review(() => view.filter.remove(e.key)), tip: 'Diesen Filter aufheben'),
+        if (_pickedSum(columns) case final String sum) Words(sum, Tone.soft, 'Die gewählten Zellen'),
       ]),
-      if (made) ..._derivedLine(t) else ..._suggestions(t),
+      if (made && fields) ..._derivedLine(t) else if (!made) ..._suggestions(t),
       if (spec == null ? null : _chartOf(spec) case final chart?) chart,
       ..._formulaLine(byName, tinted),
       // The picked cell holds a table: its rows, as a table.
@@ -993,7 +1031,7 @@ extension _Data on App {
                 resize: (width) => _do(() => layout({
                   'widths': {...widths, name: width.roundToDouble().clamp(40, 900)},
                 })),
-                filter: cells && name == 'value' ? null : Entry(view.filter[name] ?? '', (text) => _review(() => view.filter[name] = text), hint: 'Filter', tip: 'Text enthält …, oder =, !=, <, <=, >, >= mit einem Wert, oder »leer«'),
+                filter: (cells && name == 'value') || !filters ? null : Entry(view.filter[name] ?? '', (text) => _review(() => view.filter[name] = text), hint: 'Filter', tip: 'Text enthält …, oder =, !=, <, <=, >, >= mit einem Wert, oder »leer«'),
               );
             }(),
           if (built) Col('', fresh: true, tip: 'Neue Spalte: ihren Namen hier eintippen (mit »= Formel« dahinter eine berechnete), oder einen Wert in eine ihrer Zellen${byNames ? '' : '. Danach arbeiten Sie ohne die Mappe weiter (es wird vorher gefragt).'}', sort: (_) {}, rename: (text) => _do(() => _addColumn(text))),
@@ -1077,7 +1115,7 @@ extension _Data on App {
         foot: [
           for (final c in columns)
             () {
-              final s = summary[c['name']] as Map?;
+              final s = totals ? summary[c['name']] as Map? : null;
               return Cell(s == null ? '' : formatted(s['sum'], c['format']) ?? shown(s['sum']), number: true, tip: s == null ? null : 'Anzahl ${s['count']}, Minimum ${shown(s['min'])}, Maximum ${shown(s['max'])}');
             }(),
           if (built) const Cell(''),
@@ -1203,7 +1241,7 @@ extension _Data on App {
         // A pivot table made from a table here: opened as an analysis of it, which follows the data.
         for (final p in list(arrival?['pivot_tables']))
           if (p['spec'] is Map)
-            Act('Pivot ›${p['name']}‹ hier als Auswertung öffnen', id: 'pivot.${p['name']}', () => _do(() => _deriveNew('${p['as'] ?? p['name']}', (p['spec'] as Map).cast<String, Object?>())), link: true, tip: 'Eine Auswertung von »${p['table']}« mit denselben Zeilen und Werten. Sie folgt den Daten; die Pivot-Tabelle bleibt in der Mappe.')
+            Act('PivotTable ›${p['name']}‹ hier öffnen', id: 'pivot.${p['name']}', () => _do(() => _deriveNew('${p['as'] ?? p['name']}', (p['spec'] as Map).cast<String, Object?>())), link: true, tip: 'Eine Auswertung von »${p['table']}« mit denselben Zeilen und Werten. Sie folgt den Daten; die Pivot-Tabelle bleibt in der Mappe.')
           else
             Words('Pivot ›${p['name']}‹ bleibt in der Mappe: ${_pivotWhy('${p['why']}')}.', Tone.soft),
         if (unworked > 0) Words('${counted(unworked, 'Zelle benutzt', 'Zellen benutzen')} Funktionen, die hier nicht gerechnet werden ($names): Ihre Werte bleiben, wie Excel sie gespeichert hat.', Tone.soft),

@@ -1495,3 +1495,45 @@ fn a_plan_that_did_not_hold_is_said_at_its_column_also_after_the_store_is_read_a
     app.call("patch", json!({ "store": s, "region": "Items", "patch": { "set": [{ "row": 0, "column": "item", "value": "a" }] } }));
     assert_eq!((total(&app)["state"].clone(), total(&app)["held_rows"].clone()), (json!("calculated"), J::Null));
 }
+
+#[test]
+fn a_range_given_is_a_table_as_excel_makes_one_and_what_was_found_there_is_found_anew() {
+    let app = App::start("define");
+    std::fs::write(app.dir.join("report.xlsx"), xl_cells::write_bytes(&report()).unwrap()).unwrap();
+    let s = app.call("open", json!({ "file": "report.xlsx" }))["store"].as_str().unwrap().to_string();
+    app.call("run", json!({ "store": s }));
+    let tables = |app: &App| -> Vec<(String, String)> {
+        app.call("tables", json!({ "store": s }))["tables"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap().to_string(), format!("{}!{}", t["sheet"].as_str().unwrap_or(""), t["ref"].as_str().unwrap_or("")))).collect()
+    };
+    let before = tables(&app);
+    assert!(before.iter().any(|(n, _)| n == "Orders"), "{before:?}");
+
+    // The first three columns of the orders, as Excel's »Tabelle erstellen« makes a table.
+    let made = app.call("define_table", json!({ "store": s, "sheet": "Report", "range": "A2:C5", "name": "Kern" }));
+    assert!(made["regions"].as_array().unwrap().iter().any(|r| r["name"] == "Kern" && r["rows"] == 3), "{made}");
+    let after = tables(&app);
+    assert!(after.contains(&("Kern".to_string(), "Report!A2:C5".to_string())), "{after:?}");
+    assert!(!after.iter().any(|(n, _)| n == "Orders"), "the table found before is cut where the new one lies: {after:?}");
+    assert_eq!(app.column(&s, "Kern", "qty"), [json!(1), json!(2), json!(3)]);
+    // It is an Excel table of the workbook now, as Excel writes one.
+    let wb = xl_cells::read_bytes(std::fs::read(app.dir.join(&s).join("workbook.xlsx")).unwrap()).unwrap();
+    let xml = wb.sheets[0].tables.iter().find(|t| t.contains("displayName=\"Kern\"")).expect("an Excel table Kern");
+    assert!(xml.contains("ref=\"A2:C5\"") && xml.contains("<tableColumn id=\"2\" name=\"qty\"/>"), "{xml}");
+    // The formulas beside it calculate as before.
+    let gross = app.value(&s, before.iter().find(|(_, at)| at.starts_with("Rates!")).map(|(n, _)| n.as_str()).unwrap(), "Gross");
+    assert_eq!(gross.as_f64(), Some(24.0));
+
+    // Tables do not overlap; a header has a label in each column.
+    let (status, why) = app.ask("define_table", json!({ "store": s, "sheet": "Report", "range": "B2:D5", "name": "Zwei" }));
+    assert_eq!((status, why["error"].as_str().unwrap().starts_with("tables_overlap(B2:D5|Kern)")), (400, true), "{why}");
+    let (status, why) = app.ask("define_table", json!({ "store": s, "sheet": "Report", "range": "A7:C9", "name": "Leer" }));
+    assert_eq!(status, 400, "{why}");
+
+    // The same name again: the table is given its range anew.
+    app.call("define_table", json!({ "store": s, "sheet": "Report", "range": "A2:B5", "name": "Kern" }));
+    assert!(tables(&app).contains(&("Kern".to_string(), "Report!A2:B5".to_string())));
+    // Each is a step of the history: taken back, the tables are as they were found.
+    app.call("undo", json!({ "store": s }));
+    app.call("undo", json!({ "store": s }));
+    assert_eq!(tables(&app), before);
+}

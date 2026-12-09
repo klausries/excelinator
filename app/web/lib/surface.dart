@@ -85,9 +85,13 @@ class _SurfaceState extends State<Surface> {
       setState(() => menu = (x, y, lines));
       Future.microtask(() => (web.document.querySelector('.menu button:not([disabled])') as web.HTMLElement?)?.focus());
     };
-    // Strg/⌘ S: as Excel does, the workbook as a file (here: as an Excel file, under a name).
+    // The keys of Excel (Strg/⌘ S, T, H, Strg+Umschalt+L, F9, Alt+F1: see `keysOf`); not
+    // while a field is typed into, but for saving.
     web.document.addEventListener('keydown', ((web.KeyboardEvent k) {
-      if ((k.ctrlKey || k.metaKey) && k.key.toLowerCase() == 's' && component.app.press('to.excel')) k.preventDefault();
+      final field = web.document.activeElement?.tagName == 'INPUT';
+      final ctrl = k.ctrlKey || k.metaKey;
+      if (field && !(ctrl && k.key.toLowerCase() == 's')) return;
+      if (component.app.key(k.key, ctrl: ctrl, shift: k.shiftKey, alt: k.altKey)) k.preventDefault();
     }).toJS);
     // F6 goes from one part of the page to the next: the head, the grid, the tabs below.
     web.document.addEventListener('keydown', ((web.KeyboardEvent k) {
@@ -200,7 +204,7 @@ class _SurfaceState extends State<Surface> {
     return Component.fragment([
       // The head is one line: the app, the store, the field for commands, and on the
       // right what is done with the store as a whole.
-      h('header', {'id': 'head'}, [h('div.title', {}, s.head.map(draw).toList())]),
+      h('header', {'id': 'head'}, [h('div.title', {}, s.head.map(draw).toList()), if (s.ribbon case final r?) draw(r)]),
       h('div.body', {}, [
         h('nav', {'id': 'side'}, [for (final p in s.side) p is Act ? _item(p) : p is Words && p.tone == Tone.soft ? h('p.about', {}, [p.text]) : p is Words && p.tone == Tone.hint ? h('p.about.hint', {}, [p.text]) : draw(p)]),
         h(
@@ -329,6 +333,7 @@ Component draw(Part p) => switch (p) {
     },
   ),
   Entry() => Field(p),
+  Ribbon() => _ribbon(p),
   Pick() => h(
     'select',
     {'title': p.hint},
@@ -1060,4 +1065,51 @@ class _LandState extends State<Land> {
       },
     );
   }
+}
+
+/// The ribbon: a line of tabs (the arrow keys go from one to the next, as in Excel), and
+/// below it the groups of the tab chosen, each with its name under it.
+Component _ribbon(Ribbon r) {
+  final chosen = r.chosen;
+  void go(RibbonTab t) => t.open != null ? t.open!() : r.choose(t.name);
+  return h('div.band', {'id': 'band'}, [
+    h(
+      'div.bandtabs',
+      {'role': 'tablist', 'aria-label': 'Menüband'},
+      [
+        for (final t in r.tabs)
+          h(
+            'button',
+            {
+              'class': '${t == chosen ? 'on' : ''} ${t.context ? 'context' : ''} ${t.open != null ? 'file' : ''}',
+              'role': 'tab',
+              'aria-selected': t == chosen ? 'true' : 'false',
+              'title': t.tip,
+              'data-tab': t.name,
+            },
+            [t.name],
+            click(() => go(t)),
+          ),
+      ],
+      {
+        'keydown': (e) {
+          final key = (e as web.KeyboardEvent).key;
+          if (key != 'ArrowRight' && key != 'ArrowLeft') return;
+          e.preventDefault();
+          final tabs = r.tabs.where((t) => t.open == null).toList();
+          final at = tabs.indexOf(chosen!);
+          final next = tabs[(at + (key == 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+          r.choose(next.name);
+          web.window.setTimeout((() => (web.document.querySelector('[data-tab="${next.name}"]') as web.HTMLElement?)?.focus()).toJS, 0.toJS);
+        },
+      },
+    ),
+    h('div.bandrow', {'role': 'tabpanel', 'aria-label': chosen?.name ?? ''}, [
+      for (final g in chosen?.groups ?? const <RibbonGroup>[])
+        h('div.bandgroup', {'role': 'group', 'aria-label': g.name}, [
+          h('div.bandparts', {}, g.parts.map(draw).toList()),
+          h('small.bandname', {}, [g.name]),
+        ]),
+    ]),
+  ]);
 }

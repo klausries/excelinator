@@ -1,0 +1,141 @@
+# id	place	group	word	from
+# Each command of the app (an `id:` of an Act in app/core/lib/src), where it stands in the head built after
+# Excel 365 (plan: ~/.claude/plans/bauplan-oberflaeche-wie-excel.md) and the word it has there.
+# place: a tab of the ribbon, or where else it stands (Spaltenkopf, Zeile, Register, Seite, Start, Galerie).
+# from: excel = the word of Excel 365 (German); own = Excel has no such command; the word is the app's.
+undo	Titel	Schnellzugriff	Rückgängig	excel
+redo	Titel	Schnellzugriff	Wiederholen	excel
+copy.table	Start	Zwischenablage	Tabelle kopieren	own
+format	Start	Zahl	Zahlenformat	excel
+other.format	Start	Zahl	Weitere Zahlenformate …	excel
+insert.left	Start	Zellen	Spalten links einfügen	own
+insert.right	Start	Zellen	Spalten rechts einfügen	own
+drop.column	Start	Zellen	Spalte löschen	own
+add.row	Start	Zellen	+ Zeile	own
+rows.drop	Start	Zellen	− Zeilen	own
+sort.up	Start	Bearbeiten	Von A bis Z sortieren	excel
+sort.down	Start	Bearbeiten	Von Z bis A sortieren	excel
+unsort	Start	Bearbeiten	Sortierung aufheben	own
+unfilter	Start	Bearbeiten	Filter löschen	excel
+replace	Start	Bearbeiten	Ersetzen …	excel
+new.set	Seite	Start	Neue Tabelle …	own
+new.table	Register	Register	+	excel
+derive	Einfügen	Tabellen	PivotTable	excel
+derive.from	Tabellenentwurf	Tools	Mit PivotTable zusammenfassen	excel
+chart	Einfügen	Diagramme	Diagramm	own
+chart.bar	Einfügen	Diagramme	Balken	excel
+chart.line	Einfügen	Diagramme	Linie	excel
+chart.spread	Einfügen	Diagramme	Histogramm	excel
+chart.none	Einfügen	Diagramme	Kein Diagramm	own
+add.column	Einfügen	Tabellen	Spalte …	own
+add.book	Seite	Start	Mappe hinzufügen …	own
+open.folder	Seite	Start	Ordner öffnen …	own
+sample	Datei	Öffnen	Beispielmappe öffnen	own
+refresh	Daten	Daten abrufen	Daten aktualisieren …	own
+refresh.newer	Seite	Ankunft	Daten aktualisieren …	own
+take.from	Daten	Abfragen und Verbindungen	Daten aus Datei übernehmen …	own
+filter.values	Spaltenkopf	Filter	Nach Werten filtern …	own
+greater.than	Spaltenkopf	Filter	Größer als …	excel
+less.than	Spaltenkopf	Filter	Kleiner als …	excel
+between	Spaltenkopf	Filter	Zwischen …	excel
+all.values	Spaltenkopf	Filter	(Alle auswählen)	excel
+group.by	PivotTable-Analyse	Felder	Gruppieren nach …	own
+ungroup	PivotTable-Analyse	Felder	Gruppierung aufheben	excel
+sum.as	PivotTable-Analyse	Felder	Werte zusammenfassen nach	excel
+add.count	PivotTable-Analyse	Felder	+ Anzahl	own
+remove	PivotTable-Analyse	Felder	Feld entfernen	excel
+out.of.derive	PivotTable-Analyse	Felder	Feld entfernen	excel
+show	PivotTable-Analyse	Daten	Zur Quelle	own
+show.off	PivotTable-Analyse	Daten	Quelle ausblenden	own
+type	Daten	Datentools	Datentyp	own
+type.$type	Daten	Datentools	(ein Typ)	own
+other.type	Daten	Datentools	Anderer Datentyp …	own
+enum.of	Daten	Datentools	Auswahl aus den Werten	own
+fields.as.columns	Daten	Datentools	Felder als Spalten	own
+count.as.column	Daten	Datentools	Anzahl der Elemente als Spalte	own
+to.data	Formeln	Formeln	In Werte umwandeln	own
+left	Spaltenkopf	Anordnen	Nach links	own
+right	Spaltenkopf	Anordnen	Nach rechts	own
+row.above	Zeile	Zeile	Zeile darüber einfügen	own
+row.below	Zeile	Zeile	Zeile darunter einfügen	own
+row.twice	Zeile	Zeile	Zeile verdoppeln	own
+row.drop	Zeile	Zeile	Zeile löschen	excel
+formulas	Formeln	Formelüberwachung	Formeln anzeigen	excel
+run	Formeln	Berechnung	Neu berechnen	excel
+check.data	Formeln	Berechnung	Daten gegen die Mappe prüfen	own
+check	Formeln	Programm	Prüfen	own
+program	Formeln	Programm	Als Python-Programm	own
+make.program	Formeln	Programm	Programm erzeugen	own
+remake	Formeln	Programm	Neu erzeugen …	own
+program.deliver	Formeln	Programm	Herunterladen	own
+for.developers	Datei	Informationen	Für Entwickler und Agenten	own
+as.polars	Formeln	Formeln	als Polars	own
+detach	Datei	Informationen	Ohne Mappe weiterarbeiten …	own
+data	Ansicht	Arbeitsmappenansichten	Daten	own
+book	Ansicht	Arbeitsmappenansichten	Mappe	own
+card	Ansicht	Anzeigen	Spaltenkarte	own
+history	Ansicht	Anzeigen	Versionsverlauf	excel
+legend	Ansicht	Anzeigen	Zeichen und Farben	own
+save.view	Ansicht	Blattansicht	Neue Ansicht …	own
+add.sheet	Formeln	Mappe	Blatt hinzufügen …	own
+rename	Register	Register	Umbenennen	excel
+rename.item	Formeln	Formeln	Umbenennen …	excel
+delete	Register	Register	Löschen	excel
+start	Datei	Datei	Alle Dateien	own
+open	Seite	Start	Öffnen	excel
+reopen	Datei	Öffnen	Neu einlesen …	own
+to.excel	Datei	Speichern unter	Speichern unter …	excel
+table.to.excel	Tabellenentwurf	Exportieren	Als Excel-Datei …	own
+csv.excel	Tabellenentwurf	Exportieren	CSV für Excel	own
+csv	Tabellenentwurf	Exportieren	CSV (UTF-8)	excel
+parquet	Tabellenentwurf	Exportieren	Parquet	own
+excel	—	—	(entfällt: steht unter Datei)	own
+menu	—	—	(entfällt: das Band ordnet alles)	own
+more	—	—	(entfällt: das Band ordnet alles)	own
+detail	—	—	(entfällt: ein Kopf ohne Umschalter)	own
+close	Seite	Ankunft	×	own
+take	Seite	Vorschau	Übernehmen	own
+discard	Seite	Vorschau	Verwerfen	own
+keep.outside	Seite	Von außen geändert	Änderung behalten	own
+discard.outside	Seite	Von außen geändert	Änderung verwerfen	own
+cancel.take	Seite	Daten übernehmen	Abbrechen	excel
+how.replace	Seite	Daten übernehmen	Alle Zeilen ersetzen	own
+how.append	Seite	Daten übernehmen	Neue Zeilen unten anfügen	own
+how.upsert	Seite	Daten übernehmen	Zeilen abgleichen	own
+also.values	Seite	Daten übernehmen	Auch Einzelwerte	own
+take.in	Seite	Daten übernehmen	Übernehmen	own
+suggest.$k	Seite	Vorschläge	(ein Vorschlag)	own
+suggest.$k.no	Seite	Vorschläge	×	own
+pivot.${…}	Seite	Ankunft	PivotTable hier öffnen	own
+save.version	Datei	Informationen	Version speichern …	own
+state.now	Datei	Informationen	Stand von jetzt	own
+back.here	Datei	Informationen	Wiederherstellen	excel
+redo.to	Datei	Informationen	Zu diesem Stand	own
+restore	Datei	Informationen	Wiederherstellen	excel
+also.this	Datei	Informationen	Diesen Schritt auch zurücknehmen	own
+now	Datei	Informationen	Zum Stand von jetzt	own
+gallery.menu	Galerie	Galerie	(Galerie)	own
+gallery.menu.line	Galerie	Galerie	(Galerie)	own
+gallery.off	Galerie	Galerie	(Galerie)	own
+gallery.on	Galerie	Galerie	(Galerie)	own
+gallery.ribbon	Galerie	Galerie	(Galerie)	own
+run.stale	Titel	Status	Jetzt rechnen	own
+insert.table	Einfügen	Tabellen	Tabelle	excel
+confirm.all	Datei	Informationen	Alle übernehmen	own
+show.folder	Datei	Informationen	Ordner zeigen	own
+file.back	Datei	Datei	← Zurück	excel
+file.history	Datei	Informationen	Versionsverlauf	excel
+file.program	Datei	Für Entwickler und Agenten	Als Python-Programm	own
+step.confirm	Seite	Schritte	② Tabellen bestätigen	own
+step.pivot	Seite	Schritte	③ PivotTable einfügen	own
+steps.close	Seite	Schritte	×	own
+create.header	Seite	Tabelle erstellen	Tabelle hat Überschriften	excel
+create.cancel	Seite	Tabelle erstellen	Abbrechen	excel
+create.ok	Seite	Tabelle erstellen	OK	excel
+table.change	Datei	Informationen	Ändern …	own
+dedupe	Tabellenentwurf	Tools	Duplikate entfernen	excel
+table.totals	Tabellenentwurf	Tabellenformatoptionen	Ergebniszeile	excel
+table.filters	Tabellenentwurf	Tabellenformatoptionen	Schaltfläche »Filter«	excel
+fields	PivotTable-Analyse	Anzeigen	Feldliste	excel
+pivot.refresh	PivotTable-Analyse	Daten	Aktualisieren	excel
+pivot.source	PivotTable-Analyse	Daten	Datenquelle ändern …	excel

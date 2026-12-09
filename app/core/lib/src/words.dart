@@ -6,27 +6,51 @@ library;
 abstract final class W {
   static const data = 'Daten';
   static const book = 'Mappe';
-  static const formulas = 'Formeln';
+  static const formulas = 'Formeln anzeigen';
   static const program = 'Programm';
   static const excel = 'Excel';
-  static const more = 'Mehr';
   static const legend = '?';
-  static const allFunctions = 'Alle Funktionen zeigen';
-  static const fewer = 'Weniger zeigen';
+  // The tabs of the ribbon, as Excel 365 names them.
+  static const tabFile = 'Datei';
+  static const tabStart = 'Start';
+  static const tabInsert = 'Einfügen';
+  static const tabData = 'Daten';
+  static const tabFormulas = 'Formeln';
+  static const tabView = 'Ansicht';
+  static const allFiles = 'Alle Dateien';
+  static const takeAll = 'Alle übernehmen';
+  static const hasHeaders = 'Tabelle hat Überschriften';
+  static const ok = 'OK';
+  static const changeRange = 'Ändern …';
+  static const tabPivot = 'PivotTable-Analyse';
+  static const tableName = 'Tabellenname:';
+  static const summarizePivot = 'Mit PivotTable zusammenfassen';
+  static const dedupe = 'Duplikate entfernen';
+  static const totalRow = 'Ergebniszeile';
+  static const filterButton = 'Schaltfläche »Filter«';
+  static const fieldList = 'Feldliste';
+  static const refreshPivot = 'Aktualisieren';
+  static const changeSource = 'Datenquelle ändern …';
+  static const back = '← Zurück';
+  static const stepConfirm = '② Tabellen bestätigen';
+  static const stepPivot = '③ PivotTable einfügen';
+  static const insertTable = 'Tabelle …';
+  static const calculateNow = 'Jetzt rechnen';
+  static const tabTable = 'Tabellenentwurf';
   static const undo = '↶ Rückgängig';
   static const redo = '↷ Wiederholen';
-  static const run = 'Mappe rechnen';
-  static const toExcel = 'Als Excel-Datei speichern …';
+  static const run = 'Neu berechnen';
+  static const toExcel = 'Speichern unter …';
   static const saved = 'Gespeichert';
   static const sample = 'Beispielmappe öffnen';
   static const card = 'Spalte';
-  static const history = 'Verlauf';
+  static const history = 'Versionsverlauf';
   static const start = 'Start';
-  static const open = 'öffnen';
+  static const open = 'Öffnen';
   static const reopen = 'neu einlesen …';
   static const addRow = '+ Zeile';
   static const addColumn = '+ Spalte …';
-  static const derive = 'Auswerten';
+  static const derive = 'PivotTable';
   static const replace = 'Ersetzen …';
   static const take = '✓ Übernehmen';
   static const discard = '✕ Verwerfen';
@@ -43,10 +67,10 @@ abstract final class W {
   static const renameItem = 'umbenennen …';
   static const detach = 'Ohne Mappe weiter …';
   static const otherType = 'anderer Typ …';
-  static const sortUp = 'Aufsteigend sortieren';
-  static const sortDown = 'Absteigend sortieren';
+  static const sortUp = 'Von A bis Z sortieren';
+  static const sortDown = 'Von Z bis A sortieren';
   static const unsort = 'Sortierung aufheben';
-  static const unfilter = 'Filter aufheben';
+  static const unfilter = 'Filter löschen';
   static const keepOutside = 'Änderung behalten';
   static const discardOutside = 'Änderung verwerfen';
   static const cancel = 'Abbrechen';
@@ -56,8 +80,8 @@ abstract final class W {
   static const matchRows = 'Zeilen abgleichen';
   static const alsoValues = 'Auch Einzelwerte';
   static const saveVersion = 'Version speichern …';
-  static const format = 'Format';
-  static const otherFormat = 'Anderes Format …';
+  static const format = 'Zahlenformat';
+  static const otherFormat = 'Weitere Zahlenformate …';
   static const filterValues = 'Nach Werten filtern …';
   static const greaterThan = 'Größer als …';
   static const lessThan = 'Kleiner als …';
@@ -65,7 +89,7 @@ abstract final class W {
   static const thisMonth = 'Dieser Monat';
   static const lastMonth = 'Letzter Monat';
   static const thisYear = 'Dieses Jahr';
-  static const allValues = 'Alle';
+  static const allValues = '(Alle auswählen)';
   static const ungroup = 'Gruppierung aufheben';
   static const toData = 'In Daten umwandeln';
   static const left = 'Nach links';
@@ -80,38 +104,39 @@ abstract final class W {
   static const addSheet = 'Blatt hinzufügen …';
   static const openFolder = 'Ordner öffnen …';
   static const refresh = 'Daten aktualisieren …';
-  static const saveView = 'Ansicht merken';
-  static const csv = 'CSV';
+  static const saveView = 'Neue Ansicht …';
+  static const csv = 'CSV (UTF-8)';
   static const csvExcel = 'CSV für Excel';
   static const tableToExcel = 'Als Excel-Datei …';
   static const copyTable = 'Tabelle kopieren';
   static const folderZip = 'Ordner als Zip';
   static const parquet = 'Parquet';
-  static const deriveFrom = 'Auswertung daraus …';
+  static const deriveFrom = 'Mit PivotTable zusammenfassen';
   static const checkData = 'Daten gegen die Mappe prüfen';
   static const forDevelopers = 'Für Entwickler und Agenten';
   static const now = 'Zum Stand von jetzt';
   static const alsoThis = 'Diesen Schritt auch zurücknehmen';
   static const remove = 'Entfernen';
+  static const removeField = 'Feld entfernen';
   static const delete = 'Löschen';
   static const show = 'zeigen';
   static const close = '×';
-  static const type = 'Typ';
+  static const type = 'Datentyp';
   static const fieldsAsColumns = 'Felder als Spalten';
   static const countAsColumn = 'Anzahl der Elemente als Spalte';
   static const enumOf = 'Auswahl aus den Werten, die jetzt darin stehen (Enum)';
-  static const outOfDerive = 'Aus der Auswertung nehmen';
+  static const outOfDerive = 'Feld entfernen';
   static const addCount = '+ Anzahl';
   static const chart = 'Diagramm';
   static const bars = 'Balken';
   static const line = 'Linie';
-  static const spread = 'Verteilung';
+  static const spread = 'Histogramm';
   static const noChart = 'Kein Diagramm';
   static const saveChart = 'Diagramm als Bild speichern';
   static const suggested = 'Vorschläge:';
-  static const sumAs = 'Zusammenfassen als';
+  static const sumAs = 'Werte zusammenfassen nach';
   static const stateNow = 'Stand von jetzt';
-  static const backHere = 'Zu diesem Stand zurück';
+  static const backHere = 'Wiederherstellen';
   static const download = 'Herunterladen';
   static const showFolder = 'Ordner zeigen';
 
@@ -121,6 +146,7 @@ abstract final class W {
   /// New data from a file of the folder.
   static String takeFrom(String file) => 'Daten aus $file übernehmen …';
   static const dropRow = 'Zeile löschen';
+  static const dropRowsNone = '− Zeilen';
 
   /// The rows picked, from the menu of a row.
   static String dropManyRows(int n) => '$n Zeilen löschen';
@@ -154,13 +180,17 @@ abstract final class W {
     'by_address': (a) => 'Die Formel liest Zellen nach ihrer Adresse (${a.first}): Daten haben keine Zellen, nur Spalten und benannte Werte.',
     'regions_change': (a) => 'Nicht geändert: Mit diesen Daten wäre die Mappe anders gebaut (eine Tabelle stieße an das, was neben oder unter ihr steht). Die Tabelle anders lang machen oder in der Mappe Platz schaffen.',
     'not_fitting': (a) => 'Die Datei passt nicht zu ${a.first}: Die Werte dort sind von anderer Art (Text statt Zahl, kein Datum …). Nichts wurde übernommen.',
+    'header_empty': (a) => 'Die erste Zeile soll die Kopfzeile sein, aber ${a.first} ist leer: dort einen Namen eintragen, oder »Tabelle hat Überschriften« abwählen.',
+    'header_twice': (a) => '»${a.first}« steht zweimal in der Kopfzeile: Jede Spalte einer Tabelle braucht einen eigenen Namen.',
+    'table_rows': (a) => '${a.first} hat keine Zeile mit Daten.',
+    'tables_overlap': (a) => '${a.first} überschneidet die Tabelle »${a[1]}«: Tabellen überschneiden sich nicht.',
     'lost_state': (a) => 'Der frühere Stand lässt sich nicht zurückholen: Ein anderes Programm hat an Ort und Stelle in die Dateien geschrieben.',
     'may_not': (a) => '${a.first} darf Daten ändern, aber nicht die Datei als Ganzes: neu öffnen, ohne Mappe weiter, eine Version wiederherstellen. Das macht, wer sie verwaltet.',
     'may_only_read': (a) => '${a.first} darf hier nur lesen.',
     'version_name': (a) => '»${a.first}« kann kein Name einer Version sein: 1 bis 60 Zeichen, ohne / \\ : * ? " < > |.',
     'version_exists': (a) => 'Eine Version »${a.first}« gibt es schon.',
     'no_version': (a) => 'Eine Version »${a.first}« gibt es nicht.',
-    'derive_cells': (a) => '»${a.first}« sind Einzelwerte, keine Zeilen: Eine Auswertung entsteht aus einer Tabelle.',
+    'derive_cells': (a) => '»${a.first}« sind Einzelwerte, keine Zeilen: Eine PivotTable entsteht aus einer Tabelle.',
     'damaged_step': (a) => 'Der Stand vor »${a.first}« lässt sich nicht zurückholen: Ein anderes Programm hat in die Dateien geschrieben.',
   };
 
@@ -178,4 +208,25 @@ abstract final class W {
 
   /// What stands before a text of the engine that has no words of the app yet.
   static const technicalNote = 'Technischer Hinweis:';
+}
+
+/// The keys of Excel for the commands that have one (as written on a German keyboard,
+/// Strg for ⌘ on a Mac): said in the tip of the command, pressed anywhere but in a field.
+const keysOf = {
+  'insert.table': 'Strg+T',
+  'table.filters': 'Strg+Umschalt+L',
+  'run': 'F9',
+  'chart': 'Alt+F1',
+  'replace': 'Strg+H',
+  'to.excel': 'Strg+S',
+};
+
+/// The command a key pressed stands for (see [keysOf]): `key` as the browser and Flutter
+/// name it (`t`, `F9`), with what is held with it.
+String? commandOfKey(String key, {bool ctrl = false, bool shift = false, bool alt = false}) {
+  final pressed = [if (ctrl) 'Strg', if (shift) 'Umschalt', if (alt) 'Alt', key.length == 1 ? key.toUpperCase() : key].join('+');
+  for (final e in keysOf.entries) {
+    if (e.value == pressed) return e.key;
+  }
+  return null;
 }

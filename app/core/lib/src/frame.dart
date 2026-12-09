@@ -11,15 +11,6 @@ extension _Frame on App {
     await _change('undo', {}, (r) => 'Zurückgenommen: ${App.named(r['undone'])}');
   }
 
-  /// Whether the head shows the few things looked for first (»einfach«, the default:
-  /// someone who comes from Excel), or all.
-  bool get simple => (host.recall('detail') ?? 'einfach') == 'einfach';
-
-  void _detail(bool simple) {
-    host.remember('detail', simple ? 'einfach' : 'alles');
-    _changed();
-  }
-
   /// The signs and colours of the app, explained (beside the data).
   Act _legend() => Act(W.legend, id: 'legend', () => _beside('legend'), on: beside == 'legend', tip: 'Was die Zeichen und Farben bedeuten');
 
@@ -28,7 +19,7 @@ extension _Frame on App {
     Words('ƒ vor einem Spaltennamen: Die Spalte wird von einer Formel berechnet; ihre Formel steht in der Zeile über den Daten.'),
     Words(W.runsHere, Tone.badgeOk, 'Die Formel rechnet hier sofort, mit demselben Ergebnis wie Excel.'),
     Words(W.runsInBook, Tone.soft, 'Diese Formel rechnet Excel; ihr Wert kommt aus der Mappe.'),
-    Words(W.waitsForBook, Tone.badgeWarn, 'Die Daten wurden geändert, die Mappe ist noch nicht gerechnet (»Mappe rechnen«).'),
+    Words(W.waitsForBook, Tone.badgeWarn, 'Die Daten wurden geändert, die Mappe ist noch nicht gerechnet (Formeln › Neu berechnen).'),
     Words('Kursiv: ein Wert von vor der letzten Änderung, bis die Mappe gerechnet ist.'),
     Words('Blau hinterlegt: was eine Formel ergäbe, während sie getippt wird.'),
     Words('▲ ▼ im Spaltenkopf: sortiert, aufsteigend oder absteigend.'),
@@ -38,113 +29,171 @@ extension _Frame on App {
     Words('Farbige Rahmen in der Mappe: die Tabellen und Einzelwerte, die erkannt wurden.'),
   ];
 
+  /// The head, as the title bar of Excel: the app, the file worked on, the field that
+  /// finds every command (Excel's search), and what is said of the file as a whole (kept,
+  /// who else is here, whether the workbook is calculated), with undo and redo. The
+  /// commands stand in the ribbon below it ([_ribbon]).
   List<Part> _head() {
-    if (!simple || info == null) return _allHead();
-    final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [];
-    final all = _allHead();
-    Act? find(String id) => all.whereType<Act>().where((a) => a.id == id).firstOrNull;
-    // The files that bring new data, as »Excel« offers them.
-    final takes = [...?find('excel')?.menu.where((a) => a.id == 'take.from')];
-    return [
-      ...all.takeWhile((p) => !(p is Act && p.id == 'start')),
-      if (find('data') case final a?) a,
-      if (find('book') case final a?) a,
-      if (place.level == Level.model || place.level == Level.program) Words(place.level == Level.model ? 'Formeln im Überblick' : 'Als Python-Programm auf Polars', Tone.strong),
-      const Gap(),
-      if (here.isNotEmpty) Words('Auch hier: ${here.join(', ')}', Tone.soft, 'Sieht sich diese Daten gerade auch an; was sie ändern, erscheint hier'),
-      Words(W.saved, Tone.soft, 'Jede Änderung ist sofort gespeichert.${hasBook ? ' Die Datei ${place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '')} bleibt, wie sie war.' : ''}'),
-      if (written != null) Act(written!.$1, () => host.deliver(written!.$2), link: true, tip: 'Die Excel-Datei, die eben geschrieben wurde'),
-      if (stale) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Die Daten wurden geändert. Werte, die nur die Mappe rechnet, sind noch auf dem Stand davor (im Raster kursiv).'),
-      if (stale) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Alles so rechnen, wie Excel es tut'),
-      Act(W.undo, id: 'undo', undo.isEmpty ? null : () => _do(_undo), tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}'),
-      Act(W.redo, id: 'redo', redo.isEmpty ? null : () => _do(() => _change('redo', {}, (r) => 'Wiederholt: ${App.named(r['redone'])}')), tip: redo.isEmpty ? 'Nichts zu wiederholen' : 'Wiederholen: ${App.named(redo.first)}'),
-      if (takes.isNotEmpty) Act(W.refresh, id: 'refresh', null, menu: takes, tip: 'Die Zeilen einer Datei, die gebaut ist wie diese Daten (die Datei vom nächsten Monat): Formeln und alles, was hier geändert wurde, bleiben'),
-      if (place.level == Level.data || hasBook) Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: hasBook ? 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt' : 'Jede Tabelle ein Blatt mit einer Excel-Tabelle, Formeln, wo Excel sie haben kann'),
-      Act(W.more, id: 'menu', null, tip: 'Was man seltener braucht', menu: [
-        if (find('start') case final a?) a,
-        if (find('card') case final a?) a,
-        if (find('history') case final a?) a,
-        if (find('formulas') case final a?) a,
-        if (find('program') case final a?) a,
-        if (hasBook) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Daten und Formeln in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
-        if (find('excel')?.menu.where((a) => a.id == 'detach').firstOrNull case final a?) a,
-        Act.line,
-        Act(W.allFunctions, id: 'detail', () => _detail(false), tip: 'Alle Knöpfe im Kopf zeigen (wird gemerkt)'),
-      ]),
-      _legend(),
-    ];
-  }
-
-  List<Part> _allHead() {
     final stores = list(ws?['stores']);
     final undo = (info?['undo'] as List?) ?? const [], redo = (info?['redo'] as List?) ?? const [];
+    final file = place.store?.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '');
     return [
       const Words('excelinator', Tone.brand),
       Pick(
         [
           for (final s in stores) (s['name'] as String, (s['name'] as String).replaceFirst(RegExp(r'\.store$'), '') + (s['workbook'] == true ? '' : ' (nur Daten)')),
           // A store that is not of the workspace (named by its path, where a server works on paths).
-          if (place.store != null && !stores.any((s) => s['name'] == place.store)) (place.store!, place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '')),
+          if (place.store != null && !stores.any((s) => s['name'] == place.store)) (place.store!, file!),
         ],
         place.store,
         (store) => go(Place(store, place.level)),
         hint: 'Daten …',
       ),
       _commandField(),
-      Act(W.start, id: 'start', () {
-        home = true;
-        go(const Place());
-      }, tip: 'Alle Mappen und Datensätze des Ordners; hier kommt Neues dazu'),
-      // One sheet: the data is the app, and the head is one line. What else there is of a
-      // store (its formulas at a glance, the workbook it came from, the program it
-      // becomes) comes when asked for, and the way back to the data stands here then.
-      // Where one is, and the way between the two: the data worked on here, and the
-      // workbook it came from (one switch, always at the same place).
-      if (info != null && (hasBook || place.level != Level.data)) Act(W.data, id: 'data', () => go(Place(place.store, Level.data, place.level == Level.model ? place.item : null)), on: place.level == Level.data, tip: hasBook ? 'Die Tabellen der Mappe mit ihren Formeln: hier wird gearbeitet' : 'Zurück zu den Daten'),
-      if (hasBook) Act(W.book, id: 'book', () => go(Place(place.store, Level.book)), on: place.level == Level.book, tip: 'Die Blätter, wie Excel sie zeigt, mit den Tabellen darin'),
       if (info != null && (place.level == Level.model || place.level == Level.program)) Words(place.level == Level.model ? 'Formeln im Überblick' : 'Als Python-Programm auf Polars', Tone.strong),
       const Gap(),
       // Every change is kept at once: said once, where one looks for it.
       if (info != null && here.isNotEmpty) Words('Auch hier: ${here.join(', ')}', Tone.soft, 'Sieht sich diese Daten gerade auch an; was sie ändern, erscheint hier'),
       if (info != null)
-        Words(W.saved, Tone.soft, 'Jede Änderung ist sofort gespeichert.${hasBook ? ' Die Datei ${place.store!.split(RegExp(r'[/\\]')).last.replaceFirst(RegExp(r'\.store$'), '')} bleibt, wie sie war.' : ''}${written == null ? '' : ' Als Excel-Datei gespeichert: ${written!.$1}, ${App.when(written!.$3.millisecondsSinceEpoch ~/ 1000)}.'}'),
+        Words(W.saved, Tone.soft, 'Jede Änderung ist sofort gespeichert.${hasBook ? ' Die Datei $file bleibt, wie sie war.' : ''}${written == null ? '' : ' Als Excel-Datei gespeichert: ${written!.$1}, ${App.when(written!.$3.millisecondsSinceEpoch ~/ 1000)}.'}'),
       if (info != null && written != null) Act(written!.$1, () => host.deliver(written!.$2), link: true, tip: 'Die Excel-Datei, die eben geschrieben wurde'),
       if (stale) const Words('Mappe nicht aktuell', Tone.badgeWarn, 'Die Daten wurden geändert. Werte, die nur die Mappe rechnet, sind noch auf dem Stand davor (im Raster kursiv).'),
-      if (stale) Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Alles so rechnen, wie Excel es tut'),
+      if (stale) Act(W.calculateNow, id: 'run.stale', () => _do(() => _change('run', {})), tip: 'Alles so rechnen, wie Excel es tut (F9)'),
+      if (info != null) Act(W.undo, id: 'undo', undo.isEmpty ? null : () => _do(_undo), tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)} (Strg/⌘ Z)'),
       if (info != null)
-        Act(
-          W.undo, id: 'undo',
-          undo.isEmpty ? null : () => _do(_undo),
-          tip: undo.isEmpty ? 'Nichts zurückzunehmen' : 'Zurücknehmen: ${App.named(undo.first)}',
-        ),
-      if (info != null)
-        Act(
-          W.redo, id: 'redo',
-          redo.isEmpty ? null : () => _do(() => _change('redo', {}, (r) => 'Wiederholt: ${App.named(r['redone'])}')),
-          tip: redo.isEmpty ? 'Nichts zu wiederholen' : 'Wiederholen: ${App.named(redo.first)}',
-        ),
-      if (info != null && place.level == Level.data) Act(W.card, id: 'card', () => _beside('card'), on: beside == 'card', tip: 'Zeigt neben den Daten, was die gewählte Spalte enthält: ihre häufigsten Werte oder wie sie sich verteilen; ein Klick auf einen Wert filtert'),
-      if (info != null && place.level == Level.data) Act(W.history, id: 'history', () => _beside('history'), on: beside == 'history', tip: 'Zeigt neben den Daten die Änderungen bisher: jede lässt sich ansehen, und man kann zu jedem Stand zurück'),
-      // (What shows beside the data stands apart from where one goes.)
-      if (info != null) const Gap(rule: true),
-      if (info != null) Act(W.formulas, id: 'formulas', () => go(Place(place.store, Level.model, place.level == Level.data ? place.item : null)), on: place.level == Level.model, tip: 'Alle berechneten Spalten und Zellen der Tabellen mit ihrer Logik, auf einen Blick'),
-      if (hasBook) Act(W.program, id: 'program', () => go(Place(place.store, Level.program)), on: place.level == Level.program, tip: 'Die Formeln als Python-Projekt auf Polars: wie weit es ohne die Mappe rechnet, zum Mitnehmen und Weiterbauen'),
-      // Data alone: its tables as an Excel file of their own.
-      if (info != null && !hasBook && place.level == Level.data) Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: 'Jede Tabelle ein Blatt mit einer Excel-Tabelle, Formeln, wo Excel sie haben kann'),
-      if (hasBook)
-        Act(W.excel, id: 'excel', null, tip: 'Die Mappe mit den Daten von jetzt nach Excel zurückgeben, sie rechnen oder ohne sie weiterarbeiten', menu: [
-          Act(W.toExcel, id: 'to.excel', () => _do(_toExcel), tip: 'Die Mappe in ihrer ursprünglichen Form mit den Daten von jetzt'),
-          Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Daten und Formeln in die Mappe übernehmen und alles so rechnen, wie Excel es tut'),
-          Act.line,
-          // (The file the store is from first; a folder of many files is not listed whole.)
-          for (final f in [...list(ws?['files']).where((f) => f['store'] == place.store), ...list(ws?['files']).where((f) => f['store'] != place.store && !'${f['name']}'.toLowerCase().endsWith('.parquet'))].take(6))
-            Act(W.takeFrom('${f['name']}'), id: 'take.from', () => _do(() => _refresh(place.store!, '${f['name']}')), tip: 'Die Zeilen dieser Datei anstelle der Daten hier, wenn sie gebaut ist wie diese Mappe (die Datei vom nächsten Monat): Formeln, Namen und alles, was hier geändert wurde, bleiben'),
-          Act.line,
-          Act(W.detach, id: 'detach', () => _do(_free), tip: 'Die Daten mit ihren Formeln sind von da an das Dokument: Tabellen und Spalten lassen sich anlegen, umbenennen und löschen. Die Mappe wird nicht mehr gebraucht.'),
-        ]),
-      Act(W.fewer, id: 'detail', () => _detail(true), tip: 'Nur zeigen, was man zuerst braucht; der Rest steht unter »Mehr«'),
-      _legend(),
+        Act(W.redo, id: 'redo', redo.isEmpty ? null : () => _do(() => _change('redo', {}, (r) => 'Wiederholt: ${App.named(r['redone'])}')), tip: redo.isEmpty ? 'Nichts zu wiederholen' : 'Wiederholen: ${App.named(redo.first)} (Strg/⌘ Y)'),
     ];
+  }
+
+  /// The tab of the ribbon chosen (kept for the next time).
+  String get ribbonAt => host.recall('ribbon') ?? W.tabStart;
+
+  void _chooseTab(String tab) {
+    filePage = false;
+    host.remember('ribbon', tab);
+    _changed();
+  }
+
+  /// The commands as the ribbon of Excel 365 orders them (`measure/excel_words.tsv` says
+  /// where each stands). What the page shown makes (the commands of a table and of its
+  /// column picked, see [band]) stands in its place; where the page has none, the command
+  /// stands there without doing anything, its tip saying what it waits for.
+  Ribbon? _ribbon() {
+    if (info == null) return null;
+    const column = 'Zuerst eine Spalte wählen: auf ihren Kopf oder eine ihrer Zellen klicken.';
+    final onData = place.level == Level.data && table != null;
+    final shown = onData ? 'Gilt für die Tabelle, die gezeigt wird.' : 'Zuerst eine Tabelle zeigen (Register unten).';
+    Act at(String id, String words, [String why = column]) => band[id] ?? Act(words, null, id: id, tip: why);
+    Act? there(String id) => band[id];
+    // (The files that bring new data into the store, as Excel's »Daten abrufen«: the file
+    // the store is from first; a folder of many files is not listed whole.)
+    final files = [...list(ws?['files']).where((f) => f['store'] == place.store), ...list(ws?['files']).where((f) => f['store'] != place.store && !'${f['name']}'.toLowerCase().endsWith('.parquet'))].take(6).toList();
+    return _keyed(Ribbon(
+      [
+        // »Datei« opens a page of its own, as in Excel (see `file.dart`).
+        RibbonTab(W.tabFile, const [], open: _openFile, tip: 'Was die Datei ist, speichern unter, ohne die Mappe weiterarbeiten, andere Dateien'),
+        RibbonTab(W.tabStart, [
+          RibbonGroup('Zwischenablage', [at('copy.table', W.copyTable, shown)]),
+          RibbonGroup('Zahl', [at('format', W.format, 'Zuerst eine Spalte mit Zahlen wählen.')]),
+          RibbonGroup('Zellen', [
+            at('add.row', W.addRow, shown),
+            at('rows.drop', W.dropRowsNone, 'Zuerst Zeilen wählen: auf ihre Nummer links klicken (mit Umschalt mehrere).'),
+            at('insert.left', W.insertLeft),
+            at('insert.right', W.insertRight),
+            at('drop.column', W.dropColumn),
+          ]),
+          RibbonGroup('Bearbeiten', [at('sort.up', W.sortUp), at('sort.down', W.sortDown), ?there('unsort'), ?there('unfilter'), at('replace', W.replace, shown)]),
+        ]),
+        RibbonTab(W.tabInsert, [
+          RibbonGroup('Tabellen', [
+            // With a workbook, Excel's »Tabelle erstellen«: a range of a sheet; without one,
+            // a new table to fill.
+            if (hasBook)
+              Act(W.insertTable, id: 'insert.table', _whereNow() == null ? null : () => _create(_whereNow()!.$1, _whereNow()!.$2), tip: _whereNow() == null ? 'Zuerst ein Blatt oder eine Tabelle zeigen' : 'Einen Bereich als Tabelle: wo die Daten stehen, mit oder ohne Kopfzeile')
+            else if (place.level == Level.data || place.level == Level.model)
+              Act(W.insertTable, id: 'insert.table', () => _do(() async {
+                if (await _free()) await _newTable(place.store!, initial: _freshTable());
+              }), tip: 'Eine neue, leere Tabelle'),
+            at('derive', W.derive, 'Zuerst eine Tabelle mit Daten zeigen: Eine PivotTable fasst sie zusammen.'),
+            at('add.column', W.addColumn, shown),
+          ]),
+          RibbonGroup('Diagramme', [at('chart', W.chart, 'Ein Diagramm zeigt eine PivotTable: zuerst eine einfügen oder zeigen.')]),
+        ]),
+        RibbonTab(W.tabData, [
+          RibbonGroup('Daten abrufen', [
+            if (files.isNotEmpty)
+              Act(W.refresh, id: 'refresh', null, tip: 'Die Zeilen einer Datei, die gebaut ist wie diese Daten (die Datei vom nächsten Monat): Formeln und alles, was hier geändert wurde, bleiben', menu: [
+                for (final f in files)
+                  Act(W.takeFrom('${f['name']}'), id: 'take.from', () => _do(() => _refresh(place.store!, '${f['name']}')), tip: 'Die Zeilen dieser Datei anstelle der Daten hier, wenn sie gebaut ist wie diese Daten: Formeln, Namen und alles, was hier geändert wurde, bleiben'),
+              ])
+            else
+              Act(W.refresh, null, id: 'refresh', tip: 'Im Ordner liegt keine Datei, aus der neue Daten kämen'),
+          ]),
+          RibbonGroup('Sortieren und Filtern', [at('filter.values', W.filterValues), ?there('greater.than'), ?there('less.than'), ?there('between')]),
+          RibbonGroup('Datentools', [at('type', W.type), ?there('fields.as.columns'), ?there('count.as.column')]),
+        ]),
+        RibbonTab(W.tabFormulas, [
+          RibbonGroup('Formelüberwachung', [
+            Act(W.formulas, id: 'formulas', () => go(Place(place.store, Level.model, place.level == Level.data ? place.item : null)), on: place.level == Level.model, tip: 'Alle berechneten Spalten und Zellen der Tabellen mit ihrer Logik, auf einen Blick'),
+            at('to.data', W.toData, 'Zuerst eine berechnete Spalte wählen (ƒ im Kopf).'),
+          ]),
+          if (hasBook) RibbonGroup('Berechnung', [Act(W.run, id: 'run', () => _do(() => _change('run', {})), tip: 'Daten und Formeln in die Mappe übernehmen und alles so rechnen, wie Excel es tut')]),
+          if (hasBook)
+            RibbonGroup('Programm', [
+              Act(W.program, id: 'program', () => go(Place(place.store, Level.program)), on: place.level == Level.program, tip: 'Die Formeln als Python-Projekt auf Polars: wie weit es ohne die Mappe rechnet, zum Mitnehmen und Weiterbauen'),
+            ]),
+        ]),
+        // With a table shown: what is done with it as a whole, as Excel's »Tabellenentwurf«;
+        // with a PivotTable, its »PivotTable-Analyse«.
+        if (onData && table!['derived'] == null)
+          RibbonTab(W.tabTable, [
+            RibbonGroup('Eigenschaften', [
+              const Words(W.tableName, Tone.soft),
+              if (table!['kind'] == 'table' && canChange) Entry('${table!['name']}', (to) => _do(() => _renameTable('${table!['name']}', to)), hint: 'Name', tip: 'Der Name der Tabelle, wie Formeln ihn schreiben') else Words('${table!['name']}', Tone.strong),
+            ]),
+            RibbonGroup('Tools', [
+              if (table!['kind'] == 'table') Act(W.summarizePivot, id: 'derive.from', () => _do(() => _deriveNew('${table!['name']}_Auswertung', {'source': table!['name']})), tip: 'Eine PivotTable aus dieser Tabelle, die ihr folgt'),
+              ?there('dedupe'),
+            ]),
+            RibbonGroup('Tabellenformatoptionen', [?there('table.totals'), ?there('table.filters')]),
+            RibbonGroup('Exportieren', [?there('table.to.excel'), ?there('csv.excel'), ?there('csv'), ?there('parquet')]),
+          ], context: true, tip: 'Die Tabelle, die gezeigt wird'),
+        if (onData && table!['derived'] != null)
+          RibbonTab(W.tabPivot, [
+            RibbonGroup('PivotTable', [
+              const Words(W.tableName, Tone.soft),
+              if (canChange) Entry('${table!['name']}', (to) => _do(() => _renameTable('${table!['name']}', to)), hint: 'Name', tip: 'Der Name der PivotTable') else Words('${table!['name']}', Tone.strong),
+            ]),
+            RibbonGroup('Daten', [?there('pivot.refresh'), ?there('pivot.source')]),
+            RibbonGroup('Anzeigen', [?there('fields'), ?there('table.totals')]),
+            RibbonGroup('Exportieren', [?there('table.to.excel'), ?there('csv.excel'), ?there('csv')]),
+          ], context: true, tip: 'Die PivotTable, die gezeigt wird'),
+        RibbonTab(W.tabView, [
+          RibbonGroup('Arbeitsmappenansichten', [
+            Act(W.data, id: 'data', () => go(Place(place.store, Level.data, place.level == Level.model ? place.item : null)), on: place.level == Level.data, tip: hasBook ? 'Die Tabellen der Mappe mit ihren Formeln: hier wird gearbeitet' : 'Die Tabellen'),
+            if (hasBook) Act(W.book, id: 'book', () => go(Place(place.store, Level.book)), on: place.level == Level.book, tip: 'Die Blätter, wie Excel sie zeigt, mit den Tabellen darin'),
+          ]),
+          RibbonGroup('Anzeigen', [
+            if (place.level == Level.data) Act(W.card, id: 'card', () => _beside('card'), on: beside == 'card', tip: 'Zeigt neben den Daten, was die gewählte Spalte enthält: ihre häufigsten Werte oder wie sie sich verteilen; ein Klick auf einen Wert filtert'),
+            if (place.level == Level.data) Act(W.history, id: 'history', () => _beside('history'), on: beside == 'history', tip: 'Zeigt neben den Daten die Änderungen bisher: jede lässt sich ansehen, und man kann zu jedem Stand zurück'),
+            _legend(),
+          ]),
+          RibbonGroup('Blattansicht', [at('save.view', W.saveView, shown)]),
+        ]),
+      ],
+      // (On the page »Datei« the ribbon has nothing to offer, as in Excel.)
+      filePage ? W.tabFile : ribbonAt,
+      _chooseTab,
+    ));
+  }
+
+  /// The ribbon with the key of each command that has one in its tip (»… (Strg+T)«).
+  Ribbon _keyed(Ribbon r) {
+    Part keyed(Part p) => switch (p) {
+      Act a when keysOf[a.id] != null && !(a.tip ?? '').contains(keysOf[a.id]!) => Act(a.label, a.run, id: a.id, tip: '${a.tip ?? a.label} (${keysOf[a.id]})', on: a.on, link: a.link, href: a.href, note: a.note, tone: a.tone, menu: a.menu, rename: a.rename, share: a.share, drag: a.drag),
+      _ => p,
+    };
+    return Ribbon([for (final t in r.tabs) RibbonTab(t.name, [for (final g in t.groups) RibbonGroup(g.name, [for (final p in g.parts) keyed(p)])], context: t.context, open: t.open, tip: t.tip)], r.at, r.choose);
   }
 
   /// Takes the data of a file built like the store's into the store, after saying what
@@ -433,6 +482,12 @@ extension _Frame on App {
             await open('${r['file']}');
           }), tip: 'Eine kleine Mappe mit Umsätzen und Formeln, zum Ausprobieren'),
         ],
+        const Words('In drei Schritten zur Datenbank', Tone.title),
+        const Parts(Lay.lines, [
+          Words('① Mappe öffnen: eine Datei hier unten, die Beispielmappe, oder Zellen aus Excel einfügen.'),
+          Words('② Tabellen bestätigen: Die App zeigt, welche Tabellen sie in der Mappe gefunden hat; ein Klick übernimmt sie.'),
+          Words('③ Auswerten: Einfügen › PivotTable fasst eine Tabelle zusammen, mit Diagramm.'),
+        ]),
         const Words('Im Ordner', Tone.title),
         const Words('Eine Mappe wird beim Öffnen gelesen: Ihre Tabellen und Formeln stehen dann hier zum Arbeiten. Die Datei selbst bleibt, wie sie ist; »Als Excel-Datei speichern …« schreibt eine neue mit den Daten von dann.'),
         if (upload == null && files.isEmpty) const Words('Hier gibt es keinen Ordner: Mappen öffnet der Agent im Gespräch und zeigt sie dann hier.', Tone.hint),

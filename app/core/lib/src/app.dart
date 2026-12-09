@@ -18,6 +18,8 @@ part 'assist.dart';
 part 'readonly.dart';
 part 'book.dart';
 part 'data.dart';
+part 'create.dart';
+part 'file.dart';
 part 'frame.dart';
 part 'model.dart';
 part 'program.dart';
@@ -57,6 +59,16 @@ class App {
 
   /// The start (the Excel files of the workspace) is shown, though there are stores.
   bool home = false;
+
+  /// Whether the page »Datei« is shown (Excel's Backstage view, see `file.dart`).
+  bool filePage = false;
+
+  /// The table being made in the dialog »Tabelle erstellen« (see `create.dart`).
+  ({String sheet, String range, bool header, String name})? creating;
+
+  /// The commands of the file as a whole (open, save as an Excel file, go on without
+  /// the workbook), for the menus of the program and its keys.
+  List<Act> get fileActs => fileCommands;
 
   /// The workspace, the description of the store, and its sheets.
   Json? ws, info;
@@ -285,7 +297,7 @@ class App {
       say(done != null ? done(r) : outcome(r));
       if (along && clock.elapsedMilliseconds > slowBook) {
         _keep('slow', place.store!, true);
-        say('Diese Mappe braucht zum Rechnen länger: Sie rechnet von jetzt an erst auf »Mappe rechnen«.');
+        say('Diese Mappe braucht zum Rechnen länger: Sie rechnet von jetzt an erst auf Formeln › Neu berechnen.');
       }
     } catch (e) {
       say('$e', error: true);
@@ -361,6 +373,8 @@ class App {
   Future<void> _go(Place to) {
     place = to;
     home = to.store == null && home;
+    filePage = false;
+    creating = null;
     return _show();
   }
 
@@ -436,7 +450,7 @@ class App {
     final then = r['then'] is Map ? r['then'] as Json : r;
     if (then['recalculate'] case final Json c) {
       final kept = (c['kept'] as List).length;
-      return 'Neu berechnet: ${c['done'] == 1 ? 'eine Spalte oder Zelle' : '${c['done']} Spalten und Zellen'}.${kept == 0 ? '' : hasBook ? ' ${kept == 1 ? 'Eine braucht' : '$kept brauchen'} die Mappe (»Mappe rechnen«).' : ' $kept nicht berechnet (die Spalte anklicken zeigt, warum).'}';
+      return 'Neu berechnet: ${c['done'] == 1 ? 'eine Spalte oder Zelle' : '${c['done']} Spalten und Zellen'}.${kept == 0 ? '' : hasBook ? ' ${kept == 1 ? 'Eine braucht' : '$kept brauchen'} die Mappe (Formeln › Neu berechnen).' : ' $kept nicht berechnet (die Spalte anklicken zeigt, warum).'}';
     }
     if (then['run'] case final Json run) {
       final open = list(run['not_computed']).fold<num>(0, (n, x) => n + (x['cells'] as num));
@@ -467,8 +481,8 @@ class App {
   /// the surfaces); null: the app's own again.
   Screen Function()? showing;
 
-  /// Does what the control of the head with the id [id] does (also one in a menu of the
-  /// head), as a key pressed for it does: Strg/⌘ S for `to.excel`. False where there is none.
+  /// Does what the control of the head or the ribbon with the id [id] does (also one in a
+  /// menu of either), as a key pressed for it does: Strg/⌘ S for `to.excel`. False where there is none.
   bool press(String id) {
     Iterable<Act> all(Iterable<Part> parts) sync* {
       for (final p in parts) {
@@ -481,9 +495,16 @@ class App {
       }
     }
 
-    final act = all([...screen.head, ...screen.main]).where((a) => a.id == id && a.run != null).firstOrNull;
+    final act = all([...screen.head, ...?screen.ribbon?.all, ...screen.main, ...fileCommands]).where((a) => a.id == id && a.run != null).firstOrNull;
     act?.run!();
     return act != null;
+  }
+
+  /// Does the command a key pressed stands for (Strg+T: Tabelle erstellen …, see
+  /// [keysOf]); false where none is there to do.
+  bool key(String key, {bool ctrl = false, bool shift = false, bool alt = false}) {
+    final id = commandOfKey(key, ctrl: ctrl, shift: shift, alt: alt);
+    return id != null && press(id);
   }
 
   void show(Screen Function()? screen) {
@@ -499,23 +520,37 @@ class App {
   /// Whether one may change the data (else the app shows it to read: see [readOnly]).
   bool get canChange => role != 'read';
 
-  Screen get _screen => Screen(
-    head: _head(),
-    side: info == null || place.level != Level.data ? const [] : _side(),
-    main: info == null
-        ? (ws == null ? const [] : _startPage())
+  /// The commands the page shown makes for the ribbon, by their ids (see `_ribbon`):
+  /// those of the table shown and of its column picked. Made anew with each screen.
+  final band = <String, Act>{};
+
+  Screen get _screen {
+    band.clear();
+    // (The page first: what it puts into the ribbon is there when the ribbon is made.)
+    final main = info == null
+        ? (ws == null ? const <Part>[] : _startPage())
+        : filePage
+        ? _filePage()
+        : creating != null
+        ? _creatingPage()
         : switch (place.level) {
             Level.data => taking != null ? _takingPage() : back != null && then != null ? _thenPage() : _dataPage(),
             Level.model => _modelPage(),
             Level.book => _bookPage(),
             Level.program => _programPage(),
-          },
-    foot: info == null ? const [] : switch (place.level) {
-      Level.book => _sheetTabs(),
-      Level.data || Level.model => back != null ? const [] : _tableTabs(),
-      Level.program => const [],
-    },
-    messages: List.of(messages),
-    busy: busy > 0,
-  );
+          };
+    return Screen(
+      head: _head(),
+      ribbon: _ribbon(),
+      side: info == null || filePage || place.level != Level.data ? const [] : _side(),
+      main: main,
+      foot: info == null ? const [] : switch (place.level) {
+        Level.book => _sheetTabs(),
+        Level.data || Level.model => back != null ? const [] : _tableTabs(),
+        Level.program => const [],
+      },
+      messages: List.of(messages),
+      busy: busy > 0,
+    );
+  }
 }

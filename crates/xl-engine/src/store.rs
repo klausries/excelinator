@@ -177,7 +177,7 @@ pub fn without_value(wb: &Workbook) -> usize {
     (0..wb.cells.len()).filter(|&i| wb.cells.formula[i].as_deref().is_some_and(|f| !f.is_empty()) && matches!(wb.cells.kind[i], Kind::Blank | Kind::Error)).count()
 }
 
-fn file_name(region: &str) -> String {
+pub fn file_name(region: &str) -> String {
     let safe: String = region.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.') { c } else { '_' }).collect();
     format!("data/{}.parquet", safe.trim())
 }
@@ -383,6 +383,17 @@ pub fn model(wb: &Workbook) -> J {
 fn known(model: &J, wb: &Workbook) -> Vec<Known> {
     let one = |r: &J| Some(Known { name: r["name"].as_str()?.to_string(), kind: RegionKind::of(r["kind"].as_str()?)?, area: crate::regions::area_of(wb, r["sheet"].as_str()?, r["ref"].as_str()?)? });
     model["regions"].as_array().into_iter().flatten().filter_map(one).collect()
+}
+
+/// The regions a store's model names, as [`regions_like`] is told them.
+pub fn known_regions(model: &J, wb: &Workbook) -> Vec<Known> {
+    known(model, wb)
+}
+
+/// Writes a store anew from its workbook (the file's bytes and what was read of it) and
+/// the regions found in it: data, notes and model (see `define::define_table`).
+pub fn save_found(b: &dyn Backend, dir: &Path, wb: &Workbook, bytes: &[u8], found: &[Region]) -> Result<Vec<(String, usize)>, String> {
+    save(b, dir, wb, bytes, found, &[])
 }
 
 /// The regions of a store's workbook (see [`regions_like`]: they stay what they are).

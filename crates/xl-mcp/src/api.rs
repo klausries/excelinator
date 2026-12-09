@@ -81,11 +81,13 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("state", Class::Read, "app_call", "- the version: app_call"),
     ("step", Class::Read, "app_call", "- the history: app_call"),
     ("patch", Class::Change, "change_rows", "patch"),
+    ("dedupe", Class::Change, "app_call", "- read(), unique(maintain_order=True) and write()"),
     ("recalculate", Class::Change, "recalculate", "recalculate"),
     ("run", Class::Change, "run", "run"),
     ("set_logic", Class::Change, "set_logic", "set_logic"),
     ("rename", Class::Change, "rename_region", "rename"),
     ("add_sheet", Class::Change, "add_sheet", "add_sheet"),
+    ("define_table", Class::Change, "define_table", "define_table"),
     ("new_table", Class::Change, "new_table", "new_table"),
     ("add_column", Class::Change, "add_column", "add_column"),
     ("move_column", Class::Change, "move_column", "move_column"),
@@ -713,6 +715,8 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let model = store::read_model(&dir).ok();
             Ok(json!({
                 "tables": store::tables(&dir)?,
+                // Where the store lies (its tables are files there, for other programs too).
+                "folder": cfg.shown(&dir),
                 "stacks": model.as_ref().map_or(json!([]), |m| m["stacks"].clone()),
                 "workbook": store::paths(&dir).1.exists(),
                 "pending": store::pending(&dir),
@@ -815,6 +819,22 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                 Ok(json!({ "rows": rows, "then": then, "pending": store::pending(&dir) }))
             })
         }
+        // Rows that are the same as one above them go (Excel's »Duplikate entfernen»): the
+        // first of each stays.
+        "dedupe" => {
+            let (dir, region) = (dir()?, text_arg(args, "region")?);
+            change(&dir, &format!("rows of {region}"), || {
+                let rows = store::rows_json(&store::read_region(&dir, region)?, 0, usize::MAX)?;
+                let mut seen = std::collections::HashSet::new();
+                let gone: Vec<usize> = rows.as_array().into_iter().flatten().enumerate().filter(|(_, r)| !seen.insert(r.to_string())).map(|(k, _)| k).collect();
+                if gone.is_empty() {
+                    return Ok(json!({ "removed": 0, "rows": seen.len() }));
+                }
+                let left = store::patch(&dir, region, &json!({ "delete": gone }))?;
+                let then = follow(&dir, then())?;
+                Ok(json!({ "removed": gone.len(), "rows": left, "then": then, "pending": store::pending(&dir) }))
+            })
+        }
         "recalculate" | "run" => {
             let dir = dir()?;
             change(&dir, op, || follow(&dir, Some(op)))
@@ -845,6 +865,15 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             }
             let _ = store::put(&dir.join(VIEWS), serde_json::to_string_pretty(&all).unwrap_or_default());
             Ok(done)
+        }
+        // A table where the person says it is (Excel's »Tabelle erstellen«).
+        "define_table" => {
+            let (dir, sheet, range, name) = (dir()?, text_arg(args, "sheet")?, text_arg(args, "range")?, text_arg(args, "name")?);
+            let header = args["header"].as_bool().unwrap_or(true);
+            change(&dir, &format!("table {name}"), || {
+                let regions = store::define_table(&dir, sheet, range, header, name)?;
+                Ok(json!({ "table": name, "regions": regions.iter().map(|(n, rows)| json!({ "name": n, "rows": rows })).collect::<Vec<_>>() }))
+            })
         }
         "add_sheet" => {
             let (dir, like, name) = (dir()?, text_arg(args, "like")?, text_arg(args, "name")?);

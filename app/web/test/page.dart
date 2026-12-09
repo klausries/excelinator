@@ -76,3 +76,19 @@ void keyIn(web.Element field, String key, {bool ctrl = false, bool shift = false
 
 /// A cell of the grid on the page, by row and column (`data-at`).
 web.HTMLElement cell(int row, int col) => the('#grid td[data-at="$row,$col"]');
+
+/// The button of a command, as a person finds it: in the head, else in the tab of the
+/// ribbon that holds it (that tab chosen first, as in Excel), else on the page »Datei«.
+Future<web.HTMLElement> inRibbon(App app, String id) async {
+  final selector = 'header button[data-id="$id"]';
+  if (has(selector)) return the(selector);
+  final tab = app.screen.ribbon?.tabs.where((t) => t.groups.any((g) => g.parts.any((p) => p is Act && p.id == id))).firstOrNull;
+  if (tab != null) {
+    press(the('#band [data-tab="${tab.name}"]'));
+    await until(() => has(selector), what: 'the command $id under »${tab.name}«');
+    return the(selector);
+  }
+  press(the('#band [data-tab="Datei"]'));
+  await until(() => has('#main button[data-id="$id"]'), what: 'the command $id on the page »Datei«');
+  return the('#main button[data-id="$id"]');
+}

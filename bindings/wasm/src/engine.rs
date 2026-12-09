@@ -223,6 +223,7 @@ pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             J::Null
         }
         "store_add_sheet" => json!(changing(a, 3, &format!("sheet {}", a.str(2)?), |d| xl_engine::store::add_sheet(&*b(), d, a.str(1)?, a.str(2)?))?),
+        "store_define_table" => json!(changing(a, 5, &format!("table {}", a.str(3)?), |d| xl_engine::define::define_table(&*b(), d, a.str(1)?, a.str(2)?, a.flag(4, true), a.str(3)?))?),
         "store_patch" => {
             let patch: J = serde_json::from_str(a.str(2)?).map_err(|e| e.to_string())?;
             json!(changing(a, 3, &format!("rows of {}", a.str(1)?), |d| xl_engine::store::patch(&*b(), d, a.str(1)?, &patch))?)

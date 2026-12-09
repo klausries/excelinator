@@ -20,6 +20,7 @@ void main() {
         DataGrid() => 'DataGrid',
         SheetGrid() => 'SheetGrid',
         Chart() => 'Chart',
+        Ribbon() => 'Ribbon',
       });
       switch (p) {
         case Parts(:final lay, :final kids):
@@ -33,11 +34,17 @@ void main() {
           }
         case DataGrid(:final cols):
           grounds.addAll(cols.map((c) => c.ground));
+        case Ribbon(:final tabs):
+          for (final t in tabs) {
+            for (final g in t.groups) {
+              g.parts.forEach(walk);
+            }
+          }
         default:
       }
     }
 
-    [...s.head, ...s.side, ...s.main, ...s.foot].forEach(walk);
+    [...s.head, ?s.ribbon, ...s.side, ...s.main, ...s.foot].forEach(walk);
     expect(kinds, containsAll(partKinds));
     expect(lays, containsAll(Lay.values));
     expect(tones, containsAll(Tone.values));

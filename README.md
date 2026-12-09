@@ -103,7 +103,7 @@ own, 32 of 32 calculated columns and cells, 0 different values, also on changed 
 
 <table>
 <tr>
-<td><img src="docs/images/app-data.png" alt="The data level: a table with filters, sums and the logic of its calculated columns"></td>
+<td><img src="docs/images/app-1-geoeffnet.png" alt="A workbook opened: the ribbon as in Excel 365, the way to a database in three steps, the table with its sums"></td>
 <td><img src="docs/images/app-program.png" alt="The program level: how each column is ported and whether it was checked right"></td>
 </tr>
 <tr>

@@ -3,15 +3,32 @@ part of 'app.dart';
 /// The controls of the app that only read or look (and lay out one's own screen): what
 /// one who may only read keeps. Every other control with an id changes something.
 const readingIds = {
-  'all.values', 'as.polars', 'between', 'book', 'card', 'check', 'close', 'copy.table', 'data', 'detail', 'filter.values', 'for.developers', //
-  'formulas', 'gallery.menu', 'gallery.menu.line', 'gallery.off', 'gallery.on', 'greater.than', 'history', 'legend', 'less.than', 'menu', 'more', //
+  'all.values', 'as.polars', 'between', 'book', 'card', 'check', 'close', 'copy.table', 'data', 'filter.values', 'for.developers', //
+  'formulas', 'gallery.menu', 'gallery.menu.line', 'gallery.off', 'gallery.on', 'greater.than', 'history', 'legend', 'less.than', //
   'program', 'show', 'show.off', 'sort.down', 'sort.up', 'start', 'state.now', 'unfilter', 'unsort', 'open.folder',
 };
 
 /// A screen as one who may only read sees it: no cell, name, formula or table to type
 /// into, nothing to paste, fill, drag or drop, and no control that changes the data.
 /// What one looks at stays: tables, sheets, formulas, filters, sorting, the history.
-Screen readOnly(Screen s) => Screen(head: _reading(s.head, head: true), side: _reading(s.side), main: _reading(s.main), foot: [for (final a in s.foot) ?_act(a)], messages: s.messages, busy: s.busy);
+Screen readOnly(Screen s) => Screen(
+  head: _reading(s.head, head: true),
+  ribbon: switch (s.ribbon) {
+    final r? => Ribbon([
+      for (final t in r.tabs)
+        RibbonTab(t.name, [
+          for (final g in t.groups)
+            if (_reading(g.parts) case final kept when kept.isNotEmpty) RibbonGroup(g.name, kept),
+        ], context: t.context, open: t.open, tip: t.tip),
+    ], r.at, r.choose),
+    null => null,
+  },
+  side: _reading(s.side),
+  main: _reading(s.main),
+  foot: [for (final a in s.foot) ?_act(a)],
+  messages: s.messages,
+  busy: s.busy,
+);
 
 Act? _act(Act a) {
   if (a.id != null && !readingIds.contains(a.id)) return null;

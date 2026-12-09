@@ -261,3 +261,21 @@ header .title .badge.warn { background: #ffffff26; color: var(--onBrand); border
 header .title input.command { width: 240px; }
 header .title { flex-wrap: wrap; height: auto; min-height: 40px; padding-block: 5px; row-gap: 5px; }
 header .title > :not(.grow) { flex: none; }
+
+/* The ribbon after Excel 365 (simplified: one line of commands): tabs, then the groups. */
+#band { background: var(--panel); border-bottom: 1px solid var(--line); }
+#band .bandtabs { display: flex; gap: 2px; padding: 2px 10px 0; }
+#band .bandtabs button { background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 0; padding: 6px 12px 4px; }
+#band .bandtabs button:hover { background: var(--bg); }
+#band .bandtabs button.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
+#band .bandtabs button.file { background: var(--brand); color: var(--onBrand); border-radius: 4px 4px 0 0; }
+#band .bandtabs button.context { color: var(--accent); }
+#band .bandtabs button.context::before { content: '◆ '; font-size: 9px; }
+#band .bandrow { display: flex; flex-wrap: wrap; align-items: stretch; padding: 4px 10px 2px; min-height: 52px; background: var(--bg); }
+#band .bandgroup { display: flex; flex-direction: column; justify-content: space-between; padding: 0 10px; border-right: 1px solid var(--line); }
+#band .bandgroup:last-child { border-right: none; }
+#band .bandparts { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#band .bandparts button { background: transparent; border-color: transparent; }
+#band .bandparts button:hover:not(:disabled) { background: var(--panel); border-color: var(--line); }
+#band .bandparts button.on { background: var(--pick); border-color: var(--accent); }
+#band .bandname { text-align: center; color: var(--soft); font-size: 11px; padding-top: 2px; white-space: nowrap; }

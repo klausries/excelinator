@@ -136,6 +136,16 @@ class Store:
         sheet are not copied."""
         return self._did(engine("A store").store_add_sheet(self.path, like, name, self._seen))
 
+    def define_table(self, sheet, range, name, header=True):
+        """Make the range ``range`` of the sheet ``sheet`` a table named ``name``, as
+        Excel's »Tabelle erstellen« (Ctrl+T) does: an Excel table over it in the store's
+        workbook, and the regions found anew (the range wins over what was found there
+        before; the other regions keep their names; analyses are worked out anew). With
+        ``header=False`` the range has no header row and the columns are named Spalte1,
+        Spalte2, … A table of that name is given the range anew. The store is run before
+        and after. Returns the regions with their rows."""
+        return self._did(engine("A store").store_define_table(self.path, sheet, range, name, header, self._seen))
+
     def read(self, region):
         """A region's or a stack's data as a Polars DataFrame. A table or block has its
         columns; a stack those of its tables with ``sheet`` in front. A

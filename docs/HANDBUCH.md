@@ -175,23 +175,48 @@ Programms; zum Bauen des Servers braucht es kein Dart (die gebaute App liegt in 
 abgeschotteten Rahmen ohne eigenen Netzzugang. Die Desktop-App fragt beim ersten Start nach einem Arbeitsordner
 (»Ordner …« wechselt ihn); was sie exportiert, zeigt sie im Finder oder Explorer.
 
-Die App ist für Excel-Nutzer gebaut und ist ein Blatt: Das Raster der Daten ist die App. Der Kopf ist eine Zeile
-(die grüne Titelleiste): links der Daten, das Befehlsfeld, »Start« (alles, was im Ordner liegt) und, wo es eine
-Mappe gibt, der Schalter »Daten | Mappe« – er sagt, wo man ist: bei den Tabellen, an denen man arbeitet, oder bei den
-Blättern, wie Excel sie zeigt (dort steht zusätzlich die Plakette »Excel-Mappe«). Rechts stehen Rückgängig und
-Wiederholen, »Spalte« und »Verlauf« (was neben den Daten erscheint), »Formeln« (alle berechneten Spalten und Zellen
-auf einen Blick) und, wo es eine Mappe gibt, »Programm« (die Formeln als Python-Projekt auf Polars) und »Excel«
-(zurück nach Excel, Mappe rechnen, ohne Mappe weiter).
+Die App ist für Excel-Nutzer gebaut und ist ein Blatt: Das Raster der Daten ist die App. Sie ist angeordnet wie
+Excel 365: Wer Excel kennt, findet einen Befehl dort, wo Excel ihn hat, unter dem Namen, den er dort hat
+(`measure/excel_words.tsv` legt das je Befehl fest; ein Test hält es).
 
-**Weniger zuerst.** Wer neu ist, sieht im Kopf nur, was man zuerst braucht (»einfach«): die Datei mit »Gespeichert«,
-»Daten | Mappe«, Rückgängig und Wiederholen, »Daten aktualisieren …« (die Datei vom nächsten Monat), »Als
-Excel-Datei speichern …«, »Mehr« und »?«. Das Befehlsfeld bleibt (wie das Suchfeld oben in Excel; Strg/⌘ K), die
-Formelzeile und »Auswerten« in der Leiste der Tabelle auch. Unter »Mehr« stehen Start, Spalte, Verlauf, Formeln,
-Programm, Mappe rechnen, Ohne Mappe weiter und »Alle Funktionen zeigen«; das wird gemerkt, »Weniger zeigen« führt
-zurück. »?« erklärt neben den Daten die Zeichen und Farben (ƒ, die Plaketten, kursiv, blau, ▲ ▼, ×, +, Σ, die
-Rahmen in der Mappe). Gemerkt wird je Person: im Browser im Browser, auf dem Desktop in
+- **Titelzeile** (grün, wie die Titelleiste von Excel): die Daten, das Befehlsfeld (wie das Suchfeld oben in Excel;
+  Strg/⌘ K), »Gespeichert«, wer sonst gerade hier ist, »Mappe nicht aktuell« mit »Jetzt rechnen«, Rückgängig und
+  Wiederholen.
+- **Menüband** (das vereinfachte von Excel 365: eine Zeile Befehle unter den Reitern, in Gruppen):
+  »Datei« · »Start« (Zwischenablage, Zahl, Zellen, Bearbeiten) · »Einfügen« (Tabelle, PivotTable, Spalte;
+  Diagramme) · »Daten« (Daten abrufen, Sortieren und Filtern, Datentools) · »Formeln« (Formeln anzeigen, Neu
+  berechnen, Programm) · »Ansicht« (Daten oder Mappe, Spaltenkarte, Versionsverlauf, Zeichen und Farben, neue
+  Ansicht). Mit einer Tabelle erscheint »Tabellenentwurf« (Tabellenname, Mit PivotTable zusammenfassen, Duplikate
+  entfernen, Ergebniszeile und Schaltfläche »Filter« an und aus, Exportieren), mit einer PivotTable
+  »PivotTable-Analyse« (Name, Aktualisieren, Datenquelle ändern, Feldliste, Exportieren). Was für eine Spalte gilt,
+  wirkt auf die gewählte; ohne Wahl steht der Befehl abgeschaltet da und sagt im Tooltip, worauf er wartet. Der
+  gewählte Reiter wird gemerkt; die Pfeiltasten gehen von Reiter zu Reiter. Die Menüleiste des Mac folgt den Reitern.
+- **»Datei«** öffnet wie in Excel eine eigene Seite: Ihre Datenbank (jede Tabelle mit Art, Zeilen, Spalten und
+  Herkunft; »Ändern …« gibt einer Tabelle der Mappe einen anderen Bereich; der Ordner, in dem andere Programme die
+  Tabellen lesen), die Mappe und »Ohne Mappe weiterarbeiten …«, Versionsverlauf, »Speichern unter …«, Öffnen (alle
+  Dateien), Für Entwickler und Agenten. »← Zurück« führt zu den Daten.
+- **In drei Schritten zur Datenbank.** Die Startseite nennt sie: ① Mappe öffnen, ② Tabellen bestätigen, ③ Auswerten.
+  Über den Daten einer geöffneten Mappe zeigt eine Zeile, wo man auf dem Weg steht; »② Tabellen bestätigen« zeigt auf
+  der Seite »Datei«, was erkannt wurde, »Alle übernehmen« übernimmt es, »③ PivotTable einfügen« fasst die Tabelle
+  zusammen. Die Zeile verschwindet, wenn der Weg gegangen ist, oder mit »×«.
+- **Tabelle erstellen** (Einfügen › Tabelle, Strg+T): wie der Dialog von Excel – »Wo sind die Daten für die
+  Tabelle?« (vorgeschlagen: die gezeigte Tabelle oder, auf einem Blatt, die um die gewählte Zelle), »Tabelle hat
+  Überschriften«, Name. Der Bereich wird eine Excel-Tabelle der Mappe; was die App dort vorher erkannt hatte, wird um
+  sie herum neu erkannt, die übrigen Tabellen bleiben, Auswertungen rechnen neu; ein Schritt für »Rückgängig«.
+  Daten ohne Mappe bekommen hier eine neue, leere Tabelle.
+- **Tasten wie in Excel:** Strg+T Tabelle, Strg+Umschalt+L Filter an und aus, Strg+H Ersetzen, F9 Neu berechnen,
+  Alt+F1 Diagramm, Strg/⌘ S Speichern unter, Strg/⌘ Z und Y; jede steht im Tooltip ihres Befehls (außer in einem
+  Feld, wo die Tasten dem Feld gehören).
+
+| | |
+|---|---|
+| ![Eine geöffnete Mappe: Titelzeile, Band mit »Start«, darunter der Weg in drei Schritten und die Tabelle](images/app-1-geoeffnet.png) | ![Die Seite »Datei«: Ihre Datenbank mit den erkannten Tabellen, »Alle übernehmen«, die Mappe, Versionsverlauf](images/app-2-datei.png) |
+| ![»Tabelle erstellen« wie in Excel: Bereich, Tabelle hat Überschriften, Name](images/app-5-tabelle-erstellen.png) | ![Eine PivotTable mit ihrem Reiter »PivotTable-Analyse« und der Feldliste über den Zeilen](images/app-3-pivottable.png) |
+
+»?« (Ansicht › Zeichen und Farben) erklärt neben den Daten die Zeichen und Farben (ƒ, die Plaketten, kursiv, blau,
+▲ ▼, ×, +, Σ, die Rahmen in der Mappe). Gemerkt wird je Person: im Browser im Browser, auf dem Desktop in
 `Application Support/excelinator/settings.json` (Windows: `%APPDATA%\excelinator`), sonst für die Sitzung; dort
-stehen auch der Name für den Verlauf, die geschlossene Zeile über einer Mappe und Mappen, die nicht mitrechnen.
+stehen auch der Name für den Verlauf, der gewählte Reiter, die geschlossenen Zeilen und Mappen, die nicht mitrechnen.
 
 **Eine Mappe öffnen und mit ihr arbeiten.** Die Startseite zeigt in einer Liste, was im Arbeitsordner liegt, und zu
 jedem den Stand: »noch nicht geöffnet«, »geöffnet«, »geöffnet, arbeitet ohne die Mappe«, »nur Daten, ohne Mappe«.
@@ -200,7 +225,7 @@ was hier geändert wurde. Über den Daten einer Mappe steht eine Zeile, bis man 
 2 Tabellen. 6 von 6 Formeln rechnen sofort (100 %).« Braucht eine Formel die Mappe, steht das dort, und »zeigen«
 springt zu ihr und nennt den Grund. Wie in Excel rechnet nach einer Änderung alles sofort mit, auch was nur die Mappe
 rechnet (die Änderung und das Rechnen sind ein Schritt für »Rückgängig«). Braucht eine Mappe dafür länger als
-zweieinhalb Sekunden, rechnet sie von da an erst auf »Mappe rechnen«; bis dahin stehen die betroffenen Werte kursiv
+zweieinhalb Sekunden, rechnet sie von da an erst auf »Neu berechnen« (Formeln, F9); bis dahin stehen die betroffenen Werte kursiv
 und grau da, und im Kopf steht »Mappe nicht aktuell«.
 
 **Ohne Maus.** Im Raster wandern Pfeile, Tab und Enter von Zelle zu Zelle, wie in Excel; Escape verlässt das
@@ -218,7 +243,7 @@ rechnen, steht im Tooltip). Enthält die Datei Diagramme, Pivot-Tabellen, Makros
 in der Mappe bleiben und beim Speichern als Excel-Datei wieder mitkommen; ebenso, wie viele Zellen Funktionen benutzen,
 die hier nicht gerechnet werden (ihre Werte bleiben, wie Excel sie gespeichert hat). Der Speicher hält das in
 `arrival.json` fest (Python: `store.arrival`). Im Kopf steht »Gespeichert«: Jede Änderung ist sofort gespeichert, die
-geöffnete Datei bleibt, wie sie war. »Als Excel-Datei speichern …« (auch Strg/⌘ S) schreibt die Mappe mit den Daten von
+geöffnete Datei bleibt, wie sie war. »Datei › Speichern unter …« (auch Strg/⌘ S) schreibt die Mappe mit den Daten von
 jetzt unter einem eigenen Namen (vorgeschlagen: »<Name> (bearbeitet).xlsx«; den Namen des Originals nimmt es nicht);
 die geschriebene Datei steht bis zur nächsten Änderung als Verweis im Kopf. Gibt es Auswertungen, kommen sie als eigene
 Datei mit (`<Name>.Auswertungen.xlsx`); die Mappe selbst bleibt gebaut, wie sie war. Daten ohne Mappe speichert
@@ -438,9 +463,9 @@ wie die Blätter in Excel.
   einem Wert, `= a; b; leer` (einer dieser Werte), `leer`, Bedingungen mit `und` verbunden, `dieser Monat` und die
   anderen Zeiträume. Sortiert wird über das Menü des Spaltenkopfs. »Suchen« findet in allen Spalten.
   Die Fußzeile summiert die Zahlenspalten des Ansichts.
-- Unter »Mehr« in der Leiste der Tabelle steht, was man seltener braucht: »Ersetzen …«, »Ansicht merken«
-  (speichert Filter und Sortierung unter einem Namen; links unter »Ansichten«, sobald es welche gibt), »Als
-  Excel-Datei …« (diese Tabelle allein; mit Filter, Suche oder Sortierung die Zeilen der Ansicht, dann als Werte),
+- Im Band steht auch, was man seltener braucht: »Ersetzen …« (Start), »Neue Ansicht …« (Ansicht)
+  (speichert Filter und Sortierung unter einem Namen; links unter »Ansichten«, sobald es welche gibt), unter
+  Tabellenentwurf › Exportieren »Als Excel-Datei …« (diese Tabelle allein; mit Filter, Suche oder Sortierung die Zeilen der Ansicht, dann als Werte),
   »Tabelle kopieren« (alle Zeilen der Ansicht in die Zwischenablage, so dass Excel sie als Zahlen einfügt), »CSV für
   Excel« (Strichpunkt, Dezimalkomma, Datum als 31.01.2026, mit UTF-8-Kennung: Excel öffnet sie mit Doppelklick
   richtig), »CSV« (Komma, Punkt: für Programme) und »Parquet« (die Datei der Tabelle mit ihrer Notiz). Agenten und
@@ -492,7 +517,7 @@ Quelle, mit einer anderen Tabelle verbunden, gefiltert, gruppiert. Ändert sich 
 - Ein Name gilt für eins: Eine Region der Mappe bekommt nicht den Namen einer Auswertung; wird die Region umbenannt,
   liest die Auswertung unter dem neuen Namen weiter. Aus Einzelwerten entsteht keine Auswertung.
 
-- Anlegen: »Auswerten« in der Leiste der Tabelle oder im Menü eines Tabellenreiters »Auswertung daraus …«
+- Anlegen: Einfügen › PivotTable, Tabellenentwurf › »Mit PivotTable zusammenfassen« oder im Menü eines Tabellenreiters
   (zunächst alle Zeilen), oder im Menü eines Spaltenkopfs »Gruppieren nach … …« (je Wert der Spalte eine Zeile, mit
   den Summen der Zahlenspalten und der Anzahl). Sie ist sofort da und heißt `<Tabelle>_Auswertung` bzw.
   `<Tabelle>_nach_<Spalte>`; ein Doppelklick auf ihren Reiter benennt sie um.

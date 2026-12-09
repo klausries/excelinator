@@ -8,8 +8,11 @@ import 'grid.dart';
 /// store), the list at the side, the content, the tabs at the foot (the sheets of a
 /// workbook, as Excel has them), and what was said last.
 class Screen {
-  const Screen({required this.head, required this.side, required this.main, this.foot = const [], required this.messages, required this.busy});
+  const Screen({required this.head, this.ribbon, required this.side, required this.main, this.foot = const [], required this.messages, required this.busy});
   final List<Part> head;
+
+  /// The commands, ordered as Excel 365 orders them: below the head (see [Ribbon]).
+  final Ribbon? ribbon;
   final List<Part> side;
   final List<Part> main;
   final List<Act> foot;
@@ -160,6 +163,44 @@ class Act extends Part {
   /// A few words beside the label (the kind of a table in the list at the side).
   final String? note;
   final Tone tone;
+}
+
+/// The commands, as the simplified ribbon of Excel 365 has them: a line of tabs (Start,
+/// Einfügen, Daten …), and below it one line with the groups of the tab chosen, each
+/// group a few commands under its name. Someone who knows Excel looks for a command where
+/// Excel has it.
+class Ribbon extends Part {
+  const Ribbon(this.tabs, this.at, this.choose);
+  final List<RibbonTab> tabs;
+
+  /// The name of the tab chosen (the first, where none of that name is shown).
+  final String at;
+  final void Function(String tab) choose;
+
+  RibbonTab? get chosen => tabs.where((t) => t.name == at).firstOrNull ?? tabs.firstOrNull;
+
+  /// What stands in all its tabs (not only the one chosen).
+  Iterable<Part> get all => [for (final t in tabs) for (final g in t.groups) ...g.parts];
+}
+
+/// A tab of the [Ribbon]. One with [open] opens a page in place of showing groups
+/// (»Datei«, as Excel has it); one of [context] comes with what is shown (a table, a
+/// PivotTable) and stands out.
+class RibbonTab {
+  const RibbonTab(this.name, this.groups, {this.context = false, this.open, this.tip});
+  final String name;
+  final List<RibbonGroup> groups;
+  final bool context;
+  final void Function()? open;
+  final String? tip;
+}
+
+/// A group of commands under its name, in a tab of the [Ribbon] (Zwischenablage, Zahl,
+/// Sortieren und Filtern …).
+class RibbonGroup {
+  const RibbonGroup(this.name, this.parts);
+  final String name;
+  final List<Part> parts;
 }
 
 /// A line of text to type. [done] gets it when the person is finished with it (Enter,
