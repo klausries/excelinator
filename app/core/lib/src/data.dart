@@ -984,7 +984,7 @@ extension _Data on App {
         if (_pickedSum(columns) case final String sum) Words(sum, Tone.soft, 'Die gewählten Zellen'),
       ]),
       if (made && fields) ..._derivedLine(t) else if (!made) ..._suggestions(t),
-      if (spec == null ? null : _chartOf(spec) case final chart?) chart,
+      ?(spec == null ? null : _chartOf(spec)),
       ..._formulaLine(byName, tinted),
       // The picked cell holds a table: its rows, as a table.
       if (pickedCell case (final r, final name) when name == pickedName && !cells)

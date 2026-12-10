@@ -39,7 +39,7 @@ Act? _act(Act a) {
 
 List<Part> _reading(List<Part> parts, {bool head = false}) => [
   for (final p in parts)
-    if (_part(p, head) case final kept?) kept,
+    ?_part(p, head),
 ];
 
 Part? _part(Part p, bool head) => switch (p) {
