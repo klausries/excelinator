@@ -407,6 +407,10 @@ fn a_table_is_made_from_others_and_follows_them() {
     assert_eq!(numbers(&dir, "Heads", "qty"), vec![13.0, 7.0]);
     patch("Orders", json!({ "set": [{ "row": 1, "column": "qty", "value": 20 }] }));
     assert_eq!(numbers(&dir, "Heads", "qty"), vec![13.0, 25.0]);
+    // Values without a group: one row, of all rows (a PivotTable with »Werte« only).
+    derive(&b, &dir, "Total", &json!({ "source": "Rows", "values": [{ "name": "qty", "column": "qty", "how": "sum" }, { "name": "rows", "how": "count" }] })).unwrap();
+    assert_eq!((numbers(&dir, "Total", "qty"), numbers(&dir, "Total", "rows")), (vec![38.0], vec![4.0]));
+    drop_table(&b, &dir, "Total").unwrap();
 
     // What it is made of is not changed in it; what it is made from stays while it is.
     assert!(xl_polars::store::patch(&dir, "ByRegion", &json!({ "set": [{ "row": 0, "column": "amount", "value": 1 }] })).unwrap_err().contains("made from \"Orders\""));

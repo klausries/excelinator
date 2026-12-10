@@ -4,11 +4,17 @@ part of 'app.dart';
 /// whole (what it is, saving it under another name, working without the workbook, the
 /// other files), and the way from a workbook to a database in three steps.
 extension _File on App {
-  /// Opens the page »Datei« (the tab of the ribbon does).
-  void _openFile() {
+  /// Opens the page »Datei« (the tab of the ribbon does), with how many rows each
+  /// table has.
+  void _openFile() => _do(() async {
+    for (final t in tables) {
+      final key = _rowsKey(t);
+      if (!rowCounts.containsKey(key)) rowCounts[key] = ((await _api('rows', {'store': place.store, 'region': t['name'], 'offset': 0, 'limit': 0}))['all'] as num).toInt();
+    }
     filePage = true;
-    _changed();
-  }
+  });
+
+  String _rowsKey(Json t) => '${place.store}|${info?['version']}|${t['name']}';
 
   void _closeFile() {
     filePage = false;
@@ -61,12 +67,20 @@ extension _File on App {
         '${counted(own.length, 'Tabelle', 'Tabellen')}${made.isEmpty ? '' : ' und ${counted(made.length, 'PivotTable', 'PivotTables')}'}, jede als Datei im Ordner${folder.isEmpty ? '' : ' $folder'}. '
         'Andere Programme lesen sie dort (Python, DuckDB, Power BI: Sie finden die Tabellen in catalog.json, für DuckDB in connect.sql).',
       ),
+      // Step 2 of the way to a database, before the tables it is about.
+      if (hasBook && !confirmed) ...[
+        const Words('Schritt ② von 3: Stimmen diese Tabellen?', Tone.heading),
+        Parts(Lay.bar, [
+          Act(W.takeAll, id: 'confirm.all', () => _do(_confirm), tip: 'Die erkannten Tabellen als Ihre Datenbank übernehmen'),
+          const Words('Die App hat sie in der Mappe erkannt: je Blatt die Bereiche mit einer Kopfzeile, dazu einzelne Werte mit ihrem Namen. Formeln und Werte bleiben, wie sie sind. Stimmt ein Bereich nicht, »Ändern …« in seiner Zeile.', Tone.hint),
+        ]),
+      ],
       Listing(const ['Tabelle', 'Art', 'Zeilen', 'Spalten', 'Woher', ''], [
         for (final t in tables)
           ListRow([
             _to('${t['name']}', Place(place.store, Level.data, '${t['name']}'), tip: 'Die Tabelle zeigen'),
             Words(t['derived'] != null ? 'PivotTable' : kindOf(t['kind']), Tone.soft),
-            Words('${t['rows'] ?? ''}'),
+            Words('${rowCounts[_rowsKey(t)] ?? ''}'),
             Words('${list(t['columns']).length}'),
             Words(t['derived'] != null ? 'aus ${(t['derived'] as Map)['source']}' : '${t['sheet'] ?? ''}${'${t['ref'] ?? ''}'.isEmpty ? '' : '!${t['ref']}'}', Tone.soft),
             // (A table of the workbook: its range given anew, as Excel's dialog asks it.)
@@ -76,10 +90,6 @@ extension _File on App {
               const Words(''),
           ]),
       ]),
-      if (hasBook && !confirmed) ...[
-        const Words('Die Tabellen hat die App in der Mappe erkannt: je Blatt die Bereiche mit einer Kopfzeile, dazu einzelne Werte mit ihrem Namen. Stimmt das, übernehmen Sie sie mit einem Klick; Formeln und Werte bleiben, wie sie sind.', Tone.hint),
-        Act(W.takeAll, id: 'confirm.all', () => _do(_confirm), tip: 'Die erkannten Tabellen als Ihre Datenbank übernehmen'),
-      ],
       if (folder.isNotEmpty) Act(W.showFolder, id: 'show.folder', () => host.deliver({'file': folder}), tip: 'Der Ordner mit den Dateien der Tabellen'),
     ];
   }

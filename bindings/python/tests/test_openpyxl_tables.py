@@ -131,6 +131,10 @@ def test_a_table_is_made_from_others_and_follows_them(tmp_path):
     store.recalculate()
     assert store.read("ByRegion")["amount"].to_list() == [26.0, 5.0, 20.0]
     assert store.read("ByRegion")["mean"].to_list() == [13.0, 5.0, 20.0]
+    # Values without a group: one row, of all rows (a PivotTable with »Werte« only).
+    store.derive("Total", "Orders", values={"amount": "sum", "orders": "count"})
+    assert store.read("Total").to_dicts() == [{"amount": 51.0, "orders": 4}]
+    store.drop_table("Total")
 
     # The rows themselves: joined with another table, filtered, sorted.
     store.derive("Rows", "Orders", join="Regions", on={"region": "name"}, filter='pl.col("qty") > 1', sort=[("amount", "desc")])

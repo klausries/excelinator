@@ -42,6 +42,7 @@ all.values	Spaltenkopf	Filter	(Alle auswählen)	excel
 group.by	PivotTable-Analyse	Felder	Gruppieren nach …	own
 ungroup	PivotTable-Analyse	Felder	Gruppierung aufheben	excel
 sum.as	PivotTable-Analyse	Felder	Werte zusammenfassen nach	excel
+field.$name	PivotTable-Analyse	Felder	Feld anhaken (PivotTable-Felder)	excel
 add.count	PivotTable-Analyse	Felder	+ Anzahl	own
 remove	PivotTable-Analyse	Felder	Feld entfernen	excel
 out.of.derive	PivotTable-Analyse	Felder	Feld entfernen	excel

@@ -52,7 +52,7 @@ class ChatBackend extends Backend {
     final params = (m['params'] as Map?)?.cast<String, dynamic>() ?? {};
     if (m['method'] == null) {
       final open = _open.remove(m['id']);
-      if (m['error'] case final Map e) {
+      if (m['error'] case final Map<Object?, Object?> e) {
         open?.completeError(Failure('${e['message']}'));
       } else {
         open?.complete((m['result'] as Map?)?.cast() ?? {});
@@ -76,7 +76,7 @@ class ChatBackend extends Backend {
       'name': 'app_call',
       'arguments': {'op': op, 'args': args},
     });
-    final text = [for (final c in (r['content'] as List? ?? const [])) '${c['text'] ?? ''}'].join();
+    final text = [for (final c in (r['content'] as List? ?? const [])) '${(c as Map)['text'] ?? ''}'].join();
     if (r['isError'] == true) throw Failure(text);
     return jsonDecode(text) as Json;
   }

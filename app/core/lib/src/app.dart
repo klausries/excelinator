@@ -104,6 +104,10 @@ class App {
   /// For each table (by store, name and version of the store): the column of text
   /// with few values that suggestions group by, read once from its profile.
   final grouping = <String, String?>{};
+
+  /// How many rows each table has (by store, version of the store and name), read for
+  /// the page »Datei«.
+  final rowCounts = <String, int>{};
   final picked = <int>{};
   String? pickedName;
 
@@ -162,7 +166,7 @@ class App {
   Json? _lexicon;
 
   /// The German names of Excel's functions (`SUMIF` → `SUMMEWENN`), as the server knows them.
-  Map<String, String> get german => _german ??= _lexicon == null ? const {} : {for (final p in (_lexicon!['german'] as List?) ?? const []) '${p[0]}': '${p[1]}'};
+  Map<String, String> get german => _german ??= _lexicon == null ? const {} : {for (final p in ((_lexicon!['german'] as List?) ?? const []).cast<List<Object?>>()) '${p[0]}': '${p[1]}'};
   Map<String, String>? _german;
 
   /// A formula as it is shown: as Excel in German writes it (`SUMMEWENN(a;b)`, `0,5`).

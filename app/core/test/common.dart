@@ -109,6 +109,19 @@ Iterable<Part> every(Iterable<Part> parts) sync* {
   }
 }
 
+/// What lies at `path` in JSON: a name is a key of a map, a number a place in a list
+/// (each step checked, none taken on trust).
+Object? dig(Object? json, List<Object> path) {
+  var at = json;
+  for (final step in path) {
+    at = switch (step) {
+      final int k => (at as List)[k],
+      _ => (at as Map)[step],
+    };
+  }
+  return at;
+}
+
 extension Find on Screen {
   /// (The ribbon with all its tabs: each command is a tab and a press away.)
   Iterable<Part> get parts => every([...head, ...?ribbon?.all, ...side, ...main, ...foot]);

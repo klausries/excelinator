@@ -221,7 +221,10 @@ impl xl_engine::store::Backend for Polars {
             lf = lf.filter(expr::parse(text).map_err(|why| format!("filter {text}: {why}"))?);
         }
         let group = names(&spec["group"]);
-        if !group.is_empty() {
+        // Values without a group: one row, of all rows (as a PivotTable with fields in
+        // »Werte« only gives the total).
+        let total = group.is_empty() && spec["values"].as_array().is_some_and(|v| !v.is_empty());
+        if !group.is_empty() || total {
             let mut values = Vec::new();
             for v in spec["values"].as_array().into_iter().flatten() {
                 let name = v["name"].as_str().or(v["column"].as_str()).ok_or("a value of a group needs a `name`")?;
@@ -251,7 +254,7 @@ impl xl_engine::store::Backend for Polars {
                     Some(other) => return Err(format!("{g} every {other:?}: dates are grouped by month or year")),
                 });
             }
-            lf = lf.group_by_stable(by).agg(values);
+            lf = if total { lf.select(values) } else { lf.group_by_stable(by).agg(values) };
         }
         let order: Vec<(String, bool)> = spec["sort"].as_array().into_iter().flatten().filter_map(|x| Some((x["column"].as_str()?.to_string(), x["desc"] == true))).collect();
         if !order.is_empty() {

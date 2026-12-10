@@ -394,7 +394,7 @@ class Store:
         combination of their values, with `values` of its rows: ``{"amount": "sum",
         "n": "count", "price": ("mean", "unit_price"), "top": 'pl.col("amount").max()'}``
         (name: how to take the column of that name; or how and of which column; or an
-        expression of Polars); in the order of `sort` (``["region", ("amount",
+        expression of Polars); `values` without `group`: one row, of all rows; in the order of `sort` (``["region", ("amount",
         "desc")]``). `every` groups a column of dates by month or year (``{"date":
         "month"}``); `chart` is how the app draws the table (``{"kind": "bar", "x":
         "region", "y": "amount"}``; kinds bar, line, spread). Called again with the same
@@ -410,6 +410,7 @@ class Store:
             spec["filter"] = str(filter)
         if group is not None:
             spec["group"] = [group] if isinstance(group, str) else list(group)
+        if values:
             made = []
             for value, how in (values or {}).items():
                 if isinstance(how, tuple):

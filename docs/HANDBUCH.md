@@ -519,20 +519,24 @@ Quelle, mit einer anderen Tabelle verbunden, gefiltert, gruppiert. Ändert sich 
 
 - Anlegen: Einfügen › PivotTable, Tabellenentwurf › »Mit PivotTable zusammenfassen« oder im Menü eines Tabellenreiters
   (zunächst alle Zeilen), oder im Menü eines Spaltenkopfs »Gruppieren nach … …« (je Wert der Spalte eine Zeile, mit
-  den Summen der Zahlenspalten und der Anzahl). Sie ist sofort da und heißt `<Tabelle>_Auswertung` bzw.
+  »Summe von …« jeder Zahlenspalte und der Anzahl). Sie ist sofort da und heißt `<Tabelle>_Auswertung` bzw.
   `<Tabelle>_nach_<Spalte>`; ein Doppelklick auf ihren Reiter benennt sie um.
 - Über dem Raster steht, woraus sie sich ergibt, und jedes Stück lässt sich dort ändern: die Quelle; »verbunden
   mit« einer anderen Tabelle über zwei Spalten gleichen Werts (neben jeder Zeile stehen dann die Spalten der ersten
-  passenden Zeile dort); eine Bedingung an die Zeilen (`menge > 2 und region = nord`, oder ein Polars-Ausdruck, der
-  mit `pl.` beginnt).
-- Darunter stehen die Spalten der Quelle als Knöpfe und zwei Mulden: »je« (wonach gruppiert wird) und »Werte« (was
-  von jeder Gruppe gezeigt wird). Man zieht eine Spalte in eine Mulde; ein Klick legt sie in »je«, eine Zahl in
-  »Werte«, sobald gruppiert ist. In »je« nimmt ein Klick auf eine Spalte sie wieder heraus; in »Werte« öffnet ein
-  Klick das Menü eines Werts (Summe, Mittel …, Entfernen).
-- Im Menü einer Wertspalte: »Zusammenfassen als« (Summe, Mittel, Median, Minimum, Maximum, Anzahl verschiedener,
-  Erster, Letzter), umbenennen, »Aus der Auswertung nehmen«. Im Menü einer Gruppenspalte: »Gruppierung aufheben«.
+  passenden Zeile dort); ein Filter an die Zeilen (`menge > 2 und region = nord`, oder ein Polars-Ausdruck, der
+  mit `pl.` beginnt; das Feld zeigt ein Beispiel mit den Spalten der Quelle).
+- Darunter die »PivotTable-Felder« wie in Excel: jede Spalte der Quelle mit einem Haken, dazu zwei Bereiche »Zeilen«
+  (wonach gruppiert wird) und »Werte« (was von jeder Gruppe gezeigt wird). Anhaken legt Text und Datum in »Zeilen«,
+  eine Zahl als »Summe von …« in »Werte«; der Haken weg nimmt das Feld aus beiden. Man kann ein Feld auch in einen
+  Bereich ziehen. In »Werte« kommt nichts, was nicht verlangt ist; ohne Feld in »Zeilen« zeigen die Werte die Summe
+  aller Zeilen in einer Zeile. In »Zeilen« nimmt ein Klick auf ein Feld es heraus; in »Werte« öffnet ein Klick das
+  Menü eines Werts (Summe, Mittelwert …, Feld entfernen).
+- Werte heißen wie in Excel »Summe von umsatz«, »Mittelwert von preis«, die Zahl der Zeilen »Anzahl«; anders
+  zusammengefasst, heißt der Wert mit (ein selbst gegebener Name bleibt).
+- Im Menü einer Wertspalte: »Werte zusammenfassen nach« (Summe, Mittelwert, Median, Minimum, Maximum, Anzahl
+  verschiedener, Erster, Letzter), umbenennen, »Feld entfernen«. Im Menü einer Gruppenspalte: »Gruppierung aufheben«.
 - Die Zeilen einer Auswertung ändert man in ihrer Quelle; in ihr selbst lässt sich nichts eintippen. Sie kann eigene
-  berechnete Spalten haben (`anteil = umsatz/anzahl`), Formeln anderer Tabellen können sie lesen
+  berechnete Spalten haben (`anteil = umsatz/Anzahl`), Formeln anderer Tabellen können sie lesen
   (`SUMIF(Je_Region[region], …)`), und aus einer Auswertung lässt sich eine weitere machen.
 - Eine Tabelle oder Spalte, aus der eine Auswertung gemacht ist, lässt sich nicht löschen, solange es die Auswertung
   gibt; wird sie umbenannt, folgt die Auswertung, und mit ihr die Formeln, die sie lesen.

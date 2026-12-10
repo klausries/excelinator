@@ -22,7 +22,7 @@ extension _Book on App {
     final sheet = _sheet, part = this.part;
     if (sheet == null || part == null) return const [Parts(Lay.page, [Words('Kein Blatt dieses Namens.')])];
     final (rows, cols) = _size;
-    final cellAt = {for (final c in (part['cells'] as List).cast<List>()) (c[0] as int, c[1] as int): c};
+    final cellAt = {for (final c in (part['cells'] as List).cast<List<Object?>>()) (c[0] as int, c[1] as int): c};
     final styles = (part['styles'] as Map).cast<String, dynamic>();
     final regions = [
       for (final r in list(sheet['regions']))
@@ -30,7 +30,7 @@ extension _Book on App {
     ];
     final covered = <(int, int), (int, int)>{};
     final spans = <(int, int), (int, int)>{};
-    for (final m in (part['merges'] as List).cast<List>()) {
+    for (final m in (part['merges'] as List).cast<List<Object?>>()) {
       final [r0 as int, c0 as int, r1 as int, c1 as int] = m;
       spans[(r0, c0)] = (r1 - r0 + 1, c1 - c0 + 1);
       for (var r = r0; r <= r1; r++) {
@@ -40,7 +40,7 @@ extension _Book on App {
       }
     }
     final widths = <int, double>{};
-    for (final w in (part['widths'] as List).cast<List>()) {
+    for (final w in (part['widths'] as List).cast<List<Object?>>()) {
       for (var c = w[0] as int; c <= (w[1] as int); c++) {
         widths[c] = ((w[2] as num) * 7 + 5).roundToDouble();
       }
@@ -93,7 +93,7 @@ extension _Book on App {
         cell: (r, c) {
           if (covered.containsKey((r, c))) return null;
           final cell = cellAt[(r, c)];
-          final Map style = cell == null ? const {} : (styles['${cell[4]}'] as Map?) ?? const {};
+          final Map<Object?, Object?> style = cell == null ? const {} : (styles['${cell[4]}'] as Map?) ?? const {};
           final region = regionAt(r, c);
           final box = region?.$2;
           final text = cell == null ? '' : '${cell[2]}';

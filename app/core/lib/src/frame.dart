@@ -411,13 +411,13 @@ extension _Frame on App {
   }
 
   List<Part> _side() {
-    final views = place.level == Level.data ? ((info!['views'] as Map?) ?? const {}) : const {};
+    final Map<Object?, Object?> views = place.level == Level.data ? ((info!['views'] as Map?) ?? const {}) : const {};
     return [
       if (beside == 'card' && back == null) ..._cardSide(),
       if (beside == 'history') ..._historySide(),
       if (beside == 'legend') ..._legendSide(),
       if (views.isNotEmpty) const Words('Ansichten', Tone.heading),
-      for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${v.value['region']}'),
+      for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${(v.value as Map)['region']}'),
     ];
   }
 
@@ -486,7 +486,7 @@ extension _Frame on App {
         const Parts(Lay.lines, [
           Words('① Mappe öffnen: eine Datei hier unten, die Beispielmappe, oder Zellen aus Excel einfügen.'),
           Words('② Tabellen bestätigen: Die App zeigt, welche Tabellen sie in der Mappe gefunden hat; ein Klick übernimmt sie.'),
-          Words('③ Auswerten: Einfügen › PivotTable fasst eine Tabelle zusammen, mit Diagramm.'),
+          Words('③ Auswerten: Einfügen › PivotTable fasst eine Tabelle zusammen; ein Diagramm dazu unter Einfügen › Diagramme.'),
         ]),
         const Words('Im Ordner', Tone.title),
         const Words('Eine Mappe wird beim Öffnen gelesen: Ihre Tabellen und Formeln stehen dann hier zum Arbeiten. Die Datei selbst bleibt, wie sie ist; »Als Excel-Datei speichern …« schreibt eine neue mit den Daten von dann.'),

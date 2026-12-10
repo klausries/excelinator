@@ -181,7 +181,7 @@ extension _Data on App {
     for (var n = 2; taken.contains(name.toLowerCase()); n++) {
       name = '${_tableName(suggested)}_$n';
     }
-    final r = await _change('derive', {'name': name, 'spec': spec}, (_) => 'PivotTable »$name« angelegt: Felder in »Zeilen« und »Werte« ziehen. Ein Doppelklick auf ihren Reiter benennt sie um.');
+    final r = await _change('derive', {'name': name, 'spec': spec}, (_) => 'PivotTable »$name« angelegt: Felder anhaken (Text kommt in »Zeilen«, Zahlen in »Werte«) oder in die Bereiche ziehen. Ein Doppelklick auf ihren Reiter benennt sie um.');
     if (r != null) await _go(Place(place.store, Level.data, name));
   }
 
@@ -189,8 +189,8 @@ extension _Data on App {
   /// numbers, and how many rows each group has.
   List<Json> _firstValues(List<Json> columns, List<String> group) => [
     for (final c in columns)
-      if (!group.contains(c['name']) && const ['Int64', 'Float64'].contains(c['dtype'])) {'name': c['name'], 'column': c['name'], 'how': 'sum'},
-    {'name': 'anzahl', 'how': 'count'},
+      if (!group.contains(c['name']) && const ['Int64', 'Float64'].contains(c['dtype'])) {'name': valueName('sum', c['name']), 'column': c['name'], 'how': 'sum'},
+    {'name': valueName('count', null), 'how': 'count'},
   ];
 
   /// The column of text with few values (2 to 30) that suggestions group by: read once
@@ -235,27 +235,28 @@ extension _Data on App {
       'group': [group],
       'every': ?every,
       'values': [
-        {'name': numbers.first, 'column': numbers.first, 'how': 'sum'},
+        {'name': valueName('sum', numbers.first), 'column': numbers.first, 'how': 'sum'},
       ],
       'sort': [
         {'column': sort, 'desc': sort != group},
       ],
       'chart': chart,
     };
+    final total = numbers.isEmpty ? '' : valueName('sum', numbers.first), count = valueName('count', null);
     final all = <(String, String, String, Json)>[
-      if (by != null && numbers.isNotEmpty) ('sum', 'Summe von ${numbers.first} je $by', '${numbers.first}_je_$by', sum(by, numbers.first, {'kind': 'bar', 'x': by, 'y': numbers.first})),
-      if (dates.isNotEmpty && numbers.isNotEmpty) ('month', 'Datum erkannt: je Monat auswerten', '${numbers.first}_je_Monat', sum(dates.first, dates.first, {'kind': 'line', 'x': dates.first, 'y': numbers.first}, {dates.first: 'month'})),
+      if (by != null && numbers.isNotEmpty) ('sum', 'Summe von ${numbers.first} je $by', '${numbers.first}_je_$by', sum(by, total, {'kind': 'bar', 'x': by, 'y': total})),
+      if (dates.isNotEmpty && numbers.isNotEmpty) ('month', 'Datum erkannt: je Monat auswerten', '${numbers.first}_je_Monat', sum(dates.first, dates.first, {'kind': 'line', 'x': dates.first, 'y': total}, {dates.first: 'month'})),
       if (by != null)
         ('count', 'Anzahl je $by', 'Anzahl_je_$by', {
           'source': name,
           'group': [by],
           'values': [
-            {'name': 'anzahl', 'how': 'count'},
+            {'name': count, 'how': 'count'},
           ],
           'sort': [
-            {'column': 'anzahl', 'desc': true},
+            {'column': count, 'desc': true},
           ],
-          'chart': {'kind': 'bar', 'x': by, 'y': 'anzahl'},
+          'chart': {'kind': 'bar', 'x': by, 'y': count},
         }),
     ].where((s) => !gone.contains('${place.store}|$name|${s.$1}') && !there.contains(_tableName(s.$3).toLowerCase())).take(3).toList();
     if (all.isEmpty) return const [];
@@ -351,30 +352,42 @@ extension _Data on App {
       }
     }
 
+    // As in Excel: a field put into »Zeilen« gives a row for each of its values, and
+    // nothing is put into »Werte« that is not asked for.
     void addGroup(String v) {
       if (!names.contains(v) || group.contains(v)) return;
       set({
         'group': [...group, v],
-        // Grouped for the first time, it shows what one mostly wants of groups.
-        'values': group.isEmpty ? _firstValues(from, [v]) : [for (final x in values) if (x['column'] != v || x['how'] == 'count') x],
+        'values': [for (final x in values) if (x['column'] != v || x['how'] == 'count') x],
         if (group.isEmpty) 'sort': null,
       });
     }
 
+    // A field put into »Werte« is summed (»Summe von Umsatz«); without a field in
+    // »Zeilen«, of all rows.
     void addValue(String v) {
-      if (group.isEmpty) return say('Erst eine Spalte in »je« legen: Werte fassen die Zeilen einer Gruppe zusammen.', error: true);
       if (v != '#' && (!names.contains(v) || group.contains(v))) return;
       set({
-        'values': [...values, v == '#' ? {'name': fresh('anzahl'), 'how': 'count'} : {'name': fresh(v), 'column': v, 'how': 'sum'}],
+        'values': [...values, v == '#' ? {'name': fresh(valueName('count', null)), 'how': 'count'} : {'name': fresh(valueName('sum', v)), 'column': v, 'how': 'sum'}],
+        if (group.isEmpty && values.isEmpty) 'sort': null,
       });
     }
 
-    // (A value with a name of its own says it: »umsatz: Summe amount«.)
-    String how(Json v) => v['expr'] != null
+    // A field ticked off leaves »Zeilen« and »Werte«.
+    void remove(String v) => set({
+      'group': [for (final x in group) if (x != v) x],
+      'values': [for (final x in values) if (x['column'] != v) x],
+    });
+
+    // (A value with a name of its own says it: »umsatz: Summe von amount«.)
+    String how(Json v) => v['expr'] != null || v['how'] == 'count'
         ? '${v['name']}'
-        : v['how'] == 'count'
-        ? 'Anzahl'
-        : '${v['name'] == v['column'] ? '' : '${v['name']}: '}${groupValues.where((g) => g.$1 == v['how']).firstOrNull?.$2 ?? v['how']} ${v['column']}';
+        : v['name'] == valueName('${v['how']}', v['column'])
+        ? '${v['name']}'
+        : '${v['name'] == v['column'] ? '' : '${v['name']}: '}${valueName('${v['how']}', v['column'])}';
+    final firstNumber = from.where((c) => const ['Int64', 'Float64'].contains(c['dtype'])).firstOrNull?['name'];
+    final firstText = from.where((c) => c['dtype'] == 'String').firstOrNull?['name'];
+    final example = [if (firstNumber != null) '$firstNumber > 0', if (firstText != null) '$firstText = …'].join(' und ');
     return [
       // What it is made from is gone: it shows the rows it had, and says why.
       if (t['failed'] != null) Parts(Lay.bar, [Words('Lässt sich nicht neu berechnen: ${plainly(t['failed'] as String)} Sie zeigt die Zeilen von vorher.', Tone.warn)]),
@@ -431,44 +444,50 @@ extension _Data on App {
               say(e.message, error: true);
             }
           },
-          hint: 'nur Zeilen, für die gilt: menge > 2 und region = nord',
+          hint: example.isEmpty ? 'Filter: nur Zeilen, für die gilt …' : 'Filter, z. B. $example',
           tip: 'Bedingungen an die Zeilen der Quelle: Spalte, Vergleich, Wert; mehrere mit »und«. Oder ein Polars-Ausdruck, der mit pl. beginnt.',
           wide: true,
           suggest: (text, cursor) => propose(text, cursor, Known(own: names, polars: known.polars)),
         ),
       ]),
       Parts(Lay.bar, [
-        const Words('Spalten', Tone.soft, 'In »je« oder »Werte« ziehen. Ein Klick legt sie in »je«, Zahlen in »Werte«, sobald gruppiert ist.'),
+        const Words('PivotTable-Felder', Tone.soft, 'Anhaken: Text und Datum kommen in »Zeilen«, Zahlen in »Werte«. Oder ein Feld in einen der Bereiche ziehen.'),
         for (final c in from)
-          if (!group.contains(c['name']))
-            () {
-              final name = c['name'] as String, number = const ['Int64', 'Float64'].contains(c['dtype']);
-              return Act(name, () => number && group.isNotEmpty ? addValue(name) : addGroup(name), drag: name, tip: 'Ziehen: in »je« (eine Zeile je Wert) oder in »Werte« (zusammengefasst je Gruppe)');
-            }(),
+          () {
+            final name = c['name'] as String, number = const ['Int64', 'Float64'].contains(c['dtype']);
+            final on = group.contains(name) || values.any((v) => v['column'] == name);
+            return Act(
+              '${on ? '☑' : '☐'} $name',
+              id: 'field.$name',
+              () => on ? remove(name) : number ? addValue(name) : addGroup(name),
+              on: on,
+              drag: name,
+              tip: on ? 'Haken weg: aus »Zeilen« und »Werte« nehmen' : number ? 'Anhaken: in »Werte«, als Summe. Oder in »Zeilen« ziehen.' : 'Anhaken: in »Zeilen«, eine Zeile je Wert. Oder in »Werte« ziehen.',
+            );
+          }(),
         Parts(Lay.well, [
           const Words('Zeilen', Tone.soft, 'Wonach gruppiert wird, wie die Zeilen einer Pivot-Tabelle: je Wert eine Zeile'),
           if (group.isEmpty) const Words('jede Zeile für sich', Tone.hint),
           for (final g in group)
             Act('$g ×', () => set({
               'group': [for (final x in group) if (x != g) x],
-              if (group.length == 1) 'values': null,
-            }), tip: 'Aus der Gruppierung nehmen'),
+            }), tip: 'Aus »Zeilen« nehmen'),
         ], drop: addGroup),
         Parts(Lay.well, [
           const Words('Werte', Tone.soft, 'Was von den Zeilen einer Gruppe gezeigt wird'),
-          if (values.isEmpty) Words(group.isEmpty ? 'alle Spalten' : 'hierher ziehen', Tone.hint),
+          if (values.isEmpty) Words(group.isEmpty ? 'alle Spalten' : 'Zahl anhaken oder hierher ziehen', Tone.hint),
           for (final v in values)
             Act('${how(v)} ▾', null, tip: 'Wie zusammengefasst wird; entfernen', menu: [
               if (v['expr'] == null && v['how'] != 'count')
                 for (final (key, words) in groupValues) Act(words, () => set({
-                  'values': [for (final x in values) x == v ? {...x, 'how': key} : x],
+                  'values': [for (final x in values) x == v ? valueAs(x, key) : x],
                 }), on: v['how'] == key),
               if (v['expr'] == null && v['how'] != 'count') Act.line,
               Act(W.removeField, id: 'remove', () => set({
                 'values': [for (final x in values) if (x != v) x],
               })),
             ]),
-          if (group.isNotEmpty && !values.any((v) => v['how'] == 'count')) Act(W.addCount, id: 'add.count', () => addValue('#'), tip: 'Wie viele Zeilen jede Gruppe hat'),
+          if ((group.isNotEmpty || values.isNotEmpty) && !values.any((v) => v['how'] == 'count')) Act(W.addCount, id: 'add.count', () => addValue('#'), tip: 'Wie viele Zeilen jede Gruppe hat'),
         ], drop: addValue),
       ]),
     ];
@@ -764,14 +783,13 @@ extension _Data on App {
             if (group.contains(name))
               Act(W.ungroup, id: 'ungroup', () => _do(() => _derive(with_({
                 'group': [for (final g in group) if (g != name) g],
-                if (group.length == 1) 'values': null,
               }))))
             else if (value != null) ...[
               if (value['expr'] == null)
                 Act(W.sumAs, id: 'sum.as', null, menu: [
                   for (final (how, words) in groupValues)
                     Act(words, () => _do(() => _derive(with_({
-                      'values': [for (final v in values) v == value ? {...v, 'how': how, 'column': v['column'] ?? name} : v],
+                      'values': [for (final v in values) v == value ? valueAs({...v, 'column': v['column'] ?? name}, how) : v],
                     }))), on: value['how'] == how),
                 ]),
               Act(W.rename, id: 'rename', () => _do(() async {
@@ -888,7 +906,7 @@ extension _Data on App {
             },
           }, (_) => 'Zeile angefügt.')), tip: 'Eine Zeile am Ende; in die leere Zeile unter der Tabelle zu tippen legt auch eine an'),
         if (built) Act(W.addColumn, id: 'add.column', () => _do(_askColumn), tip: made ? 'Eine berechnete Spalte (name = Formel) über die Zeilen der Auswertung' : 'Eine Spalte für Daten oder eine berechnete; in den leeren Kopf rechts der Tabelle zu tippen legt auch eine an'),
-        if (t['kind'] == 'table') Act(W.derive, id: 'derive', () => _do(() => _deriveNew('${t['name']}_Auswertung', {'source': t['name']})), tip: 'Wie eine Pivot-Tabelle: eine neue Tabelle, die sich aus dieser ergibt und ihr folgt; Spalten in »Zeilen« und »Werte« ziehen, filtern, mit einer anderen Tabelle verbinden'),
+        if (t['kind'] == 'table') Act(W.derive, id: 'derive', () => _do(() => _deriveNew('${t['name']}_Auswertung', {'source': t['name']})), tip: 'Fasst diese Tabelle zusammen und folgt ihr: Felder anhaken oder in »Zeilen« und »Werte« ziehen, filtern, mit einer anderen Tabelle verbinden'),
         if (plain && picked.isNotEmpty)
           Act(W.dropRows(picked.length), id: 'rows.drop', () => _do(() {
             final gone = picked.toList();

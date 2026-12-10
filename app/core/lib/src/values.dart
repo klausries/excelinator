@@ -146,8 +146,8 @@ String shownAs(Object? v, Object? type) {
   }
   try {
     return switch (jsonDecode(v)) {
-      final List l => l.isEmpty ? '[ ]' : l.map(inside).join(' · '),
-      final Map m => [for (final e in m.entries) '${e.key} ${inside(e.value)}'].join(' · '),
+      final List<Object?> l => l.isEmpty ? '[ ]' : l.map(inside).join(' · '),
+      final Map<Object?, Object?> m => [for (final e in m.entries) '${e.key} ${inside(e.value)}'].join(' · '),
       final other => shown(other),
     };
   } on FormatException {
@@ -168,8 +168,8 @@ String counted(num n, String one, String many) => '$n ${n == 1 ? one : many}';
 /// A value inside a list or a struct, as it is shown.
 String _inside(Object? x) => switch (x) {
   null => '–',
-  final List l => '[${l.map(_inside).join(', ')}]',
-  final Map m => '{${[for (final e in m.entries) '${e.key} ${_inside(e.value)}'].join(', ')}}',
+  final List<Object?> l => '[${l.map(_inside).join(', ')}]',
+  final Map<Object?, Object?> m => '{${[for (final e in m.entries) '${e.key} ${_inside(e.value)}'].join(', ')}}',
   '' => '""',
   _ => shown(x),
 };
@@ -417,7 +417,7 @@ const kinds = {'table': 'Tabelle', 'cells': 'Einzelwerte', 'block': 'Bereich', '
 /// The ways to take one value of the rows of a group: as the engine names them, and in words.
 const groupValues = [
   ('sum', 'Summe'),
-  ('mean', 'Mittel'),
+  ('mean', 'Mittelwert'),
   ('median', 'Median'),
   ('min', 'Minimum'),
   ('max', 'Maximum'),
@@ -425,6 +425,14 @@ const groupValues = [
   ('first', 'Erster'),
   ('last', 'Letzter'),
 ];
+
+/// The name Excel gives a value of a PivotTable: »Summe von Umsatz«; how many rows a
+/// group has is »Anzahl«.
+String valueName(String how, Object? column) => how == 'count' ? 'Anzahl' : '${groupValues.where((g) => g.$1 == how).firstOrNull?.$2 ?? how} von $column';
+
+/// A value of a PivotTable taken another way (`how`): one with the name Excel gave it
+/// gets the name of the new way.
+Json valueAs(Json v, String how) => {...v, 'how': how, if (v['name'] == valueName('${v['how'] ?? 'sum'}', v['column'])) 'name': valueName(how, v['column'])};
 
 /// A condition on the rows of a table as a person writes it (`menge > 2 und region =
 /// nord`: columns compared with values, joined by `und`), as the expression of Polars it
@@ -562,7 +570,7 @@ String? formatted(Object? v, Object? format) {
   final places = number[1] == null ? 0 : number[1]!.substring(1).split('').where((c) => c == '0').length;
   final optional = number[1] == null ? 0 : number[1]!.substring(1).split('').where((c) => c == '#').length;
   final grouped = number[0]!.split('.').first.contains(',');
-  var n = (percent ? v * 100 : v).abs();
+  final n = (percent ? v * 100 : v).abs();
   var text = n.toStringAsFixed(places + optional);
   if (optional > 0) text = text.replaceFirst(RegExp(r'0{1,' '$optional' r'}$'), '').replaceFirst(RegExp(r'\.$'), '');
   final [whole, ...rest] = text.split('.');

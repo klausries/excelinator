@@ -520,7 +520,10 @@ def derive(spec, sources, path, key, note):
             except Exception as e:
                 raise said("filter", spec["filter"], e) from None
         group = list(spec.get("group") or [])
-        if group:
+        # Values without a group: one row, of all rows (a PivotTable with fields in
+        # »Werte« only gives the total).
+        total = not group and bool(spec.get("values"))
+        if group or total:
             values = []
             for v in spec.get("values") or []:
                 name = v.get("name") or v.get("column")
@@ -550,7 +553,7 @@ def derive(spec, sources, path, key, note):
                     by.append(pl.col(g).dt.truncate("1mo" if every[g] == "month" else "1y").alias(g))
                 else:
                     raise ValueError("{0} every {1!r}: dates are grouped by month or year".format(g, every[g]))
-            lf = lf.group_by(by, maintain_order=True).agg(values)
+            lf = lf.select(values) if total else lf.group_by(by, maintain_order=True).agg(values)
         order = [(o["column"], bool(o.get("desc"))) for o in spec.get("sort") or []]
         if order:
             lf = lf.sort([c for c, _ in order], descending=[d for _, d in order], nulls_last=True, maintain_order=True)

@@ -19,6 +19,19 @@ Future<Uint8List> fetched(String url) async {
   return (await r.arrayBuffer().toDart).toDart.asUint8List();
 }
 
+/// What lies at `path` in JSON: a name is a key of a map, a number a place in a list
+/// (each step checked, none taken on trust).
+Object? dig(Object? json, List<Object> path) {
+  var at = json;
+  for (final step in path) {
+    at = switch (step) {
+      final int k => (at as List)[k],
+      _ => (at as Map)[step],
+    };
+  }
+  return at;
+}
+
 void main() {
   late WasmBackend engine;
   late String files;
@@ -39,12 +52,12 @@ void main() {
   tearDownAll(() => engine.close());
 
   test('a workbook becomes a store, read and changed, calculated by Polars in the module', () async {
-    expect(((await engine.call('workspace'))['files'] as List).single['name'], 'model.xlsx');
+    expect(list((await engine.call('workspace'))['files']).single['name'], 'model.xlsx');
     final opened = await engine.call('open', {'file': 'model.xlsx'});
     final store = opened['store'] as String;
     expect(await engine.list('$store/data'), ['Model.parquet', 'Sales.parquet']);
     var rows = await engine.call('rows', {'store': store, 'region': 'Sales', 'offset': 0, 'limit': 2});
-    expect(rows['rows'][0], {'item': 'item0', 'qty': 1, 'price': 2, 'amount': 2.38});
+    expect(dig(rows, ['rows', 0]), {'item': 'item0', 'qty': 1, 'price': 2, 'amount': 2.38});
     // A value changed: what depends on it is calculated from the notes.
     await engine.call('patch', {
       'store': store,
@@ -56,11 +69,11 @@ void main() {
       },
     });
     rows = await engine.call('rows', {'store': store, 'region': 'Sales', 'offset': 0, 'limit': 2});
-    expect(rows['rows'][0]['amount'], 23.8);
+    expect(dig(rows, ['rows', 0, 'amount']), 23.8);
     // Another formula for the column.
     await engine.call('set_logic', {'store': store, 'region': 'Sales', 'name': 'amount', 'logic': '=[@qty]*[@price]*2'});
     rows = await engine.call('rows', {'store': store, 'region': 'Sales', 'offset': 0, 'limit': 2});
-    expect([rows['rows'][0]['amount'], rows['rows'][1]['amount']], [40, 8]);
+    expect([dig(rows, ['rows', 0, 'amount']), dig(rows, ['rows', 1, 'amount'])], [40, 8]);
     // What cannot be is said in the engine's words.
     await expectLater(engine.call('rows', {'store': store, 'region': 'Nothing'}), throwsA(isA<Failure>().having((f) => f.message, 'message', contains('Nothing'))));
   });
@@ -106,7 +119,7 @@ void main() {
     });
     await engine.call('add_column', {'store': store, 'region': 'Items', 'name': 'total', 'logic': '=SUMIF(Sales[item], item, Sales[amount])'});
     final rows = await engine.call('rows', {'store': store, 'region': 'Items'});
-    expect(rows['rows'][0], {'item': 'item1', 'total': 12});
+    expect(dig(rows, ['rows', 0]), {'item': 'item1', 'total': 12});
     // A table made from another (grouped, with a value of each group), and it follows;
     // a column in another place, the table under another name: all by the Polars in the page.
     await engine.call('derive', {
@@ -129,7 +142,7 @@ void main() {
         ],
       },
     });
-    final sold = [for (final r in (await engine.call('rows', {'store': store, 'region': 'Sales'}))['rows'] as List) r['qty'] as int];
+    final sold = [for (final r in list((await engine.call('rows', {'store': store, 'region': 'Sales'}))['rows'])) r['qty'] as int];
     final many = sold.where((q) => q > 1);
     expect((await engine.call('rows', {'store': store, 'region': 'ByPrice'}))['rows'], [
       {'price': 2, 'qty': many.fold<int>(0, (a, b) => a + b), 'rows': many.length, 'looked': 12},
@@ -143,12 +156,12 @@ void main() {
         ],
       },
     });
-    expect((await engine.call('rows', {'store': store, 'region': 'ByPrice'}))['rows'][0]['qty'], [500, ...sold.skip(1).where((q) => q > 1)].fold<int>(0, (a, b) => a + b));
+    expect(dig(await engine.call('rows', {'store': store, 'region': 'ByPrice'}), ['rows', 0, 'qty']), [500, ...sold.skip(1).where((q) => q > 1)].fold<int>(0, (a, b) => a + b));
     await engine.call('move_column', {'store': store, 'region': 'Sales', 'name': 'amount', 'at': 0});
     await engine.call('rename_table', {'store': store, 'region': 'Sales', 'to': 'Orders'});
-    final tables = (await engine.call('tables', {'store': store}))['tables'] as List;
-    expect(tables.firstWhere((t) => t['name'] == 'Orders')['columns'].first['name'], 'amount');
-    expect(tables.firstWhere((t) => t['name'] == 'ByPrice')['derived']['source'], 'Orders');
+    final tables = list((await engine.call('tables', {'store': store}))['tables']);
+    expect(dig(tables.firstWhere((t) => t['name'] == 'Orders'), ['columns', 0, 'name']), 'amount');
+    expect(dig(tables.firstWhere((t) => t['name'] == 'ByPrice'), ['derived', 'source']), 'Orders');
     expect((await engine.call('words'))['polars'], contains('.cum_sum'));
   });
 
@@ -176,8 +189,8 @@ void main() {
     await engine.call('add_column', {'store': 'typed', 'region': 'T', 'name': 'total', 'logic': 'pl.col("n") * pl.col("price")'});
     await engine.call('add_column', {'store': 'typed', 'region': 'T', 'name': 'hour', 'logic': 'pl.col("at").dt.convert_time_zone("UTC").dt.hour()'});
     final rows = await engine.call('rows', {'store': 'typed', 'region': 'T'});
-    expect(rows['rows'][0]['total'], '7.50');
-    expect(rows['rows'][0]['hour'], 10, reason: 'noon in Berlin in summer is ten in UTC: the zones are in the module');
+    expect(dig(rows, ['rows', 0, 'total']), '7.50');
+    expect(dig(rows, ['rows', 0, 'hour']), 10, reason: 'noon in Berlin in summer is ten in UTC: the zones are in the module');
     await expectLater(engine.call('patch', {
       'store': 'typed',
       'region': 'T',
@@ -207,7 +220,7 @@ void main() {
     });
     // A change is taken back and done again in the page (the states kept share their files).
     expect((await first.call('undo', {'store': store}))['undone'], 'rows of Sales');
-    expect((await first.call('rows', {'store': store, 'region': 'Sales'}))['rows'][0]['qty'], 1);
+    expect(dig(await first.call('rows', {'store': store, 'region': 'Sales'}), ['rows', 0, 'qty']), 1);
     expect((await first.call('redo', {'store': store}))['redone'], 'rows of Sales');
     await first.saved();
     first.close();
@@ -216,13 +229,13 @@ void main() {
     final second = session();
     await second.mount('kept-test');
     expect(await second.list(), containsAll(['model.xlsx', store]));
-    expect((await second.call('rows', {'store': store, 'region': 'Sales'}))['rows'][0]['qty'], 77);
+    expect(dig(await second.call('rows', {'store': store, 'region': 'Sales'}), ['rows', 0, 'qty']), 77);
     // The history came along: what was done, by whom, and undo brings the old rows.
     final kept = await second.call('tables', {'store': store});
     expect((kept['undo'] as List).first, 'rows of Sales');
     expect([for (final j in list(kept['journal'])) j['kind']].take(3), ['redo', 'undo', 'change']);
     expect((await second.call('undo', {'store': store}))['undone'], 'rows of Sales');
-    expect((await second.call('rows', {'store': store, 'region': 'Sales'}))['rows'][0]['qty'], 1);
+    expect(dig(await second.call('rows', {'store': store, 'region': 'Sales'}), ['rows', 0, 'qty']), 1);
     await second.call('redo', {'store': store});
     // What is removed is gone there too.
     await second.call('detach', {'store': store});

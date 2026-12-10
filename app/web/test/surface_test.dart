@@ -550,9 +550,9 @@ void main() {
     await until(() => has('.menu button', 'Gruppieren nach artikel'), what: 'the menu');
     press(the('.menu button[data-id="group.by"]'));
     await until(() => has('#sheets .tab.on') && the('#sheets .tab.on').textContent == 'Bestand_nach_artikel', what: 'the table made');
-    await until(() => has('#grid th[data-col="anzahl"]'), what: 'its columns');
+    await until(() => has('#grid th[data-col="Anzahl"]'), what: 'its columns');
     expect(has('.bar small', 'PivotTable aus'), isTrue);
-    expect([for (final th in all('#grid thead tr:first-child th span')) th.textContent], ['artikel', 'menge', 'preis', 'wert', 'anzahl', '+']);
+    expect([for (final th in all('#grid thead tr:first-child th span')) th.textContent], ['artikel', 'Summe von menge', 'Summe von preis', 'Summe von wert', 'Anzahl', '+']);
     expect(has('#grid tbody tr.fresh'), isFalse, reason: 'its rows are what its source gives');
     await until(() => has('#grid td[data-at="1,0"]', 'Mutter'), what: 'its rows');
     await until(() => cell(1, 4).textContent == '2', what: 'the count of the group');
@@ -560,24 +560,30 @@ void main() {
     // dragged into »Werte« is a value more, and taken another way from its menu there.
     List<String?> held(String name) => [for (final b in all('.bar .well button')) if (well(name).contains(b)) b.textContent];
     expect(held('Zeilen'), ['artikel ×']);
-    expect(held('Werte'), ['Summe menge ▾', 'Summe preis ▾', 'Summe wert ▾', 'Anzahl ▾']);
+    expect(held('Werte'), ['Summe von menge ▾', 'Summe von preis ▾', 'Summe von wert ▾', 'Anzahl ▾']);
     drag('menge', well('Werte'));
-    await until(() => has('#grid th[data-col="menge_2"]'), what: 'the value');
-    press(the('.well button', 'menge_2: Summe menge ▾'));
-    await until(() => has('.menu button', 'Mittel'), what: 'the ways to take it');
+    await until(() => has('#grid th[data-col="Summe von menge_2"]'), what: 'the value');
+    press(the('.well button', 'Summe von menge_2: Summe von menge ▾'));
+    await until(() => has('.menu button', 'Mittelwert'), what: 'the ways to take it');
     press(the('.menu button[data-id="remove"]'));
-    await until(() => !has('#grid th[data-col="menge_2"]'), what: 'the value gone');
+    await until(() => !has('#grid th[data-col="Summe von menge_2"]'), what: 'the value gone');
+    // A field ticked off leaves, ticked again it is summed, as in Excel's field list.
+    expect(the('button[data-id="field.wert"]').textContent, '☑ wert');
+    press(the('button[data-id="field.wert"]'));
+    await until(() => !has('#grid th[data-col="Summe von wert"]'), what: 'the field ticked off');
+    press(the('button[data-id="field.wert"]'));
+    await until(() => has('#grid th[data-col="Summe von wert"]'), what: 'the field ticked');
     // A condition on the rows of the source, in words.
-    typeIn(the('.bar input[placeholder^="nur Zeilen"]'), 'artikel = Schraube');
+    typeIn(the('.bar input[placeholder^="Filter"]'), 'artikel = Schraube');
     await until(() => all('#grid tbody tr').length == 1 && cell(0, 0).textContent == 'Schraube', what: 'the rows the condition leaves');
     // How a value is taken, from the menu of its column.
-    press(the('#grid th[data-col="preis"] .more'));
+    press(the('#grid th[data-col="Summe von preis"] .more'));
     await until(() => has('.menu button[data-id="sum.as"]'), what: 'the menu of a value');
     press(the('.menu button[data-id="sum.as"]'));
     await until(() => has('.menu button', 'Maximum'), what: 'the ways');
     expect(the('.menu button.on').textContent, contains('Summe'));
     press(the('.menu button', 'Maximum'));
-    await until(() => the('#grid th[data-col="preis"]').title == 'Maximum von preis je Gruppe', what: 'the value taken another way');
+    await until(() => has('#grid th[data-col="Maximum von preis"]') && the('#grid th[data-col="Maximum von preis"]').title == 'Maximum von preis je Gruppe', what: 'the value taken another way, and named so');
   });
 
   test('help while working: commands by name, a formula tried as it is typed, what a column holds, the changes, pasted cells', () async {

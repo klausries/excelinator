@@ -448,7 +448,8 @@ fn source_files(files: &[(PathBuf, J)], spec: &J) -> Result<Vec<(String, PathBuf
 /// combination of values of those columns (a column of dates named in `every` by its
 /// `month` or `year`: the first day of it), with `values` of its rows (`how` is `sum`,
 /// `mean`, `median`, `min`, `max`, `count`, `n_unique`, `first` or `last`; or an
-/// expression of the backend); in the order `sort` says. `chart` says how the app
+/// expression of the backend); `values` without `group`: one row, of all rows (as a
+/// PivotTable with fields in »Werte« only); in the order `sort` says. `chart` says how the app
 /// draws it (`{"kind": "bar"|"line"|"spread", "x": column, "y": column}`). The table is made anew whenever
 /// what it is made from is another ([`recalculate`]); it can have calculated columns of
 /// its own ([`set_formula`]).
@@ -998,7 +999,7 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
             }
             done.insert(name.clone());
             let (own, other) = (passed.iter().any(|t| spec["source"] == t.as_str()), passed.iter().any(|t| spec["join"]["table"] == t.as_str()));
-            let rows = spec["group"].as_array().is_none_or(|g| g.is_empty());
+            let rows = spec["group"].as_array().is_none_or(|g| g.is_empty()) && spec["values"].as_array().is_none_or(|v| v.is_empty());
             let grouped = spec["group"].as_array().is_some_and(|g| g.iter().any(|g| g == column));
             for pair in spec["join"]["on"].as_array_mut().into_iter().flatten() {
                 for (side, is) in [(0, own), (1, other)] {
