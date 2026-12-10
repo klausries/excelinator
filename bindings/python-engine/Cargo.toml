@@ -24,3 +24,6 @@ xl-polars = { path = "../../crates/xl-polars", optional = true }
 # The engine's expressions on the Polars built in (`xlcells-engine-bundled`); without it
 # they run on the Polars of the Python environment (`xlcells-engine`).
 bundled = ["dep:xl-polars", "xl-look/polars"]
+
+[lints]
+workspace = true

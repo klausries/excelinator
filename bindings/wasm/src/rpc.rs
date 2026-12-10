@@ -36,18 +36,20 @@ impl Msg {
     }
 
     pub fn decode(b: &[u8]) -> Result<Msg, String> {
+        // A length: four bytes, little-endian.
+        let word = |part: &[u8]| -> Result<usize, String> { Ok(u32::from_le_bytes(part.try_into().map_err(|_| "a message ended early")?) as usize) };
         let mut at = 0;
         let mut take = |n: usize| -> Result<&[u8], String> {
             let part = b.get(at..at + n).ok_or("a message ended early")?;
             at += n;
             Ok(part)
         };
-        let n = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+        let n = word(take(4)?)?;
         let json = serde_json::from_slice(take(n)?).map_err(|e| format!("a message is not JSON: {e}"))?;
-        let count = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+        let count = word(take(4)?)?;
         let mut blobs = Vec::with_capacity(count);
         for _ in 0..count {
-            let n = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+            let n = word(take(4)?)?;
             blobs.push(take(n)?.to_vec());
         }
         Ok(Msg { json, blobs })

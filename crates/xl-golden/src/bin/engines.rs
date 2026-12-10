@@ -58,6 +58,7 @@ fn excel(wb: &Workbook, i: usize) -> V {
     }
 }
 
+#[allow(clippy::float_cmp, reason = "exact equality first (also for infinities), then the tolerance; 0 and 1 are the exact values that stand for booleans")]
 fn same(a: &V, b: &V) -> bool {
     match (a, b) {
         (V::Num(x), V::Num(y)) => x == y || (x - y).abs() <= 1e-9 * x.abs().max(y.abs()) || (x - y).abs() < 1e-9,
@@ -70,7 +71,7 @@ fn same(a: &V, b: &V) -> bool {
 }
 
 fn count(t: &mut Tally, expected: &V, got: Option<V>, functions: &[String]) {
-    let mut note = |m: &mut BTreeMap<String, u64>| {
+    let note = |m: &mut BTreeMap<String, u64>| {
         for f in functions {
             *m.entry(f.clone()).or_default() += 1;
         }
@@ -185,7 +186,10 @@ fn formualizer(wb: &Workbook) -> Result<HashMap<usize, Option<V>>, String> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let dir = args.next().expect("engines DIR [STEP] [MAX_CELLS]");
+    let Some(dir) = args.next() else {
+        eprintln!("usage: engines DIR [STEP] [MAX_CELLS]");
+        std::process::exit(2);
+    };
     let step: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(200);
     let max_cells: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(40_000);
     let mut all = Vec::new();

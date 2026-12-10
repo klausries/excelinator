@@ -1,7 +1,8 @@
 """The exceptions of openpyxl's `utils.exceptions`."""
 from .cell import CellCoordinatesException  # noqa: F401
 
-__all__ = ["CellCoordinatesException", "IllegalCharacterError", "NamedRangeException", "SheetTitleException", "InvalidFileException",
+# (IllegalCharacterError comes from the package when asked for, see __getattr__ below.)
+__all__ = ["CellCoordinatesException", "IllegalCharacterError",  # noqa: F822 "NamedRangeException", "SheetTitleException", "InvalidFileException",
            "ReadOnlyWorkbookException", "WorkbookAlreadySaved"]
 
 

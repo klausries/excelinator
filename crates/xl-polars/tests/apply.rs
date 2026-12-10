@@ -1,4 +1,5 @@
 //! Write-back of frames into a workbook, calculated with the built-in Polars.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use xl_engine::apply::{verify, write_region};
 use xl_engine::data::Data;
 use xl_engine::regions::{region_frame, regions, RegionKind};

@@ -67,6 +67,11 @@ fn node_of(e: &BytesStart) -> Node {
     n
 }
 
+/// The innermost open element; the root stays on the stack while parsing.
+fn top(stack: &mut [Node]) -> Result<&mut Node, String> {
+    stack.last_mut().ok_or_else(|| "unbalanced XML".to_string())
+}
+
 /// The elements of an XML document or fragment, under a root named `#root`.
 pub fn parse(xml: &str) -> Result<Node, String> {
     let mut reader = Reader::from_str(xml);
@@ -76,24 +81,24 @@ pub fn parse(xml: &str) -> Result<Node, String> {
             Event::Start(e) => stack.push(node_of(&e)),
             Event::Empty(e) => {
                 let n = node_of(&e);
-                stack.last_mut().unwrap().children.push(n);
+                top(&mut stack)?.children.push(n);
             }
             Event::End(_) => {
                 if stack.len() < 2 {
                     return Err("unbalanced XML".into());
                 }
-                let n = stack.pop().unwrap();
-                stack.last_mut().unwrap().children.push(n);
+                let n = stack.pop().ok_or("unbalanced XML")?;
+                top(&mut stack)?.children.push(n);
             }
-            Event::Text(t) => stack.last_mut().unwrap().text.push_str(&t.xml_content(XmlVersion::Implicit1_0)),
-            Event::CData(t) => stack.last_mut().unwrap().text.push_str(&t.xml_content(XmlVersion::Implicit1_0)),
+            Event::Text(t) => top(&mut stack)?.text.push_str(&t.xml_content(XmlVersion::Implicit1_0)),
+            Event::CData(t) => top(&mut stack)?.text.push_str(&t.xml_content(XmlVersion::Implicit1_0)),
             Event::GeneralRef(r) => {
                 if let Some(c) = r.resolve_char_ref().map_err(|e| e.to_string())? {
-                    stack.last_mut().unwrap().text.push(c);
+                    top(&mut stack)?.text.push(c);
                 } else {
                     let name: &str = &r;
                     let text = quick_xml::escape::resolve_predefined_entity(name).ok_or_else(|| format!("unknown entity &{name};"))?;
-                    stack.last_mut().unwrap().text.push_str(text);
+                    top(&mut stack)?.text.push_str(text);
                 }
             }
             Event::DocType(_) => return Err("DOCTYPE is not allowed".into()),
@@ -101,8 +106,8 @@ pub fn parse(xml: &str) -> Result<Node, String> {
             _ => {}
         }
     }
-    if stack.len() != 1 {
-        return Err("unclosed element".into());
+    match (stack.pop(), stack.is_empty()) {
+        (Some(root), true) => Ok(root),
+        _ => Err("unclosed element".into()),
     }
-    Ok(stack.pop().unwrap())
 }

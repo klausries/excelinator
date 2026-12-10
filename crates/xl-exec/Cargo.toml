@@ -13,3 +13,6 @@ xl-engine = { version = "0.1.0", path = "../xl-engine" }
 xl-cells = { version = "0.1.0", path = "../xl-cells" }
 xl-polars = { version = "0.1.0", path = "../xl-polars" }
 xl-xls = { version = "0.1.0", path = "../xl-xls" }
+
+[lints]
+workspace = true

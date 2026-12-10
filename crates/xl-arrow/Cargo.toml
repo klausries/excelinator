@@ -17,3 +17,6 @@ arrow-ipc = { version = "60.1", default-features = false, optional = true }
 [features]
 # Frames as bytes of the Arrow IPC stream format (for WebAssembly, see bindings/wasm).
 ipc = ["dep:arrow-ipc"]
+
+[lints]
+workspace = true

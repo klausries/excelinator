@@ -2,6 +2,7 @@
 //! engine's expressions, in formula cells of every STEP-th workbook under DIR. An
 //! expression that reads only the columns of its row holds for changed data; one with a
 //! value of the workbook in it holds for the workbook as it is.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use xl_polars::lift::{BAKED_BLOCK, BAKED_CELL, BAKED_DECISION, BAKED_RANGE};

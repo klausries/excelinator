@@ -11,3 +11,6 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 xl-compat = { path = "../../crates/xl-compat" }
+
+[lints]
+workspace = true

@@ -6,6 +6,7 @@
 //! styles, so tables are left out here (their styles are tested against ECMA-376 in
 //! `look.rs`). What LibreOffice cannot show the same way (pattern fills it mixes into one
 //! colour, alignments it has no equivalent for) is not compared and counted by name.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use serde_json::Value as J;
 use std::collections::BTreeMap;

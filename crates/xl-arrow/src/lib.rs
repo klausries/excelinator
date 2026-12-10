@@ -88,6 +88,7 @@ type Read = (Vec<Field>, Vec<ArrayRef>, usize);
 ///
 /// # Safety
 /// `stream` must point to a valid Arrow C stream; it is consumed.
+#[allow(unsafe_code, reason = "the Arrow C stream interface is raw pointers")]
 unsafe fn read(stream: *mut FFI_ArrowArrayStream) -> Result<Read, String> {
     collect(RecordBatchStreamReader::from_raw(stream).map_err(|e| e.to_string())?)
 }
@@ -208,6 +209,7 @@ pub fn data_of(name: &str, a: &ArrayRef) -> Result<Data, String> {
 ///
 /// # Safety
 /// `stream` must point to a valid Arrow C stream; it is consumed.
+#[allow(unsafe_code, reason = "the Arrow C stream interface is raw pointers")]
 pub unsafe fn frame_from_stream(stream: *mut FFI_ArrowArrayStream) -> Result<Frame, String> {
     frame_of(read(stream)?)
 }
@@ -222,6 +224,7 @@ fn frame_of((fields, arrays, rows): Read) -> Result<Frame, String> {
 ///
 /// # Safety
 /// `stream` must point to a valid Arrow C stream; it is consumed.
+#[allow(unsafe_code, reason = "the Arrow C stream interface is raw pointers")]
 pub unsafe fn table_from_stream(stream: *mut FFI_ArrowArrayStream) -> Result<Table, String> {
     table_of(read(stream)?)
 }
@@ -278,6 +281,7 @@ pub mod ipc {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code, reason = "the tests read streams back through the C interface")]
 mod tests {
     use super::*;
 
@@ -296,6 +300,7 @@ mod tests {
         ])
         .unwrap();
         let mut s = frame_to_stream(&f);
+        // SAFETY: `s` is a stream just made by frame_to_stream, read once.
         let back = unsafe { frame_from_stream(&mut s) }.unwrap();
         assert_eq!(back, f);
     }
@@ -307,6 +312,7 @@ mod tests {
         t.push("s", vec![Some("a"), None]);
         t.push("g", vec![Some(true), None]);
         let mut s = table_to_stream(&t);
+        // SAFETY: `s` is a stream just made by table_to_stream, read once.
         let back = unsafe { table_from_stream(&mut s) }.unwrap();
         assert_eq!(back.column("x"), Some(&Values::OptF64(vec![Some(1.5), None])));
         assert_eq!(back.column("s"), Some(&Values::OptStr(vec![Some("a".into()), None])));

@@ -3,7 +3,7 @@
 know are kept as read; a table left unchanged is written as it was read."""
 import warnings
 
-from .._serial import Element, TextElement, _esc
+from .._serial import Element, TextElement
 from .._xstring import escape_controls, unescape
 from ..utils import range_boundaries
 from .filters import AutoFilter, SortState
@@ -163,10 +163,10 @@ class Table(Element):
                 row = ws[self.ref][0]
                 for cell, col in zip(row, self.tableColumns):
                     if cell.data_type != "s":
-                        warnings.warn("File may not be readable: column headings must be strings.")
+                        warnings.warn("File may not be readable: column headings must be strings.", stacklevel=2)
                     col.name = str(cell.value)
             except TypeError:
-                warnings.warn("Column headings are missing, file may not be readable")
+                warnings.warn("Column headings are missing, file may not be readable", stacklevel=2)
 
     @classmethod
     def _from_table_xml(cls, xml):

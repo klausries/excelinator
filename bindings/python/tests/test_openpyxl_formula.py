@@ -9,6 +9,7 @@ from openpyxl.formula.translate import Translator as TheirTranslator
 
 from conftest import CORPUS
 from xlcells.openpyxl.formula import Tokenizer
+from xlcells.openpyxl.formula.tokenizer import TokenizerError
 from xlcells.openpyxl.formula.translate import Translator, TranslatorError
 
 _F = re.compile(r"<f[^>]*>([^<]+)</f>")
@@ -67,6 +68,12 @@ def test_translated_formulas_are_openpyxls_where_openpyxl_gets_them_right():
         assert space(ours) == space(theirs), (f, dr, dc)
         checked += 1
     assert checked > 1000
+
+
+def test_a_bracket_closed_by_another_is_a_tokenizer_error():
+    # (The message names both brackets; formatting it must not fail on the brace.)
+    with pytest.raises(TokenizerError, match=r"Mismatched \( and \{ pair in '=\(1}'"):
+        Tokenizer("=(1}")
 
 
 def test_translator_details():

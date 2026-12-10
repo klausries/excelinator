@@ -1,5 +1,6 @@
 //! Every data type of Polars in a table: read, shown, changed in a cell, and written
 //! as its own type again.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use polars::prelude::*;
 use serde_json::json;
 use std::path::PathBuf;

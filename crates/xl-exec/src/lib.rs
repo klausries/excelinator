@@ -388,10 +388,13 @@ fn function(f: &F, a: &[Rc<Col>]) -> R<Col> {
                 let better = match best {
                     None => true,
                     Some(b) => match &x.d {
-                        D::Str(v) => pick(v[k].as_ref().unwrap().as_bytes().cmp(v[b].as_ref().unwrap().as_bytes())),
+                        D::Str(v) => {
+                            let (Some(p), Some(q)) = (v[k].as_ref(), v[b].as_ref()) else { return Err(format!("min or max of {}", x.d.name())) };
+                            pick(p.as_bytes().cmp(q.as_bytes()))
+                        }
                         // (Polars leaves NaN out where there is anything else.)
                         d => {
-                            let (p, q) = (d.num(k).unwrap(), d.num(b).unwrap());
+                            let (Some(p), Some(q)) = (d.num(k), d.num(b)) else { return Err(format!("min or max of {}", x.d.name())) };
                             !p.is_nan() && (q.is_nan() || pick(order(p, q)))
                         }
                     },

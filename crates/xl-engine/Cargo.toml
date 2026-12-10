@@ -15,3 +15,6 @@ xl-opc = { version = "0.1.0", path = "../xl-opc" }
 # Copies of files that share their blocks (clones), for the states kept for undo.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = "0.2"
+
+[lints]
+workspace = true

@@ -17,3 +17,6 @@ xl-polars = { version = "0.1.0", path = "../xl-polars" }
 xl-xls = { version = "0.1.0", path = "../xl-xls" }
 xl-opc = { version = "0.1.0", path = "../xl-opc" }
 zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true

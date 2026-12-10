@@ -10,3 +10,6 @@ quick-xml = "0.42"
 xl-formula = { version = "0.1.0", path = "../xl-formula" }
 xl-opc = { version = "0.1.0", path = "../xl-opc" }
 xl-serial = { version = "0.1.0", path = "../xl-serial" }
+
+[lints]
+workspace = true

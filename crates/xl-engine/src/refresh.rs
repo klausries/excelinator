@@ -302,7 +302,7 @@ pub fn take(b: &dyn Backend, dir: &Path, found: &[Found], how: &How, values: boo
         let mut lost = Vec::new();
         for c in &typed {
             let like = &current.column(c).ok_or_else(|| format!("{name} has no column {c}"))?.data;
-            let (data, n) = cast(&file.column(c).expect("checked").data, like);
+            let (data, n) = cast(&file.column(c).ok_or_else(|| format!("the file for {name} has no column {c}"))?.data, like);
             let had = (0..file.height).filter(|&r| file.column(c).and_then(|x| x.data.text(r)).is_some_and(|t| !t.trim().is_empty())).count();
             if n > 0 && n == had {
                 wrong.push(format!("{name}[{c}]: no value of the file is of type {}", like.type_name()));

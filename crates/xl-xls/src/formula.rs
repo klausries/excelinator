@@ -47,8 +47,7 @@ pub fn col_name(mut col: u32) -> String {
         }
         col = col / 26 - 1;
     }
-    s.reverse();
-    String::from_utf8(s).unwrap()
+    s.into_iter().rev().map(char::from).collect()
 }
 
 /// A sheet name as a formula writes it: quoted when it is not a plain word.
@@ -150,6 +149,7 @@ pub fn error_code(code: u8) -> Option<&'static str> {
     error_text(code)
 }
 
+#[allow(clippy::float_cmp, reason = "a whole number is one that equals its truncation exactly; it is then written without a decimal point")]
 fn number_text(v: f64) -> String {
     let plain = format!("{v}");
     if v.is_finite() && v == v.trunc() && v.abs() < 1e15 {
@@ -192,8 +192,8 @@ impl<'a> Bytes<'a> {
         Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
     fn f64(&mut self) -> Result<f64, String> {
-        let s = self.take(8)?;
-        Ok(f64::from_le_bytes(s.try_into().unwrap()))
+        let s: [u8; 8] = self.take(8)?.try_into().map_err(|_| "formula cut off".to_string())?;
+        Ok(f64::from_le_bytes(s))
     }
     /// A string with its length already read: flags byte, then 8- or 16-bit characters.
     fn chars(&mut self, cch: usize) -> Result<String, String> {
@@ -448,10 +448,11 @@ pub fn decompile(rgce: &[u8], rgcb: &[u8], ctx: &Ctx, base: Option<(u32, u32)>) 
             },
         }
     }
-    if stack.len() != 1 {
-        return Err(format!("formula leaves {} values", stack.len()));
+    let n = stack.len();
+    match stack.pop() {
+        Some(v) if n == 1 => Ok(v),
+        _ => Err(format!("formula leaves {n} values")),
     }
-    Ok(stack.pop().unwrap())
 }
 
 fn call(stack: &mut Vec<String>, name: &str, argc: usize) -> Result<(), String> {

@@ -30,10 +30,14 @@ fn series(name: &str, v: &Values) -> pl::Series {
     }
 }
 
-/// Converts expressions, each shared part once (the result shares it as well).
+/// Converts expressions, each shared part once (the result shares it as well). What
+/// cannot be converted becomes a null and leaves its reason in `failed` (the first one).
+/// (A `Result` through the recursion makes its frames larger: too large for the deepest
+/// expressions of the corpus.)
 #[derive(Default)]
 pub struct Converter {
     done: HashMap<usize, (Expr, pl::Expr)>,
+    failed: Option<String>,
 }
 
 impl Converter {
@@ -85,16 +89,25 @@ impl Converter {
             }
             Node::Cast(a, d) => self.convert(a).cast(dtype(*d)),
             Node::Function(f, args) => {
-                let mut a: Vec<pl::Expr> = args.iter().map(|x| self.convert(x)).collect();
+                let a: Vec<pl::Expr> = args.iter().map(|x| self.convert(x)).collect();
                 if matches!(f, F::MinHorizontal | F::MaxHorizontal) {
                     let all = a;
                     let r = if matches!(f, F::MinHorizontal) { polars::lazy::dsl::min_horizontal(all) } else { polars::lazy::dsl::max_horizontal(all) };
-                    return r.expect("expressions to compare");
+                    return r.unwrap_or_else(|e| {
+                        self.failed.get_or_insert_with(|| first_line(e));
+                        pl::lit(pl::NULL)
+                    });
                 }
-                let x = a.remove(0);
+                let mut missing = false;
                 let mut arg = a.into_iter();
-                let mut next = || arg.next().expect("argument of a function");
-                match f {
+                let mut next = || {
+                    arg.next().unwrap_or_else(|| {
+                        missing = true;
+                        pl::lit(pl::NULL)
+                    })
+                };
+                let x = next();
+                let out = match f {
                     F::Not => x.not(),
                     F::IsNull => x.is_null(),
                     F::IsNotNull => x.is_not_null(),
@@ -161,8 +174,15 @@ impl Converter {
                     F::StrFindLiteral => x.str().find_literal(next()),
                     F::StrExtract(group) => x.str().extract(next(), *group),
                     F::ListFirst => x.list().first(),
-                    F::MinHorizontal | F::MaxHorizontal => unreachable!("handled above"),
+                    F::MinHorizontal | F::MaxHorizontal => {
+                        self.failed.get_or_insert_with(|| "min or max of rows is converted above".to_string());
+                        pl::lit(pl::NULL)
+                    }
+                };
+                if missing {
+                    self.failed.get_or_insert_with(|| "missing argument of a function".to_string());
                 }
+                out
             }
         }
     }
@@ -206,13 +226,17 @@ pub struct PolarsExecutor {
 }
 
 impl PolarsExecutor {
-    fn prepare(plan: &Arc<Plan>) -> Prepared {
+    fn prepare(plan: &Arc<Plan>) -> Result<Prepared, String> {
         let mut c = Converter::default();
-        Prepared {
+        let prepared = Prepared {
             plan: Arc::downgrade(plan),
             steps: plan.steps.iter().map(|step| step.iter().map(|(n, e)| c.convert(e).alias(n.as_str())).collect()).collect(),
             outputs: plan.outputs.iter().map(|(n, e)| c.convert(e).alias(n.as_str())).collect(),
             names: plan.outputs.iter().map(|(n, _)| n.clone()).collect(),
+        };
+        match c.failed {
+            Some(e) => Err(e),
+            None => Ok(prepared),
         }
     }
 }
@@ -221,9 +245,9 @@ impl Executor for PolarsExecutor {
     fn run(&self, plan: &Arc<Plan>, input: &Table) -> Result<Table, String> {
         let mut last = self.last.borrow_mut();
         if !last.as_ref().is_some_and(|p| p.plan.upgrade().is_some_and(|q| Arc::ptr_eq(&q, plan))) {
-            *last = Some(Self::prepare(plan));
+            *last = Some(Self::prepare(plan)?);
         }
-        let p = last.as_ref().expect("prepared plan");
+        let Some(p) = last.as_ref() else { return Err("no prepared plan".to_string()) };
         let mut lazy = frame(input).map_err(first_line)?.lazy();
         for step in &p.steps {
             lazy = lazy.with_columns(step.clone());

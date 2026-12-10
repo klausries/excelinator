@@ -281,7 +281,9 @@ impl<'a> Mapper<'a> {
         let Some((t, region)) = found else {
             return Err(format!("{} is not a column of a table over these rows", a1(rows.0, col).trim_end_matches(|c: char| c.is_ascii_digit())));
         };
-        let c = region.columns.iter().find(|c| c.col == col).expect("found");
+        let Some(c) = region.columns.iter().find(|c| c.col == col) else {
+            return Err(format!("{} is not a column of a table over these rows", a1(rows.0, col).trim_end_matches(|c: char| c.is_ascii_digit())));
+        };
         let key = (t, c.name.clone());
         self.calc_dep(&key, deps);
         let kinds = |f: &dyn Fn(Kind) -> bool| (rows.0..=rows.1).any(|r| self.at.get(&(sheet, r, col)).is_some_and(|&i| f(self.wb.cells.kind[i])));
@@ -647,7 +649,7 @@ pub fn value_at(data: &Data, k: usize, date1904: bool) -> V {
 
 /// A number as Python writes it (`repr`): the text of a number in a column of text.
 fn number_text(x: f64) -> String {
-    if x == x.trunc() && x.abs() < 1e300 {
+    if x.fract() == 0.0 && x.abs() < 1e300 {
         return format!("{x:.0}");
     }
     let e = format!("{x:e}");
@@ -662,6 +664,7 @@ fn number_text(x: f64) -> String {
 
 /// Serial numbers as the dates, times or durations a workbook column shows (a Date
 /// column whose values have a time of day becomes a Datetime).
+#[allow(clippy::float_cmp, reason = "a date is a whole number of days, exactly")]
 fn typed(number: &[Option<f64>], dtype: &str, date1904: bool) -> Data {
     match dtype {
         "Time" => return Data::Time(number.iter().map(|n| n.map(|x| (x * 86_400e9).round_ties_even() as i64)).collect()),
@@ -705,7 +708,7 @@ pub fn result_data(out: &Table, is_bool: bool, dtype: Option<&str>, date1904: bo
         return Ok(Data::String(text.iter().zip(&number).map(|(t, x)| t.map(str::to_string).or_else(|| x.map(number_text))).collect()));
     }
     let mut present = number.iter().flatten().peekable();
-    if present.peek().is_some() && present.all(|x| *x == x.floor() && x.abs() < 9e15) {
+    if present.peek().is_some() && present.all(|x| x.fract() == 0.0 && x.abs() < 9e15) {
         return Ok(Data::Int64(number.iter().map(|x| x.map(|x| x as i64)).collect()));
     }
     Ok(Data::Float64(number))
@@ -1252,7 +1255,9 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
             }
         }
         for batch in batches {
-            let plan = &items[batch[0].0].plans().next().expect("has a plan").plan;
+            // Without a plan the rows of the batch stay not calculated.
+            let Some(m) = batch.first().and_then(|(i, _)| items[*i].plans().next()) else { continue };
+            let plan = &m.plan;
             let together = if batch.len() > 1 { stacked(batch.iter().map(|(_, t)| t)).and_then(|all| ex.run(plan, &all).ok()).filter(|out| out.height == batch.len()) } else { None };
             match together {
                 Some(out) => {
@@ -1375,7 +1380,7 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
             let mut jobs: Vec<(&Arc<Plan>, Table)> = Vec::new();
             let mut job_of: Vec<&Exc> = Vec::new();
             for e in free {
-                match e.mapped.as_ref().expect("has a formula").as_ref().map_err(Clone::clone).and_then(|m| world.table_of(1, m).map(|t| (&m.plan, t))) {
+                match e.mapped.as_ref().ok_or_else(|| "no formula".to_string()).and_then(|m| m.as_ref().map_err(Clone::clone)).and_then(|m| world.table_of(1, m).map(|t| (&m.plan, t))) {
                     Ok(job) => {
                         jobs.push(job);
                         job_of.push(e);
@@ -1411,7 +1416,7 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
                     }
                 }
                 let Some(e) = pending.next() else { break };
-                let out = e.mapped.as_ref().expect("has a formula").as_ref().map_err(Clone::clone).and_then(|m| world.table_of(1, m).and_then(|t| ex.run(&m.plan, &t)));
+                let out = e.mapped.as_ref().ok_or_else(|| "no formula".to_string()).and_then(|m| m.as_ref().map_err(Clone::clone)).and_then(|m| world.table_of(1, m).and_then(|t| ex.run(&m.plan, &t)));
                 results.push((e, out));
             }
             // Rows of another kind made the column text: where they are all booleans now

@@ -83,7 +83,7 @@ mod engine {
                 let shim = py.import(SHIM)?;
                 let table = crate::Arrow::new(xl_arrow::table_to_stream(input));
                 let out = shim.call_method1("run", (key, spec, table))?;
-                crate::with_stream(&out, |ptr| unsafe { xl_arrow::table_from_stream(ptr) })
+                crate::table_from(&out)
             })
             .map_err(|e| {
                 // The plan is sent again after a failure (the shim may not have kept it).
@@ -124,7 +124,7 @@ mod engine {
         fn read_parquet(&self, path: &Path) -> Result<Frame, String> {
             Python::attach(|py| -> PyResult<Frame> {
                 let df = py.import(SHIM)?.call_method1("read_parquet", (path.to_string_lossy().to_string(),))?;
-                crate::with_stream(&df, |ptr| unsafe { xl_arrow::frame_from_stream(ptr) })
+                crate::frame_from(&df)
             })
             .map_err(text)
         }
@@ -177,6 +177,21 @@ fn with_stream<T>(obj: &Bound<'_, PyAny>, read: impl FnOnce(*mut xl_arrow::Arrow
     let capsule = capsule.cast::<pyo3::types::PyCapsule>()?;
     let ptr = capsule.pointer_checked(Some(c"arrow_array_stream"))?.as_ptr() as *mut xl_arrow::ArrowArrayStream;
     read(ptr).map_err(PyValueError::new_err)
+}
+
+/// A frame from what Python hands over by the Arrow PyCapsule interface.
+#[allow(unsafe_code, reason = "the Arrow C stream interface is raw pointers")]
+fn frame_from(obj: &Bound<'_, PyAny>) -> PyResult<xl_engine::data::Frame> {
+    // SAFETY: with_stream gives the stream of a capsule checked to be "arrow_array_stream",
+    // and it is read once, here.
+    with_stream(obj, |ptr| unsafe { xl_arrow::frame_from_stream(ptr) })
+}
+
+/// An executor's table from what Python hands over by the Arrow PyCapsule interface.
+#[allow(unsafe_code, reason = "the Arrow C stream interface is raw pointers")]
+fn table_from(obj: &Bound<'_, PyAny>) -> PyResult<xl_engine::ir::Table> {
+    // SAFETY: as in frame_from.
+    with_stream(obj, |ptr| unsafe { xl_arrow::table_from_stream(ptr) })
 }
 
 fn err(e: xl_compat::Error) -> PyErr {
@@ -303,6 +318,9 @@ fn looks<'py>(py: Python<'py>, data: &[u8], cells: Vec<(u32, u32, u32)>) -> PyRe
 /// who holds the capsule.
 #[repr(transparent)]
 struct Stream(xl_arrow::ArrowArrayStream);
+// SAFETY: the stream is only ever touched by the one who holds the capsule (see above);
+// it moves to that thread whole.
+#[allow(unsafe_code, reason = "an Arrow stream crosses into Python's thread")]
 unsafe impl Send for Stream {}
 
 /// An Arrow stream handed to Python once (`__arrow_c_stream__`), for Polars to read.
@@ -380,8 +398,7 @@ fn frame_from_py(obj: &Bound<'_, PyAny>) -> PyResult<XFrame> {
     }
     // Columns without a value are handed over as nulls of another type (see the module).
     let obj = obj.py().import("xlcells._arrow_compat")?.call_method1("prepare", (obj,))?;
-    // The capsule holds a stream by the Arrow PyCapsule interface; it is read once.
-    with_stream(&obj, |ptr| unsafe { xl_arrow::frame_from_stream(ptr) })
+    frame_from(&obj)
 }
 
 impl Book {

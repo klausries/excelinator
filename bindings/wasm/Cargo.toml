@@ -28,3 +28,6 @@ own = ["dep:xl-exec"]
 # The module holds Polars: it runs the plans and reads and writes Parquet itself. Builds
 # with the Polars of tools/polars_wasm.sh only, which bindings/web takes (see there).
 polars = ["dep:xl-polars"]
+
+[lints]
+workspace = true

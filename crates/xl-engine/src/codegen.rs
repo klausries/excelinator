@@ -309,7 +309,8 @@ impl Gen<'_> {
         } else if let Some((a, z)) = inner.split_once("]:[") {
             let (a, z) = (column(&strip(a.trim_start_matches('[')))?, column(&strip(z.trim_end_matches(']')))?);
             let cols = &self.regions[t].columns;
-            let (i, j) = (cols.iter().position(|c| c.name == a).unwrap(), cols.iter().position(|c| c.name == z).unwrap());
+            let at = |name: &str| cols.iter().position(|c| c.name == name).ok_or(format!("no column {name} in {}", self.regions[t].name));
+            let (i, j) = (at(&a)?, at(&z)?);
             cols[i.min(j)..=i.max(j)].iter().map(|c| c.name.clone()).collect()
         } else {
             vec![column(&strip(inner))?]
@@ -472,8 +473,9 @@ impl Gen<'_> {
             "IF" => {
                 want(n == 2 || n == 3)?;
                 let mut it = vals.into_iter();
-                let (c, rc) = self.operand(it.next().unwrap())?;
-                let (a, ra) = self.operand(it.next().unwrap())?;
+                let (Some(c), Some(a)) = (it.next(), it.next()) else { return Err(format!("{name} with {n} arguments")) };
+                let (c, rc) = self.operand(c)?;
+                let (a, ra) = self.operand(a)?;
                 let (b, rb) = match it.next() {
                     Some(v) => self.operand(v)?,
                     None => ("False".to_string(), false),

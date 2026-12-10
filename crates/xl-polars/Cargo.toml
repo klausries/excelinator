@@ -17,3 +17,6 @@ xl-formula = { version = "0.1.0", path = "../xl-formula" }
 
 [dev-dependencies]
 xl-xls = { version = "0.1.0", path = "../xl-xls" }
+
+[lints]
+workspace = true

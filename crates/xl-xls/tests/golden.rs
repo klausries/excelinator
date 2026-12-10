@@ -1,5 +1,6 @@
 //! .xls files of the corpus against calamine (values and formulas), xlrd's view through
 //! LibreOffice's conversions (lo-enron: the same files saved as .xlsx by LibreOffice).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;

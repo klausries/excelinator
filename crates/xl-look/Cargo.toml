@@ -23,3 +23,6 @@ polars = ["dep:xl-polars"]
 
 [dev-dependencies]
 serde_json = "1"
+
+[lints]
+workspace = true

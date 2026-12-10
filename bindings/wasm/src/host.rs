@@ -22,20 +22,29 @@ extern "C" {
     fn host_take(ptr: *mut u8);
 }
 
-#[cfg(not(target_family = "wasm"))]
-unsafe fn host_call(_: *const u8, _: u32) -> u32 {
-    panic!("the host is there only in WebAssembly")
+/// The host's answer to a message, as bytes.
+#[cfg(target_family = "wasm")]
+#[allow(unsafe_code, reason = "the host's two functions are imports of the module")]
+fn exchange(request: &[u8]) -> Result<Vec<u8>, String> {
+    // SAFETY: host_call reads the `len` bytes at `ptr`, which `request` holds during the call.
+    let n = unsafe { host_call(request.as_ptr(), request.len() as u32) };
+    let mut answer = vec![0u8; n as usize];
+    // SAFETY: host_take writes the `n` bytes of the answer just announced, for which
+    // `answer` has room.
+    unsafe { host_take(answer.as_mut_ptr()) };
+    Ok(answer)
 }
 
+/// (Outside WebAssembly there is no host.)
 #[cfg(not(target_family = "wasm"))]
-unsafe fn host_take(_: *mut u8) {}
+fn exchange(_: &[u8]) -> Result<Vec<u8>, String> {
+    Err("the host is there only in WebAssembly".into())
+}
 
 /// A call of the host: its name, its arguments, attachments.
 pub fn call(name: &str, args: J, blobs: Vec<Vec<u8>>) -> Result<Msg, String> {
     let request = Msg { json: json!({ "fn": name, "args": args }), blobs }.encode();
-    let n = unsafe { host_call(request.as_ptr(), request.len() as u32) };
-    let mut answer = vec![0u8; n as usize];
-    unsafe { host_take(answer.as_mut_ptr()) };
+    let answer = exchange(&request)?;
     let m = Msg::decode(&answer)?;
     match m.json.get("err").and_then(J::as_str) {
         Some(e) => Err(e.to_string()),

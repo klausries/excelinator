@@ -164,6 +164,7 @@ pub fn recalc_ironcalc(bytes: &[u8], evaluate: bool, legacy_oracle: Option<&[u8]
                 continue;
             }
             let got = model.get_cell_value_by_index(si, row as i32 + 1, col as i32 + 1).map(engine).unwrap_or(V::Empty);
+            #[allow(clippy::float_cmp, reason = "verdict 0 is exact equality with Excel's cached value; near values are counted apart as close")]
             let verdict = match (&want, &got) {
                 (V::Num(a), V::Num(b)) => {
                     if a.to_bits() == b.to_bits() || a == b {

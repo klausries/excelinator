@@ -1,6 +1,7 @@
 //! Language contract: a formula typed in German is stored in English and shown
 //! again in German. German and English are the first two supported languages;
 //! further languages only need the engine's language table.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use calamine::Reader;
 use ironcalc_base::cell::CellValue;

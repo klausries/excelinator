@@ -180,7 +180,8 @@ pub fn unescape_xstring(s: &str) -> String {
             units.clear();
             // Consecutive escapes may form a surrogate pair.
             while i + 6 < b.len() && b[i] == b'_' && b[i + 1] == b'x' && b[i + 6] == b'_' && b[i + 2..i + 6].iter().all(u8::is_ascii_hexdigit) {
-                units.push(u16::from_str_radix(&s[i + 2..i + 6], 16).unwrap());
+                // Four hex digits, checked above, always fit; U+FFFD would stand for anything else.
+                units.push(u16::from_str_radix(&s[i + 2..i + 6], 16).unwrap_or(0xFFFD));
                 i += 7;
             }
             out.extend(char::decode_utf16(units.iter().copied()).map(|r| r.unwrap_or('\u{FFFD}')));

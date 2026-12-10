@@ -1,5 +1,6 @@
 //! Gate for phase 1: every readable package in the corpus survives read -> write
 //! unchanged, entry by entry and byte by byte. Skipped when the corpus is not fetched.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use std::path::Path;
 use xl_golden::{corpus_files, guarded, roundtrip, OOXML_EXT};

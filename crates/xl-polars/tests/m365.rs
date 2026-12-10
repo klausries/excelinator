@@ -2,6 +2,7 @@
 //! by Excel itself (tools/make_m365.py): their formula values removed and calculated
 //! again must be what Excel stored. Unlike the corpus they are in the repository, so this
 //! runs everywhere (also in CI).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use std::path::Path;
 

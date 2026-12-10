@@ -1,6 +1,7 @@
 //! The Enron .xls files against Excel itself: the formula values Excel computed and
 //! stored in them, removed and calculated again. `CALC_STEP=1` takes every file
 //! (20,000; the default every 40th).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use std::path::Path;
 

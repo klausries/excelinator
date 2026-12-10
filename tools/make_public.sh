@@ -29,6 +29,10 @@ fi
 git -C "$root" archive HEAD | tar -x -C "$dest"
 # Not public yet: the desktop app (Flutter).
 rm -rf "$dest/app/desktop"
+# Local only for now (decided 2026-12-10), to be decided at the next publication: the
+# SaaS projects and their guardrails. Remove a path here once it may go public.
+local_only="CLAUDE.md AGENTS.md justfile backend-rust workers-python frontend-dart docs/HARDENING.md"
+for d in $local_only; do rm -rf "${dest:?}/$d"; done
 
 # Checks: what must not go public.
 fail=0
@@ -40,7 +44,7 @@ for pattern in "$HOME/" "$host" '\.fritz\.box' '\.local>' 'BEGIN [A-Z ]*PRIVATE 
   hits=$(grep -rIl --exclude-dir=.git -e "$pattern" "$dest" 2>/dev/null | grep -v '/tools/make_public.sh$' || true)
   if [ -n "$hits" ]; then echo "\"$pattern\" found in:" >&2; echo "$hits" >&2; fail=1; fi
 done
-for d in corpus/src-enron corpus/lo-enron corpus/lo-oracle out target dist .venv app/desktop; do
+for d in corpus/src-enron corpus/lo-enron corpus/lo-oracle out target dist .venv app/desktop $local_only; do
   if [ -e "$dest/$d" ]; then echo "$d must not be there" >&2; fail=1; fi
 done
 if [ "$fail" -ne 0 ]; then
@@ -52,6 +56,7 @@ cd "$dest"
 [ -d .git ] || git init -q -b main
 git add -A
 echo "prepared: $dest ($(git ls-files | wc -l | tr -d ' ') files, $(du -sh . | cut -f1))"
+echo "left out, local only until decided (tools/make_public.sh, local_only): $local_only"
 if [ -n "$PUBLIC_NAME" ] && [ -n "$PUBLIC_EMAIL" ]; then
   git -c user.name="$PUBLIC_NAME" -c user.email="$PUBLIC_EMAIL" commit -q -m "${UPDATE:-excelinator $(cat packaging/VERSION) (pre-alpha)}"
   echo "committed as $PUBLIC_NAME <$PUBLIC_EMAIL>; next: git remote add origin …; git push -u origin main; git tag v$(cat packaging/VERSION); git push origin --tags"

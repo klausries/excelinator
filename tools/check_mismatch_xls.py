@@ -37,7 +37,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
         elif text and value.ctype == xlrd.XL_CELL_TEXT:
             verdict = "computed = Excel's original value" if text.group(1) == value.value else "computed differs from the original too"
         else:
-            verdict = f"computed differs from the original too"
+            verdict = "computed differs from the original too"
     counts[verdict] = counts.get(verdict, 0) + 1
     print(f"{verdict}\t{name[:40]}\t{sheet}!R{row}C{col}\t={formula[:80]}\tstored {stored}\tcomputed {computed}\toriginal {value.value if 'value' in dir() else '?'}")
 print("\n".join(f"{v:4d}  {k}" for k, v in sorted(counts.items(), key=lambda x: -x[1])), file=sys.stderr)

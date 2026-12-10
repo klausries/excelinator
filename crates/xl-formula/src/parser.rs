@@ -380,10 +380,10 @@ impl<'a> Parser<'a> {
     /// structured reference, boolean or (after a qualifier) an error literal.
     fn reference(&mut self, prefix: Option<String>) -> Result<Expr, ParseError> {
         let start = self.pos;
-        if prefix.is_some() {
+        if let Some(p) = &prefix {
             if let Some(e) = self.error_at(start) {
                 self.pos += e.len();
-                return Ok(Expr::Error(format!("{}{}", prefix.unwrap(), &self.s[start..self.pos])));
+                return Ok(Expr::Error(format!("{}{}", p, &self.s[start..self.pos])));
             }
         }
         // `1:3` after a qualifier, `$1:$3` anywhere
@@ -527,7 +527,8 @@ impl<'a> Parser<'a> {
 
     fn array(&mut self) -> Result<Expr, ParseError> {
         self.pos += 1;
-        let mut rows = vec![Vec::new()];
+        let mut rows = Vec::new();
+        let mut row = Vec::new();
         loop {
             // Elements may be empty: `{1,,2;,,}` occurs in defined names of real workbooks.
             let save = self.pos;
@@ -538,11 +539,14 @@ impl<'a> Parser<'a> {
                 self.pos = save;
                 self.expr(0, false)?
             };
-            rows.last_mut().unwrap().push(e);
+            row.push(e);
             match self.bump() {
                 Some(',') => {}
-                Some(';') => rows.push(Vec::new()),
-                Some('}') => return Ok(Expr::Array(rows)),
+                Some(';') => rows.push(std::mem::take(&mut row)),
+                Some('}') => {
+                    rows.push(row);
+                    return Ok(Expr::Array(rows));
+                }
                 _ => return Err(self.err("expected ',', ';' or '}' in array constant")),
             }
         }

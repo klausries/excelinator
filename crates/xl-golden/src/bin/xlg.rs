@@ -3,27 +3,56 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use xl_golden::*;
 
-fn main() {
+type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// The bytes of a file; an error names the file.
+fn read_file(path: &Path) -> Res<Vec<u8>> {
+    fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into())
+}
+
+/// Write a file; an error names the file.
+fn write_file(path: PathBuf, data: impl AsRef<[u8]>) -> Res<()> {
+    fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()).into())
+}
+
+/// Create a directory and its parents; an error names the directory.
+fn create_dir(path: &Path) -> Res<()> {
+    fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()).into())
+}
+
+/// An error ends the tool with a message and a non-zero exit code.
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("xlg: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).map(String::as_str).unwrap_or("");
     let root = PathBuf::from(args.get(2).cloned().unwrap_or_else(|| "corpus".into()));
     let out = PathBuf::from(args.get(3).cloned().unwrap_or_else(|| "out".into()));
     let files = if cmd == "recalc-one" { Vec::new() } else { corpus_files(&root) };
     if cmd != "recalc-one" {
-        fs::create_dir_all(&out).unwrap();
+        create_dir(&out)?;
     }
     std::panic::set_hook(Box::new(|_| {}));
     match cmd {
         "manifest" => {
             let mut s = String::from("sha256\tbytes\tsource\tlicense\text\tpath\n");
             for f in &files {
-                let data = fs::read(&f.path).unwrap();
-                writeln!(s, "{}\t{}\t{}\t{}\t{}\t{}", sha256_hex(&data), data.len(), f.source, f.license, f.ext, f.rel).unwrap();
+                let data = read_file(&f.path)?;
+                writeln!(s, "{}\t{}\t{}\t{}\t{}\t{}", sha256_hex(&data), data.len(), f.source, f.license, f.ext, f.rel)?;
             }
-            fs::write(root.join("manifest.tsv"), s).unwrap();
+            write_file(root.join("manifest.tsv"), s)?;
             println!("{} files -> {}", files.len(), root.join("manifest.tsv").display());
         }
         "roundtrip" => {
@@ -31,7 +60,7 @@ fn main() {
             let mut by: BTreeMap<(&str, &str), u64> = BTreeMap::new();
             let (mut parts, mut rels, mut untyped, mut dangling, mut mm, mut me) = (0, 0, 0, 0, 0, 0);
             for f in files.iter().filter(|f| OOXML_EXT.contains(&f.ext.as_str())) {
-                let data = fs::read(&f.path).unwrap();
+                let data = read_file(&f.path)?;
                 let r = guarded(|| roundtrip(&data)).unwrap_or_else(|p| RoundTrip { status: "panic", detail: p, ..Default::default() });
                 *by.entry((f.source, r.status)).or_default() += 1;
                 parts += r.parts;
@@ -40,9 +69,9 @@ fn main() {
                 dangling += r.dangling_rels;
                 mm += r.model_mismatch;
                 me += r.model_errors;
-                writeln!(rows, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", r.status, r.parts, r.rels_parts, r.untyped_parts, r.dangling_rels, r.model_mismatch, r.model_errors, f.rel, r.detail.replace(['\t', '\n'], " ")).unwrap();
+                writeln!(rows, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", r.status, r.parts, r.rels_parts, r.untyped_parts, r.dangling_rels, r.model_mismatch, r.model_errors, f.rel, r.detail.replace(['\t', '\n'], " "))?;
             }
-            fs::write(out.join("roundtrip.tsv"), rows).unwrap();
+            write_file(out.join("roundtrip.tsv"), rows)?;
             for ((src, st), n) in &by {
                 println!("{src:16} {st:12} {n}");
             }
@@ -50,9 +79,9 @@ fn main() {
         }
         "recalc-one" => {
             // Child process: one file, result as one line on stdout.
-            let data = fs::read(&root).unwrap();
+            let data = read_file(&root)?;
             let evaluate = true;
-            let legacy = args.get(3).filter(|p| !p.is_empty()).map(|p| fs::read(p).unwrap());
+            let legacy = args.get(3).filter(|p| !p.is_empty()).map(|p| read_file(Path::new(p))).transpose()?;
             let r = guarded(|| recalc::recalc_ironcalc(&data, evaluate, legacy.as_deref())).unwrap_or_else(|p| recalc::RecalcStats { status: "panic", detail: p, ..Default::default() });
             let fx: Vec<String> = r.by_function.iter().map(|(k, v)| format!("{k}:{}:{}", v.0, v.1)).collect();
             let clean = |s: &str| s.replace(['\t', '\n', '\r', '\u{1}'], " ");
@@ -66,7 +95,7 @@ fn main() {
             // instead of the values LibreOffice computed during conversion.
             let use_legacy = args.get(5).map(String::as_str) == Some("legacy");
             let only = args.get(6).cloned().unwrap_or_default();
-            let exe = std::env::current_exe().unwrap();
+            let exe = std::env::current_exe()?;
             let mut rows = String::from("status\tformula_cells\tskipped\texact\tclose\tdiff\tunsupported\tseconds\tpath\tdetail\tloose\n");
             let mut total = recalc::RecalcStats::default();
             let mut status: BTreeMap<String, u64> = BTreeMap::new();
@@ -77,15 +106,15 @@ fn main() {
                 if use_legacy && legacy.is_none() {
                     continue;
                 }
-                let mut child = std::process::Command::new(&exe).arg("recalc-one").arg(&f.path).arg(legacy.unwrap_or_default()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
-                let mut pipe = child.stdout.take().unwrap();
+                let mut child = std::process::Command::new(&exe).arg("recalc-one").arg(&f.path).arg(legacy.unwrap_or_default()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn()?;
+                let mut pipe = child.stdout.take().ok_or("recalc-one: no stdout")?;
                 let reader = std::thread::spawn(move || {
                     let mut s = String::new();
                     std::io::Read::read_to_string(&mut pipe, &mut s).ok();
                     s
                 });
                 let finished = loop {
-                    match child.try_wait().unwrap() {
+                    match child.try_wait()? {
                         Some(_) => break true,
                         None if t0.elapsed() > limit => {
                             child.kill().ok();
@@ -120,19 +149,19 @@ fn main() {
                     e.1 += d.parse::<u64>().unwrap_or(0);
                 }
                 for e in c.get(9).unwrap_or(&"").split('\u{1}').filter(|s| !s.is_empty()) {
-                    writeln!(examples, "{}\t{}", f.rel, e).unwrap();
+                    writeln!(examples, "{}\t{}", f.rel, e)?;
                 }
-                writeln!(rows, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{}", c[0], n(1), n(2), n(3), n(4), n(5), n(6), t0.elapsed().as_secs_f64(), f.rel, c.get(7).unwrap_or(&""), n(10)).unwrap();
+                writeln!(rows, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{}", c[0], n(1), n(2), n(3), n(4), n(5), n(6), t0.elapsed().as_secs_f64(), f.rel, c.get(7).unwrap_or(&""), n(10))?;
             }
-            fs::write(out.join("recalc.tsv"), rows).unwrap();
-            fs::write(out.join("recalc-examples.tsv"), examples).unwrap();
+            write_file(out.join("recalc.tsv"), rows)?;
+            write_file(out.join("recalc-examples.tsv"), examples)?;
             let mut fx = String::from("function\tcells\tdiff\n");
             let mut v: Vec<_> = total.by_function.iter().collect();
             v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
             for (k, (n, d)) in &v {
-                writeln!(fx, "{k}\t{n}\t{d}").unwrap();
+                writeln!(fx, "{k}\t{n}\t{d}")?;
             }
-            fs::write(out.join("recalc-functions.tsv"), fx).unwrap();
+            write_file(out.join("recalc-functions.tsv"), fx)?;
             println!("files: {status:?}");
             let compared = total.exact + total.close + total.loose + total.diff;
             println!("formula cells {}, skipped {}, compared {}", total.formula_cells, total.skipped, compared);
@@ -192,30 +221,31 @@ fn main() {
                         }
                         Ok(e) => {
                             mismatch += 1;
-                            writeln!(fails, "mismatch\t{}\t{}\t{}", f.rel, text.replace(['\t', '\n'], " "), e.to_string().replace(['\t', '\n'], " ")).unwrap();
+                            writeln!(fails, "mismatch\t{}\t{}\t{}", f.rel, text.replace(['\t', '\n'], " "), e.to_string().replace(['\t', '\n'], " "))?;
                         }
                         Err(e) => {
                             failed += 1;
                             let r = reasons.entry(e.message.clone()).or_insert((0, text.chars().take(90).collect()));
                             r.0 += 1;
                             if first_time {
-                                writeln!(fails, "error\t{}\t{}\t{}", f.rel, text.replace(['\t', '\n'], " ").chars().take(300).collect::<String>(), e).unwrap();
+                                writeln!(fails, "error\t{}\t{}\t{}", f.rel, text.replace(['\t', '\n'], " ").chars().take(300).collect::<String>(), e)?;
                             }
                         }
                     }
                 }
                 files_external += file_external as u64;
-                writeln!(per_file, "{}\t{}", f.rel, file_external as u8).unwrap();
+                writeln!(per_file, "{}\t{}", f.rel, file_external as u8)?;
             }
-            fs::write(out.join("formulas-files.tsv"), per_file).unwrap();
+            write_file(out.join("formulas-files.tsv"), per_file)?;
             println!("files with formulas {files_with_formulas}, of these with references into other workbooks {files_external}; such formulas {external}");
-            fs::write(out.join("formulas-failed.tsv"), fails).unwrap();
+            write_file(out.join("formulas-failed.tsv"), fails)?;
             let mut fx: Vec<_> = functions.iter().collect();
             fx.sort_by(|a, b| b.1.cmp(a.1));
-            fs::write(out.join("formulas-functions.tsv"), fx.iter().fold(String::from("function\tdistinct_formulas\n"), |mut s, (k, v)| {
-                writeln!(s, "{k}\t{v}").unwrap();
-                s
-            })).unwrap();
+            let mut table = String::from("function\tdistinct_formulas\n");
+            for (k, v) in &fx {
+                writeln!(table, "{k}\t{v}")?;
+            }
+            write_file(out.join("formulas-functions.tsv"), table)?;
             println!("formulas {total} (distinct {}), identical {ok} ({:.3}%), mismatch {mismatch}, parse errors {failed}, unreadable files {unreadable}", distinct.len(), 100.0 * ok as f64 / total.max(1) as f64);
             println!("distinct functions {}", fx.len());
             let mut r: Vec<_> = reasons.iter().collect();
@@ -239,7 +269,7 @@ fn main() {
                 let st = guarded(move || xl_golden::cells::compare(&data)).unwrap_or_else(|e| xl_golden::cells::CellStats { status: "panic".into(), examples: vec![e], ..Default::default() });
                 *by_status.entry(st.status.clone()).or_default() += 1;
                 let rt = st.roundtrip.map(|b| if b { "same" } else { "DIFF" }).unwrap_or("-");
-                writeln!(rows, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", f.rel, st.status, st.cells, st.value_diff, st.only_ours, st.only_calamine, st.formulas, st.formula_diff, st.formula_only_ours, st.formula_only_calamine, rt, st.examples.join(" | ").replace(['\t', '\n', '\r'], " ")).unwrap();
+                writeln!(rows, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", f.rel, st.status, st.cells, st.value_diff, st.only_ours, st.only_calamine, st.formulas, st.formula_diff, st.formula_only_ours, st.formula_only_calamine, rt, st.examples.join(" | ").replace(['\t', '\n', '\r'], " "))?;
                 if st.status == "ok" && st.value_diff + st.only_ours + st.only_calamine + st.formula_diff + st.formula_only_ours + st.formula_only_calamine == 0 {
                     clean += 1;
                 }
@@ -258,7 +288,7 @@ fn main() {
                 t.formula_only_ours += st.formula_only_ours;
                 t.formula_only_calamine += st.formula_only_calamine;
             }
-            fs::write(out.join("cells.tsv"), rows).unwrap();
+            write_file(out.join("cells.tsv"), rows)?;
             println!("files by status: {by_status:?}; identical to calamine: {clean}; round trip same: {rt_ok} of {rt_n}");
             println!("values: {} compared, {} differ, {} only ours, {} only calamine; {} differ only by calamine's whitespace trimming; {} sheets too sparse for calamine", t.cells, t.value_diff, t.only_ours, t.only_calamine, t.whitespace, t.skipped_sparse);
             println!("formulas: {} compared, {} differ, {} only ours, {} only calamine", t.formulas, t.formula_diff, t.formula_only_ours, t.formula_only_calamine);
@@ -267,7 +297,7 @@ fn main() {
             // Read every corpus workbook and write it anew, for checks by other implementations.
             let only = args.get(4).cloned().unwrap_or_default();
             let dir = out.join("rewritten");
-            fs::create_dir_all(&dir).unwrap();
+            create_dir(&dir)?;
             let mut index = String::from("file\tsource\n");
             let mut n = 0u32;
             for f in files.iter().filter(|f| OOXML_EXT.contains(&f.ext.as_str()) && f.rel.starts_with(&only)) {
@@ -289,10 +319,10 @@ fn main() {
                 };
                 n += 1;
                 let name = format!("{n:05}.xlsx");
-                fs::write(dir.join(&name), bytes).unwrap();
-                writeln!(index, "{name}\t{}", f.rel).unwrap();
+                write_file(dir.join(&name), bytes)?;
+                writeln!(index, "{name}\t{}", f.rel)?;
             }
-            fs::write(dir.join("index.tsv"), index).unwrap();
+            write_file(dir.join("index.tsv"), index)?;
             println!("{n} workbooks rewritten into {}", dir.display());
         }
         "shape" => {
@@ -310,7 +340,7 @@ fn main() {
                 files_n += 1;
                 let vertical: u64 = st.by_kind.values().map(|v| v.0).sum();
                 files_columnar += (vertical * 10 >= st.formula_cells * 9) as u64;
-                writeln!(rows, "{}\t{}\t{}", f.rel, st.formula_cells, vertical).unwrap();
+                writeln!(rows, "{}\t{}\t{}", f.rel, st.formula_cells, vertical)?;
                 total.formula_cells += st.formula_cells;
                 total.vertical_runs += st.vertical_runs;
                 total.sheets += st.sheets;
@@ -322,7 +352,7 @@ fn main() {
                     e.2 += v.2;
                 }
             }
-            fs::write(out.join("shape.tsv"), rows).unwrap();
+            write_file(out.join("shape.tsv"), rows)?;
             let n = total.formula_cells.max(1) as f64;
             println!("files with formulas {files_n}, at least 90% in vertical runs: {files_columnar}; sheets {} (fully columnar {})", total.sheets, total.sheets_fully_columnar);
             println!("formula cells {}, vertical runs {}", total.formula_cells, total.vertical_runs);
@@ -338,4 +368,5 @@ fn main() {
         }
         _ => eprintln!("usage: xlg manifest|roundtrip|recalc|formulas [corpus-dir] [out-dir]"),
     }
+    Ok(())
 }

@@ -1116,18 +1116,23 @@ fn keep_file(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// A clone of `from` at `to` (see [`keep_file`]); false where the file system has none.
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code, reason = "clonefile is a system call")]
 fn clone(from: &Path, to: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let (Ok(a), Ok(b)) = (std::ffi::CString::new(from.as_os_str().as_bytes()), std::ffi::CString::new(to.as_os_str().as_bytes())) else { return false };
+    // SAFETY: both paths are NUL-terminated C strings that live through the call.
     unsafe { libc::clonefile(a.as_ptr(), b.as_ptr(), 0) == 0 }
 }
 
 #[cfg(target_os = "linux")]
+#[allow(unsafe_code, reason = "FICLONE is an ioctl")]
 fn clone(from: &Path, to: &Path) -> bool {
     use std::os::fd::AsRawFd;
     const FICLONE: libc::c_ulong = 0x4004_9409;
     let Ok(src) = fs::File::open(from) else { return false };
     let Ok(dst) = fs::File::create(to) else { return false };
+    // SAFETY: both descriptors belong to files open for the whole call; FICLONE takes
+    // the source descriptor as its argument.
     let ok = unsafe { libc::ioctl(dst.as_raw_fd(), FICLONE as _, src.as_raw_fd()) } == 0;
     if !ok {
         drop(dst);
@@ -1948,6 +1953,7 @@ fn arrival(stored: &Workbook, done: &Workbook, calc: &crate::lift::Calculation, 
             open += 1;
             continue;
         }
+        #[allow(clippy::float_cmp, reason = "equal numbers, infinities among them, agree")]
         let agree = match (&was, &now) {
             (xl_cells::Value::Number(x), xl_cells::Value::Number(y)) => x == y || (x - y).abs() <= 1e-9 * x.abs().max(y.abs()),
             (a, b) => a == b,

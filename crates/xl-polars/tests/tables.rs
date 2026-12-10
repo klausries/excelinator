@@ -1,4 +1,5 @@
 //! Tables with their logic and no workbook: formulas by names, calculated from the notes.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use std::fs;
 use std::path::PathBuf;
 use xl_engine::data::Frame;

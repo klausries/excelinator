@@ -14,3 +14,6 @@ pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
 xl-compat = { path = "../../crates/xl-compat" }
 xl-formula = { path = "../../crates/xl-formula" }
 xl-cells = { path = "../../crates/xl-cells" }
+
+[lints]
+workspace = true

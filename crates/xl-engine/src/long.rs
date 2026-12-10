@@ -107,7 +107,7 @@ fn value(dtype: &str, number: Option<f64>, text: Option<&str>) -> Data {
     }
     match number {
         Some(x) if dtype == "Boolean" => Data::Bool(vec![Some(x != 0.0)]),
-        Some(x) if dtype == "Int64" && x == x.trunc() && x.abs() < 9e15 => Data::Int64(vec![Some(x as i64)]),
+        Some(x) if dtype == "Int64" && x.fract() == 0.0 && x.abs() < 9e15 => Data::Int64(vec![Some(x as i64)]),
         Some(x) => Data::Float64(vec![Some(x)]),
         None => Data::Null(1),
     }

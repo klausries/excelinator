@@ -218,7 +218,7 @@ class Tokenizer:
             raise IndexError("pop from empty list")
         token = self.token_stack.pop().get_closer()
         if token.value != ch:
-            raise TokenizerError("Mismatched ( and { pair in '{0}'".format(self.formula))
+            raise TokenizerError("Mismatched ( and {{ pair in '{0}'".format(self.formula))
         self.items.append(token)
         return 1
 

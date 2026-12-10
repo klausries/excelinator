@@ -15,7 +15,7 @@ import sys
 import warnings
 from pathlib import Path
 
-import polars as pl
+import polars as pl  # noqa: F401  (first, so that a missing Polars is said plainly)
 
 # The project's folder, also where Python does not add the script's own (the embeddable one).
 sys.path.insert(0, str(Path(__file__).resolve().parent))

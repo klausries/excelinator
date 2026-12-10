@@ -1,4 +1,5 @@
 //! The server spoken to as a client would: a workbook opened, changed, run and exported.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use serde_json::{json, Value as J};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};

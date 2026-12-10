@@ -1,5 +1,6 @@
 //! `dump FILE`: the look of the cells A1:L40 of every sheet, one line each:
 //! sheet, cell, fill, font colour, bold, italic, certain (for tools/excel_look.py).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use xl_look::{Looker, Val};
 
 fn main() {

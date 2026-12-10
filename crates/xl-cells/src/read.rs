@@ -415,7 +415,11 @@ fn comments(xml: &str) -> Result<Vec<Comment>> {
                 authors.push(String::new());
             }
             Ev::End("author") => in_author = false,
-            Ev::Text(t) if in_author => authors.last_mut().unwrap().push_str(t),
+            Ev::Text(t) if in_author => {
+                if let Some(author) = authors.last_mut() {
+                    author.push_str(t);
+                }
+            }
             Ev::Start("comment", a) => {
                 author_id = a.get("authorId").and_then(|v| v.parse().ok()).unwrap_or(0);
                 out.push(Comment { cell: a.get("ref").unwrap_or("").to_string(), author: String::new(), text: String::new() });
@@ -658,16 +662,17 @@ pub(crate) fn styles(xml: &str) -> Result<StyleSheet> {
                     }
                     (_, "fonts", "font") => fonts.push(FontDef::default()),
                     ("fonts", "font", _) => {
-                        let f = fonts.last_mut().unwrap();
-                        match name {
-                            "b" => f.bold = a.flag(),
-                            "i" => f.italic = a.flag(),
-                            "strike" => f.strike = a.flag(),
-                            "u" => f.underline = Some(a.get("val").unwrap_or("single").to_string()).filter(|v| v != "none"),
-                            "name" => f.name = a.get("val").map(unescape_xstring),
-                            "sz" => f.size = a.get("val").and_then(|v| v.parse().ok()),
-                            "color" => f.color = argb(a),
-                            _ => {}
+                        if let Some(f) = fonts.last_mut() {
+                            match name {
+                                "b" => f.bold = a.flag(),
+                                "i" => f.italic = a.flag(),
+                                "strike" => f.strike = a.flag(),
+                                "u" => f.underline = Some(a.get("val").unwrap_or("single").to_string()).filter(|v| v != "none"),
+                                "name" => f.name = a.get("val").map(unescape_xstring),
+                                "sz" => f.size = a.get("val").and_then(|v| v.parse().ok()),
+                                "color" => f.color = argb(a),
+                                _ => {}
+                            }
                         }
                     }
                     (_, "fills", "fill") => fills.push(None),
@@ -684,8 +689,8 @@ pub(crate) fn styles(xml: &str) -> Result<StyleSheet> {
                             "end" => Some(1),
                             _ => None,
                         });
-                        if let (Some(i), Some(style)) = (side, a.get("style").filter(|s| *s != "none")) {
-                            borders.last_mut().unwrap()[i] = Some(Border { style: style.to_string(), color: None });
+                        if let (Some(i), Some(style), Some(b)) = (side, a.get("style").filter(|s| *s != "none"), borders.last_mut()) {
+                            b[i] = Some(Border { style: style.to_string(), color: None });
                         }
                     }
                     ("border", _, "color") => {
@@ -985,11 +990,15 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
         }
         let array_ref = c.array_ref.filter(|_| formula.is_some());
         cells.push_raw(index, c.row, c.col, kind, num, text, formula, style);
-        *cells.array_ref.last_mut().unwrap() = array_ref;
-        *cells.rich.last_mut().unwrap() = rich.filter(|_| cells.formula.last().is_some_and(Option::is_none));
-        *cells.iso.last_mut().unwrap() = iso;
-        if kind == Kind::Number && num.fract() == 0.0 && num.abs() < 1e16 && c.value.contains(['.', 'e', 'E']) {
-            *cells.float_text.last_mut().unwrap() = true;
+        let rich = rich.filter(|_| cells.formula.last().is_some_and(Option::is_none));
+        // push_raw has just added an entry to every column.
+        if let (Some(a), Some(r), Some(d), Some(f)) = (cells.array_ref.last_mut(), cells.rich.last_mut(), cells.iso.last_mut(), cells.float_text.last_mut()) {
+            *a = array_ref;
+            *r = rich;
+            *d = iso;
+            if kind == Kind::Number && num.fract() == 0.0 && num.abs() < 1e16 && c.value.contains(['.', 'e', 'E']) {
+                *f = true;
+            }
         }
         Ok(())
     };
@@ -1070,24 +1079,28 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
             }
             Ev::Start("v", _) if cell.is_some() && inside == In::None => {
                 inside = In::V;
-                cell.as_mut().unwrap().has_value = true;
+                if let Some(c) = cell.as_mut() {
+                    c.has_value = true;
+                }
             }
             Ev::Start("f", a) if cell.is_some() && inside == In::None => {
                 inside = In::F;
-                let c = cell.as_mut().unwrap();
-                c.has_formula = true;
-                if a.get("t") == Some("shared") {
-                    c.shared = a.get("si").and_then(|v| v.parse().ok());
-                }
-                if a.get("t") == Some("array") {
-                    c.array_ref = a.get("ref").map(str::to_string);
+                if let Some(c) = cell.as_mut() {
+                    c.has_formula = true;
+                    if a.get("t") == Some("shared") {
+                        c.shared = a.get("si").and_then(|v| v.parse().ok());
+                    }
+                    if a.get("t") == Some("array") {
+                        c.array_ref = a.get("ref").map(str::to_string);
+                    }
                 }
             }
             Ev::Start("is", _) if cell.is_some() && inside == In::None => {
                 inside = In::Is;
-                let c = cell.as_mut().unwrap();
-                c.has_inline = true;
-                c.inline_xml.begin();
+                if let Some(c) = cell.as_mut() {
+                    c.has_inline = true;
+                    c.inline_xml.begin();
+                }
             }
             Ev::End("v") | Ev::End("f") | Ev::End("is") if cell.is_some() => inside = In::None,
             Ev::Text(t) => {

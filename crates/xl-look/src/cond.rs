@@ -363,6 +363,7 @@ pub fn range_rule(rule: &Rule, value: &Value, sorted: &[f64], all: &[Value], col
                 yes(v >= sorted[n - count])
             }
         }
+        #[allow(clippy::float_cmp, reason = "Excel's equalAverage counts a value exactly on the average or bound; it compares without tolerance")]
         "aboveAverage" => {
             let Some(v) = num else { return yes(false) };
             if sorted.is_empty() {

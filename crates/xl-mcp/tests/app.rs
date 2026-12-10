@@ -1,5 +1,6 @@
 //! The app's interface, used as the app uses it: an Excel tool is moved into data, seen
 //! and changed there on all three levels, and given back as the workbook it was.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use serde_json::{json, Value as J};
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};

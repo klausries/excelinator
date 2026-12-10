@@ -1,4 +1,5 @@
 //! `store_time FILE`: how long the steps of a store take for a workbook.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use std::time::Instant;
 fn main() {
     let path = std::env::args().nth(1).expect("a workbook");

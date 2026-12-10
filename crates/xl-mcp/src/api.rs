@@ -1170,8 +1170,8 @@ fn port_state(cfg: &Config, dir: &Path) -> Result<J, String> {
         })
         .collect();
     let zip = folder.with_file_name(format!("{}.zip", folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-    let url = match (&cfg.files_url, zip.exists()) {
-        (Some(base), true) => json!(format!("{base}/{}", crate::http::encode(&zip.file_name().unwrap().to_string_lossy()))),
+    let url = match (&cfg.files_url, zip.exists(), zip.file_name()) {
+        (Some(base), true, Some(name)) => json!(format!("{base}/{}", crate::http::encode(&name.to_string_lossy()))),
         _ => J::Null,
     };
     Ok(json!({ "exists": true, "folder": cfg.shown(&folder), "items": out, "checked": status.is_some(), "can_check": can_check, "url": url, "file": cfg.shown(&folder) }))

@@ -96,7 +96,7 @@ def main():
                         n["plan items different from the engine's values"] += 1
                         if len(differ) < 12:
                             differ.append("%s %s[%s] plan %r engine %r" % (os.path.basename(path)[-28:], region, name, [g for g, w in zip(got, want) if g != w][:2], [w for g, w in zip(got, want) if g != w][:2]))
-            except Exception as e:
+            except Exception:
                 n["workbooks whose engine values could not be compared"] += 1
         if not wrong:
             n["programs with every value right"] += 1

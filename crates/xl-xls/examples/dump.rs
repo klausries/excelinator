@@ -1,4 +1,5 @@
 //! Print what the .xls reader makes of a file: `cargo run --release -p xl-xls --example dump -- file.xls [cells]`.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 fn main() {
     let p = std::env::args().nth(1).unwrap();
     let b = std::fs::read(&p).unwrap();

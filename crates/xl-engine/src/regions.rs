@@ -352,8 +352,8 @@ pub fn regions_like(wb: &Workbook, known: &[Known]) -> Vec<Region> {
         blocks.sort_by_key(|b| (b.iter().map(|x| x.0).min(), b.iter().map(|x| x.1).min()));
         let mut found: Vec<Region> = Vec::new();
         for block in blocks {
-            let (r0, r1) = (block.iter().map(|x| x.0).min().unwrap(), block.iter().map(|x| x.0).max().unwrap());
-            let (c0, c1) = (block.iter().map(|x| x.1).min().unwrap(), block.iter().map(|x| x.1).max().unwrap());
+            let (Some(r0), Some(r1)) = (block.iter().map(|x| x.0).min(), block.iter().map(|x| x.0).max()) else { continue };
+            let (Some(c0), Some(c1)) = (block.iter().map(|x| x.1).min(), block.iter().map(|x| x.1).max()) else { continue };
             // Rows of a title above: a single text cell in a block wider than it.
             let mut top = r0;
             let mut title: Option<&str> = None;

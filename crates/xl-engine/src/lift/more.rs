@@ -199,9 +199,9 @@ impl Context<'_> {
                     let values: Vec<f64> = numbers.iter().map(|x| x.1).collect();
                     let positions: Vec<f64> = numbers.iter().map(|x| x.0).collect();
                     let mut cuts = values.clone();
-                    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                     cuts.dedup();
-                    let halve = |x: f64| halving(&values, |v| v.partial_cmp(&x).unwrap()).map(|i| positions[i]);
+                    let halve = |x: f64| halving(&values, |v| v.partial_cmp(&x).unwrap_or(std::cmp::Ordering::Equal)).map(|i| positions[i]);
                     found.push((k.clone().is_not_null(), stretches(k.clone(), &cuts, halve)));
                 }
                 if let (Some(k), false) = (&by_text, texts.is_empty()) {
@@ -554,9 +554,9 @@ impl Context<'_> {
                 self.kept(b)?;
                 let (h, w) = (b.r2 - b.r1 + 1, b.c2 - b.c1 + 1);
                 let given = |ctx: &mut Self, a: Option<&Fx>| -> Lifted<Option<Expr>> {
-                    match a.map(core) {
-                        None | Some(Fx::Missing) => Ok(None),
-                        Some(_) => Ok(Some(ctx.number(a.unwrap())?.floor())),
+                    match a {
+                        Some(a) if !matches!(core(a), Fx::Missing) => Ok(Some(ctx.number(a)?.floor())),
+                        _ => Ok(None),
                     }
                 };
                 let first = given(self, args.get(1))?;
@@ -696,7 +696,7 @@ impl Context<'_> {
                         }
                     }
                 }
-                values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 let n = values.len() as f64;
                 let mut distinct = values.clone();
                 distinct.dedup();
@@ -782,7 +782,7 @@ impl Context<'_> {
                         }
                         // Only holidays on weekdays move anything.
                         days.retain(|&d| weekday_index(d) < 5);
-                        days.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                        days.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                         days.dedup();
                         days
                     }
@@ -1021,7 +1021,8 @@ impl Context<'_> {
                     (bind(lets, f), bind(lets, g))
                 };
                 if name == "XNPV" {
-                    let rate = self.number(rest.unwrap())?;
+                    let Some(rate) = rest else { return Err("XNPV without a rate".into()) };
+                    let rate = self.number(rate)?;
                     let (f, _) = npv(&mut self.lets, rate.clone());
                     T::Num(when(error.or(rate.lt_eq(lit(-1.0)))).then(null_num()).otherwise(f))
                 } else {
@@ -1498,7 +1499,7 @@ impl Context<'_> {
                 if values.is_empty() {
                     return Ok(T::Num(null_num()));
                 }
-                values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 let k = self.number(&args[1])?;
                 let k = bind(&mut self.lets, k);
                 let h = bind(&mut self.lets, k.clone() * lit(values.len() as f64 - 1.0));
@@ -1990,7 +1991,8 @@ impl Context<'_> {
                     None => m,
                 });
             }
-            let hit = bind(&mut self.lets, all.unwrap().fill_null(lit(false)));
+            let Some(all) = all else { return Err(format!("{name} without conditions")) };
+            let hit = bind(&mut self.lets, all.fill_null(lit(false)));
             if let Some(list) = &summed {
                 // Only numbers are summed (and averaged); an error among them is the result.
                 let (number, is_error) = summed_number(&list[k]);
@@ -2014,7 +2016,8 @@ impl Context<'_> {
                         None => m,
                     });
                 }
-                count = count + all.unwrap().fill_null(lit(false)).cast(DataType::Float64);
+                let Some(all) = all else { return Err(format!("{name} without conditions")) };
+                count = count + all.fill_null(lit(false)).cast(DataType::Float64);
             }
         }
         let count = bind(&mut self.lets, count);
@@ -2250,6 +2253,7 @@ impl Context<'_> {
             }
             conditions.push(row);
         }
+        #[allow(clippy::float_cmp, reason = "a criterion of a number matches as Excel compares, exactly")]
         let meets = |r: u32, (column, text, number): &(u32, String, Option<f64>)| -> Lifted<bool> {
 
             let (n, t) = self.entry(db.sheet, r, *column);
@@ -2346,6 +2350,7 @@ impl Context<'_> {
         for r in 0..h {
             for c in 0..w {
                 let (n, t) = self.entry(range.sheet, range.r1 + r, range.c1 + c);
+                #[allow(clippy::float_cmp, reason = "a criterion of a number matches as Excel compares, exactly")]
                 let hit = match &want {
                     Want::Number(op, v) => n.filter(|x| !x.is_nan()).is_some_and(|x| match op {
                         BinaryOp::Lt => x < *v,
@@ -2549,6 +2554,7 @@ pub(super) fn whole(x: Expr) -> Expr {
 }
 
 /// Declining balance for one period (LibreOffice's ScGetGDA, as Excel).
+#[allow(clippy::float_cmp, reason = "the period is a whole number, the first one is exactly 1")]
 fn gda(value: f64, rest: f64, period: f64, per: f64, factor: f64) -> f64 {
     let mut rate = factor / period;
     let old;
@@ -2598,6 +2604,7 @@ fn inter_vdb(cost: f64, salvage: f64, life: f64, life1: f64, period: f64, factor
 }
 
 /// VDB: the declining balance switching to straight line, from start to end.
+#[allow(clippy::float_cmp, reason = "whether the start is a whole period, exactly as LibreOffice")]
 fn vdb(cost: f64, salvage: f64, life: f64, start: f64, end: f64, factor: f64, no_switch: bool) -> Option<f64> {
     if start < 0.0 || end < start || end > life || cost < 0.0 || salvage > cost || factor <= 0.0 {
         return None;

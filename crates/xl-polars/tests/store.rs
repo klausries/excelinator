@@ -1,4 +1,5 @@
 //! Stores: new data and new logic, run with the built-in Polars.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use serde_json::json;
 use std::fs;
 use xl_cells::{Sheet, Value, Workbook};

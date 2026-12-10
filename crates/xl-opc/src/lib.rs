@@ -149,7 +149,7 @@ impl Package {
         match &self.entries[i].body {
             Body::Owned(data) => Ok(data.clone()),
             Body::Source { index, size } => {
-                let source = self.source.as_ref().expect("source entry without source");
+                let source = self.source.as_ref().ok_or_else(|| Error::Invalid("source entry without source".to_string()))?;
                 let mut archive = zip::ZipArchive::new(Cursor::new(&source[..])).map_err(Error::zip)?;
                 let file = archive.by_index(*index).map_err(Error::zip)?;
                 let cap = self.limits.max_part_size;
@@ -225,7 +225,7 @@ impl Package {
         for e in &self.entries {
             match &e.body {
                 Body::Source { index, .. } => {
-                    let archive = archive.as_mut().expect("source entry without source");
+                    let archive = archive.as_mut().ok_or_else(|| Error::Invalid("source entry without source".to_string()))?;
                     let file = archive.by_index_raw(*index).map_err(Error::zip)?;
                     writer.raw_copy_file(file).map_err(Error::zip)?;
                 }

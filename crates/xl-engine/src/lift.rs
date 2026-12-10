@@ -1088,6 +1088,7 @@ fn two_digit_year(y: i64, digits: usize) -> i64 {
 
 /// Whether a text is in arithmetic what a plain cast of it to a number gives: the same
 /// number, or none. A plan that takes a text as an input reads it by such a cast.
+#[allow(clippy::float_cmp, reason = "the cast must give exactly the same number")]
 pub fn text_reads_plainly(text: &str, date1904: bool) -> bool {
     match (text_as_number(text, date1904), text.parse::<f64>().ok()) {
         (None, None) => true,
@@ -1583,7 +1584,7 @@ impl Context<'_> {
                 if !(1..=SHEET_COLS).contains(&line) {
                     return Ok(Target::Nowhere);
                 }
-                let rows = moving[0].take().expect("moving rows");
+                let Some(rows) = moving[0].take() else { return Err("OFFSET without moving rows".into()) };
                 let index = if relative { col_expr(ROW).cast(DataType::Float64) + lit((top - self.row as i64) as f64) + rows } else { lit(top as f64) + rows };
                 Ok(Target::Gather { sheet, vertical: true, line: line as u32, index })
             }
@@ -1592,7 +1593,8 @@ impl Context<'_> {
                 if !(1..=SHEET_ROWS).contains(&line) {
                     return Ok(Target::Nowhere);
                 }
-                Ok(Target::Gather { sheet, vertical: false, line: line as u32, index: lit(left as f64) + moving[1].take().expect("moving columns") })
+                let Some(cols) = moving[1].take() else { return Err("OFFSET without moving columns".into()) };
+                Ok(Target::Gather { sheet, vertical: false, line: line as u32, index: lit(left as f64) + cols })
             }
             ([None, None], _) => Err("OFFSET moving in both directions".into()),
             ([Some(_), None], true) => Err("OFFSET moving sideways from a moving cell".into()),
@@ -2257,7 +2259,8 @@ impl Context<'_> {
                             (Some(s), true) => s - value,
                         });
                     }
-                    return Ok(T::Num(near_zero(sum.expect("two terms"), sizes)));
+                    let Some(sum) = sum else { return Err("a sum without terms".into()) };
+                    return Ok(T::Num(near_zero(sum, sizes)?));
                 }
                 let arithmetic = matches!(op, BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow);
                 let (a, b) = if arithmetic { (self.operand(lhs)?, self.operand(rhs)?) } else { (self.translate(lhs)?, self.translate(rhs)?) };
@@ -2673,12 +2676,10 @@ impl Context<'_> {
                     let truth = self.translate(a)?.truth()?;
                     items.push(bind(&mut self.lets, truth));
                 }
-                if items.is_empty() {
-                    return Err(format!("{name} without arguments"));
-                }
                 // An error in any argument is the result.
-                let error = items.iter().cloned().map(|e| e.is_null()).reduce(|a, b| a.or(b)).unwrap();
-                let all = items.into_iter().reduce(if name == "AND" { |a: Expr, b: Expr| a.and(b) } else { |a: Expr, b: Expr| a.or(b) }).unwrap();
+                let error = items.iter().cloned().map(|e| e.is_null()).reduce(|a, b| a.or(b));
+                let all = items.into_iter().reduce(if name == "AND" { |a: Expr, b: Expr| a.and(b) } else { |a: Expr, b: Expr| a.or(b) });
+                let (Some(error), Some(all)) = (error, all) else { return Err(format!("{name} without arguments")) };
                 T::Bool(when(error).then(null_bool()).otherwise(all))
             }
             "NOT" => {
@@ -2712,7 +2713,8 @@ impl Context<'_> {
                         None => piece,
                     });
                 }
-                T::Text(joined.unwrap())
+                let Some(joined) = joined else { return Err("CONCATENATE without arguments".into()) };
+                T::Text(joined)
             }
             "LEN" => {
                 arity(1, 1)?;
@@ -2826,9 +2828,9 @@ fn divide(lets: &mut Lets, a: Expr, b: Expr) -> Expr {
 
 /// Excel and LibreOffice take a sum or difference as exactly 0 when it is vanishingly
 /// small against its terms (the rounding noise of binary arithmetic).
-fn near_zero(result: Expr, sizes: Vec<Expr>) -> Expr {
-    let scale = max_horizontal(sizes).expect("at least two terms");
-    when(result.clone().abs().lt(scale * lit(3.6e-15))).then(lit(0.0)).otherwise(result)
+fn near_zero(result: Expr, sizes: Vec<Expr>) -> Result<Expr, String> {
+    let scale = max_horizontal(sizes).map_err(|e| e.to_string())?;
+    Ok(when(result.clone().abs().lt(scale * lit(3.6e-15))).then(lit(0.0)).otherwise(result))
 }
 
 /// A run translated into Polars expressions over a frame with one row per sheet row.

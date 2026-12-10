@@ -77,8 +77,7 @@ pub fn col_name(mut n: u32) -> String {
         out.push(b'A' + (n % 26) as u8);
         n /= 26;
     }
-    out.reverse();
-    String::from_utf8(out).unwrap()
+    out.into_iter().rev().map(char::from).collect()
 }
 
 pub const MAX_ROW: u32 = 1_048_576;

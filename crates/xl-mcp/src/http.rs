@@ -212,7 +212,7 @@ pub fn handle(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn F
         Ok(who) => who,
         Err(reply) => return reply,
     };
-    let workspace = cfg.workspace.clone().expect("the HTTP transport has a workspace");
+    let Some(workspace) = cfg.workspace.clone() else { return Reply::text(500, "the HTTP transport has no workspace") };
     let url = url.split('?').next().unwrap_or("");
     let parts: Vec<String> = url.trim_matches('/').split('/').map(decode).collect();
     let text_body = || String::from_utf8_lossy(body).into_owned();
@@ -348,7 +348,9 @@ pub(crate) fn serve(cfg: &Config, addr: &str, token: &str) -> Result<(), String>
                         if let Err(reply) = admit(cfg, token, request.method().as_str(), request.url(), &said) {
                             let mut response = Response::from_data(reply.body).with_status_code(reply.status);
                             for (k, v) in &reply.headers {
-                                response.add_header(Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("a valid header"));
+                                if let Ok(h) = Header::from_bytes(k.as_bytes(), v.as_bytes()) {
+                                    response.add_header(h);
+                                }
                             }
                             let _ = request.respond(response);
                             continue;
@@ -359,8 +361,11 @@ pub(crate) fn serve(cfg: &Config, addr: &str, token: &str) -> Result<(), String>
                     let said = |name: &str| request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());
                     let reply = handle(cfg, token, request.method().as_str(), request.url(), &said, &body);
                     let mut response = Response::from_data(reply.body).with_status_code(reply.status);
+                    // (A header that is not valid is left out.)
                     for (k, v) in &reply.headers {
-                        response.add_header(Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("a valid header"));
+                        if let Ok(h) = Header::from_bytes(k.as_bytes(), v.as_bytes()) {
+                            response.add_header(h);
+                        }
                     }
                     let _ = request.respond(response);
                 }

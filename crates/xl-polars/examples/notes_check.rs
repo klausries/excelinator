@@ -6,6 +6,7 @@
 //! are calculated again from their notes alone (`store::recalculate`). The reference is
 //! the workbook with the same data, calculated by the engine. Counted in cells: what the
 //! notes calculated and whether it is the same, and what they left as it was, by reason.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use xl_cells::Workbook;

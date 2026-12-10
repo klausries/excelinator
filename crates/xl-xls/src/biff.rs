@@ -185,7 +185,7 @@ fn u32_at(b: &[u8], at: usize) -> Result<u32> {
 }
 
 fn f64_at(b: &[u8], at: usize) -> Result<f64> {
-    b.get(at..at + 8).map(|s| f64::from_le_bytes(s.try_into().unwrap())).ok_or_else(|| invalid("record too short"))
+    b.get(at..at + 8).and_then(|s| <[u8; 8]>::try_from(s).ok()).map(f64::from_le_bytes).ok_or_else(|| invalid("record too short"))
 }
 
 /// The path of an external workbook (`VirtualPath`, MS-XLS 2.5.277): encoded with
@@ -641,7 +641,7 @@ fn globals(stream: &[u8]) -> Result<Globals> {
                             0x01 => {
                                 let mut b = Vec::with_capacity(8);
                                 c.bytes(8, &mut b)?;
-                                xl_cells::Value::Number(f64::from_le_bytes(b.try_into().unwrap()))
+                                xl_cells::Value::Number(f64_at(&b, 0)?)
                             }
                             0x02 => xl_cells::Value::Text(c.string16()?),
                             0x04 => {
@@ -794,6 +794,7 @@ struct CalcSettings {
 impl CalcSettings {
     /// As the `<calcPr>` of an .xlsx, with only what differs from its defaults (automatic,
     /// no iteration, 100 iterations, 0.001); `None` if nothing does.
+    #[allow(clippy::float_cmp, reason = "the default 0.001 is left out only when the stored delta is exactly that value, as Excel writes it")]
     fn xml(&self, full_precision: bool) -> Option<String> {
         let mut attrs = String::new();
         match self.mode {
@@ -917,7 +918,7 @@ fn read_sheet(
             }
             0x0006 => {
                 let (row, col, xf) = (u16_at(&d, 0)? as u32, u16_at(&d, 2)? as u32, u16_at(&d, 4)?);
-                let val = d.get(6..14).ok_or_else(|| invalid("formula too short"))?;
+                let val: [u8; 8] = d.get(6..14).and_then(|s| s.try_into().ok()).ok_or_else(|| invalid("formula too short"))?;
                 let cce = u16_at(&d, 20)? as usize;
                 let rgce = d.get(22..22 + cce).ok_or_else(|| invalid("formula cut off"))?.to_vec();
                 let rgcb = d[22 + cce..].to_vec();
@@ -930,7 +931,7 @@ fn read_sheet(
                         _ => (Kind::Blank, 0.0, None),
                     }
                 } else {
-                    (Kind::Number, f64::from_le_bytes(val.try_into().unwrap()), None)
+                    (Kind::Number, f64::from_le_bytes(val), None)
                 };
                 push!(row, col, xf, kind, num, text);
                 let cell = wb.cells.len() - 1;
@@ -1078,6 +1079,7 @@ fn read_sheet(
 }
 
 #[cfg(test)]
+#[allow(clippy::float_cmp, reason = "the RK numbers are exact")]
 mod tests {
     use super::*;
 

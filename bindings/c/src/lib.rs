@@ -5,6 +5,10 @@
 //! with its `*_free` function. Column pointers of a table stay valid until the table
 //! is freed.
 
+// (The C ABI itself: every function is exported by name and works with the pointers C
+// hands over. What each needs of them says its `# Safety`.)
+#![allow(unsafe_code, reason = "a C interface: exported functions on raw pointers")]
+
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use xl_compat::{Font, Formula, Label, Table, Value, Workbook, XFStyle};
 
@@ -220,6 +224,9 @@ pub unsafe extern "C" fn xl_table_len(t: *const XlTable) -> usize {
     (*t).t.len()
 }
 
+/// Whether the dates count from 1904.
+/// # Safety
+/// `t` must be a live table.
 #[no_mangle]
 pub unsafe extern "C" fn xl_table_date1904(t: *const XlTable) -> bool {
     (*t).t.date1904
@@ -227,6 +234,9 @@ pub unsafe extern "C" fn xl_table_date1904(t: *const XlTable) -> bool {
 
 macro_rules! column {
     ($name:ident, $field:ident, $ty:ty) => {
+        /// The column of that name: one value per cell, valid until the table is freed.
+        /// # Safety
+        /// `t` must be a live table.
         #[no_mangle]
         pub unsafe extern "C" fn $name(t: *const XlTable) -> *const $ty {
             (*t).t.$field.as_ptr()
@@ -246,12 +256,17 @@ column!(xl_table_text_data, text_data, u8);
 column!(xl_table_formula_offsets, formula_offsets, u32);
 column!(xl_table_formula_data, formula_data, u8);
 
+/// Number of sheets.
+/// # Safety
+/// `t` must be a live table.
 #[no_mangle]
 pub unsafe extern "C" fn xl_table_sheet_count(t: *const XlTable) -> usize {
     (*t).t.sheet_names.len()
 }
 
 /// Name of sheet `i` (UTF-8, not terminated); its length goes to `*len`.
+/// # Safety
+/// `t` must be a live table, `len` must point to writable memory for a `usize`.
 #[no_mangle]
 pub unsafe extern "C" fn xl_table_sheet_name(t: *const XlTable, i: usize, len: *mut usize) -> *const u8 {
     match (&(*t).t.sheet_names).get(i) {
@@ -266,12 +281,17 @@ pub unsafe extern "C" fn xl_table_sheet_name(t: *const XlTable, i: usize, len: *
     }
 }
 
+/// Number of number formats.
+/// # Safety
+/// `t` must be a live table.
 #[no_mangle]
 pub unsafe extern "C" fn xl_table_num_format_count(t: *const XlTable) -> usize {
     (*t).t.num_format.len()
 }
 
 /// Number format `i` (the `style` column indexes these); its length goes to `*len`.
+/// # Safety
+/// `t` must be a live table, `len` must point to writable memory for a `usize`.
 #[no_mangle]
 pub unsafe extern "C" fn xl_table_num_format(t: *const XlTable, i: usize, len: *mut usize) -> *const u8 {
     match (&(*t).t.num_format).get(i) {

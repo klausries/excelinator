@@ -25,3 +25,6 @@ zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
 # Without it (bindings/wasm) the host gives both.
 default = ["native"]
 native = ["dep:tiny_http", "dep:xl-polars"]
+
+[lints]
+workspace = true

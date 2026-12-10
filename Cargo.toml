@@ -2,8 +2,25 @@
 resolver = "2"
 members = ["crates/*", "bindings/python", "bindings/python-engine", "bindings/js", "bindings/c", "bindings/wasm"]
 default-members = ["crates/*"]
-# The desktop app builds its Rust part itself (app/desktop/rust, through Flutter).
-exclude = ["app"]
+# The desktop app builds its Rust part itself (app/desktop/rust, through Flutter);
+# backend-rust is a project of its own, with its own lints.
+exclude = ["app", "backend-rust"]
+
+# The lints every crate takes (`[lints] workspace = true`): no panic paths outside tests
+# (clippy.toml allows them in tests), unsafe only where an item says why (C, WebAssembly,
+# Arrow, system calls), and each unsafe block with its SAFETY. `just lint-crates` checks.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+float_cmp = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
 
 [workspace.package]
 edition = "2021"

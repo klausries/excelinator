@@ -1,4 +1,5 @@
 //! The layers of a cell's look, each with what Excel's model says it must give.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use xl_cells::{CondFormat, CondRule, NamedStyle, Row, Column, Sheet, Style, Value, Workbook};
 use xl_look::color::tinted;

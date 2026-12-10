@@ -1,5 +1,6 @@
 //! Gate: the cell reader agrees with calamine on every corpus file, except for
 //! documented calamine deviations, and read → write → read is the identity.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use std::path::Path;
 use xl_golden::{cells::compare, corpus_files, guarded, OOXML_EXT};

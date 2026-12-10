@@ -16,6 +16,7 @@
 //!
 //! The server is started with `XL_PROFILE=1`; its lines on stderr (the steps inside a
 //! run) are printed as they come.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use serde_json::{json, Value as J};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};

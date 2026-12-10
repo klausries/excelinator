@@ -149,7 +149,7 @@ class CustomPropertyList:
             kind = child.tag.rsplit("}", 1)[-1] if child is not None else None
             typ = _BY_KIND.get(kind)
             if typ is None:
-                warnings.warn("Unknown type for {0}".format(name))
+                warnings.warn("Unknown type for {0}".format(name), stacklevel=2)
                 continue
             text = child.text
             value = _parse_date(text or "") if typ is DateTimeProperty else text

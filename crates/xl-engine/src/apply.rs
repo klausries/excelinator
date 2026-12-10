@@ -366,6 +366,7 @@ fn cell_text(wb: &Workbook, i: Option<usize>) -> Option<String> {
 }
 
 /// Two numbers are the same to the 12 digits a calculation can be trusted for.
+#[allow(clippy::float_cmp, reason = "equal numbers, infinities among them, are the same")]
 fn close(a: f64, b: f64) -> bool {
     a == b || (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1e-300) || (a - b).abs() < 1e-12
 }
@@ -405,7 +406,7 @@ pub fn verify_in(wb: &Workbook, at: &crate::frame::CellIndex, region: &Region, d
                 (Some((Kind::Bool, n, _)), Put::Bool(b)) => (n != 0.0) == *b,
                 (Some((Kind::Text, _, Some(t))), Put::Text(v)) => t == v,
                 // A column of mixed kinds is text in a frame.
-                (Some((Kind::Number | Kind::Bool, _, _)), Put::Text(v)) => crate::frame::frame_in(wb, at, Area { sheet: s, first_row: rows[0], first_col: col, last_row: *rows.last().unwrap(), last_col: col }, false)
+                (Some((Kind::Number | Kind::Bool, _, _)), Put::Text(v)) => crate::frame::frame_in(wb, at, Area { sheet: s, first_row: rows[0], first_col: col, last_row: *rows.last().unwrap_or(r), last_col: col }, false)
                     .ok()
                     .and_then(|f| f.columns.first().and_then(|x| match &x.data { Data::String(t) => t.get(k).and_then(|t| t.as_deref()).map(|t| t == v), _ => None }))
                     .unwrap_or(false),

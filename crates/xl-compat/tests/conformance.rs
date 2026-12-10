@@ -4,6 +4,7 @@
 //! hashes of the file and of the table with tests/conformance/expected.txt. The
 //! Python, JavaScript and Dart tests must arrive at the same hashes.
 //! Regenerate the expectations with XL_CONFORMANCE_WRITE=1.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use std::fmt::Write as _;
 use std::path::Path;

@@ -178,6 +178,7 @@ fn dispatch(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
     }
 }
 
+#[allow(unsafe_code, reason = "exported to the host, which hands over raw memory")]
 #[no_mangle]
 pub extern "C" fn xl_alloc(len: u32) -> *mut u8 {
     let mut v = Vec::<u8>::with_capacity(len as usize);
@@ -188,6 +189,7 @@ pub extern "C" fn xl_alloc(len: u32) -> *mut u8 {
 
 /// # Safety
 /// `ptr` and `len` must be those of `xl_alloc` or of an answer of `xl_call`.
+#[allow(unsafe_code, reason = "exported to the host, which hands over raw memory")]
 #[no_mangle]
 pub unsafe extern "C" fn xl_free(ptr: *mut u8, len: u32) {
     drop(Vec::from_raw_parts(ptr, 0, len as usize));
@@ -195,6 +197,7 @@ pub unsafe extern "C" fn xl_free(ptr: *mut u8, len: u32) {
 
 /// # Safety
 /// `ptr` and `len` must be a message written into memory from `xl_alloc(len)`.
+#[allow(unsafe_code, reason = "exported to the host, which hands over raw memory")]
 #[no_mangle]
 pub unsafe extern "C" fn xl_call(ptr: *mut u8, len: u32) -> u64 {
     let input = Vec::from_raw_parts(ptr, len as usize, len as usize);

@@ -249,7 +249,7 @@ pub(super) fn cyclic(edges: &HashMap<usize, Vec<usize>>) -> Vec<usize> {
                 if low[&v] == index[&v] {
                     let mut group = Vec::new();
                     loop {
-                        let w = stack.pop().unwrap();
+                        let Some(w) = stack.pop() else { break };
                         on_stack.remove(&w);
                         group.push(w);
                         if w == v {

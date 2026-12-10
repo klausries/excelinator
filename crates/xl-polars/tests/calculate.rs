@@ -1,5 +1,6 @@
 //! `calculate` against values Excel and LibreOffice stored, and against hand-checked
 //! changes of inputs.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use std::path::Path;
 use xl_cells::{Sheet, Value, Workbook};

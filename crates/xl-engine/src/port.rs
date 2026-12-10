@@ -263,8 +263,9 @@ fn write_once(b: &dyn Backend, dir: &Path, dest: &Path, accuracy: Accuracy, engi
         let inputs = Frame::new(full.height, full.columns.iter().filter(|c| !calculated.contains(&c.name.as_str())).cloned().collect())?;
         let file = file_name(&r.name);
         for (folder, frame) in [("expected", &full), ("data", &inputs)] {
-            let path = dest.join(folder).join(&file);
-            fs::create_dir_all(path.parent().unwrap()).map_err(|e| format!("cannot make {}: {e}", dest.join(folder).display()))?;
+            let dir = dest.join(folder);
+            let path = dir.join(&file);
+            fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
             b.write_parquet(&path, frame, None)?;
             files.push(format!("{folder}/{file}"));
         }

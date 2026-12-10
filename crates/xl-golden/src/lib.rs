@@ -62,7 +62,9 @@ pub fn corpus_files(root: &Path) -> Vec<CorpusFile> {
             if !matches!(ext.as_str(), "xlsx" | "xlsm" | "xltx" | "xltm" | "xls" | "xlsb" | "ods") {
                 continue;
             }
-            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            // The walk starts below the root, so the prefix is always there.
+            let Ok(rel) = path.strip_prefix(root) else { continue };
+            let rel = rel.to_string_lossy().replace('\\', "/");
             out.push(CorpusFile { source: s.name, license: s.license, path, rel, ext });
         }
     }

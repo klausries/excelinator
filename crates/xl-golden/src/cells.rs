@@ -27,6 +27,7 @@ pub struct CellStats {
     pub examples: Vec<String>,
 }
 
+#[allow(clippy::float_cmp, reason = "the golden comparison with calamine is exact by design; a tolerance would hide reader differences")]
 fn same(ours: &Value, theirs: &Data) -> bool {
     match (ours, theirs) {
         (Value::Number(a), Data::Float(b)) => a.to_bits() == b.to_bits() || a == b,
@@ -278,20 +279,12 @@ pub fn update_check(bytes: &[u8]) -> Result<&'static str, String> {
     let mut expect = Workbook { cells: Default::default(), ..changed.clone() };
     for i in changed.cells.sorted_unique() {
         let c = &changed.cells;
-        expect.cells.push_raw(c.sheet[i], c.row[i], c.col[i], c.kind[i], c.num[i], c.text[i].clone(), c.formula[i].clone(), c.style[i]);
-        *expect.cells.float_text.last_mut().unwrap() = c.float_text[i];
-        *expect.cells.array_ref.last_mut().unwrap() = c.array_ref[i].clone();
-        *expect.cells.rich.last_mut().unwrap() = c.rich[i].clone();
-        *expect.cells.iso.last_mut().unwrap() = c.iso[i];
+        copy_cell(&mut expect.cells, c, i);
     }
     let mut got = Workbook { cells: Default::default(), ..back.clone() };
     for i in back.cells.sorted_unique() {
         let c = &back.cells;
-        got.cells.push_raw(c.sheet[i], c.row[i], c.col[i], c.kind[i], c.num[i], c.text[i].clone(), c.formula[i].clone(), c.style[i]);
-        *got.cells.float_text.last_mut().unwrap() = c.float_text[i];
-        *got.cells.array_ref.last_mut().unwrap() = c.array_ref[i].clone();
-        *got.cells.rich.last_mut().unwrap() = c.rich[i].clone();
-        *got.cells.iso.last_mut().unwrap() = c.iso[i];
+        copy_cell(&mut got.cells, c, i);
     }
     if got.cells != expect.cells {
         let n = (0..got.cells.len().min(expect.cells.len())).find(|&i| got.cells.value(i) != expect.cells.value(i) || got.cells.row[i] != expect.cells.row[i] || got.cells.formula[i] != expect.cells.formula[i] || got.cells.style[i] != expect.cells.style[i]);
@@ -322,6 +315,18 @@ pub fn update_check(bytes: &[u8]) -> Result<&'static str, String> {
     Ok("patched")
 }
 
+/// Append cell `i` of `from` to `to`, with all its columns.
+fn copy_cell(to: &mut xl_cells::Cells, from: &xl_cells::Cells, i: usize) {
+    to.push_raw(from.sheet[i], from.row[i], from.col[i], from.kind[i], from.num[i], from.text[i].clone(), from.formula[i].clone(), from.style[i]);
+    // push_raw has just added an entry to every column.
+    if let (Some(f), Some(a), Some(r), Some(d)) = (to.float_text.last_mut(), to.array_ref.last_mut(), to.rich.last_mut(), to.iso.last_mut()) {
+        *f = from.float_text[i];
+        *a = from.array_ref[i].clone();
+        *r = from.rich[i].clone();
+        *d = from.iso[i];
+    }
+}
+
 /// Check structural changes when saving onto the original: the first sheet is
 /// renamed, a sheet is added, and (if there are several) the last sheet is removed.
 /// The remaining sheets must keep their cells and their parts byte for byte.
@@ -339,11 +344,7 @@ pub fn structure_check(bytes: &[u8]) -> Result<&'static str, String> {
         let c = &wb.cells;
         let mut cells = xl_cells::Cells::default();
         for i in keep {
-            cells.push_raw(c.sheet[i], c.row[i], c.col[i], c.kind[i], c.num[i], c.text[i].clone(), c.formula[i].clone(), c.style[i]);
-            *cells.float_text.last_mut().unwrap() = c.float_text[i];
-            *cells.array_ref.last_mut().unwrap() = c.array_ref[i].clone();
-            *cells.rich.last_mut().unwrap() = c.rich[i].clone();
-            *cells.iso.last_mut().unwrap() = c.iso[i];
+            copy_cell(&mut cells, c, i);
         }
         changed.cells = cells;
     }

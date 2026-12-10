@@ -11,7 +11,6 @@ sheet as stored, lets Excel calculate, reads them again, and counts the cells wh
 Excel changed. Writes measure/excel_export.tsv. Excel is left as it was found: only the
 file made here is opened, and closed again without saving.
 """
-import os
 import subprocess
 import sys
 import tempfile

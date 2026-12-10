@@ -1,6 +1,7 @@
 //! Gate for the formula parser: every formula in the corpus parses and prints back
 //! identically. Known non-formulas (binary garbage, `#NAME!` placeholders written by
 //! broken producers) may be rejected, but never mis-printed.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 
 use calamine::Reader;
 use std::path::Path;

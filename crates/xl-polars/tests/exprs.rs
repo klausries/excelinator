@@ -1,4 +1,5 @@
 //! Polars expressions as Python writes them, read and worked out by the Polars built in.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use polars::prelude::*;
 use std::path::PathBuf;
 use xl_engine::store::Backend;

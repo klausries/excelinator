@@ -1,5 +1,6 @@
 //! A table gets more or fewer rows, and the sheet stays built as it was: what lies below
 //! moves, what reads the table follows, and going back gives the workbook there was.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use std::fs;
 use xl_cells::{Sheet, Value, Workbook};
 use xl_engine::data::Frame;

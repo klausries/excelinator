@@ -2,6 +2,7 @@
 //! STEP-th .xls/.xlsx/.xlsm under DIR: the regions found, how the calculated columns and
 //! cells are written in the Polars program (and why not, where the engine has to), and
 //! whether the regions' own frames go back into the workbook without changing a cell.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use xl_polars::codegen::{polars_program, Accuracy};

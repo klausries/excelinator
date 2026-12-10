@@ -4,6 +4,7 @@
 //! `diff`: a change of the engine that should not change behaviour must give the same file.
 //! The formula values are removed first, as in the golden tests; cells on circular
 //! references keep theirs (1 % off). Also the lift report and the generated program.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use xl_cells::Workbook;

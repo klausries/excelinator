@@ -6,6 +6,7 @@
 //! fixed cells baked into the expressions (`baked`) and as inputs (`param`). What the
 //! changed workbook has is the reference. Where a translation's assumptions are violated
 //! by the change (a value it was shaped by changed) a difference is expected.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use std::path::{Path, PathBuf};
 use xl_cells::{Kind, Workbook};
 use xl_polars::builtin::PolarsExecutor;

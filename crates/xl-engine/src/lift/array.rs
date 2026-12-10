@@ -316,6 +316,7 @@ impl Context<'_> {
                         return Err("#NUM!");
                     }
                     // Serial 0 is 0 January 1900, serial 60 the 29 February 1900 that never was.
+                    #[allow(clippy::float_cmp, reason = "the serial is a whole number, these two days are exact")]
                     let ymd = if s == 0.0 {
                         (1900, 1, 0)
                     } else if s == 60.0 {

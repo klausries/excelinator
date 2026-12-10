@@ -1238,6 +1238,7 @@ fn as_before(mut entry: J, old: &J) -> J {
 }
 
 /// Whether two columns hold the same: numbers but for what two ways of calculating differ by.
+#[allow(clippy::float_cmp, reason = "equal numbers, infinities among them, are the same")]
 fn same(a: &Data, b: &Data) -> bool {
     let number = |d: &Data, k: usize| match d {
         Data::Float64(v) => v[k],
@@ -1515,7 +1516,8 @@ pub fn from_pasted(text: &str) -> Result<Frame, String> {
 /// not, the first line the names of the columns or a row like the others.
 fn from_text(text: &str, by: char, comma: bool, named: bool) -> Result<Frame, String> {
     // The records: values between separators, quoted ones as they are.
-    let mut records: Vec<Vec<String>> = vec![Vec::new()];
+    let mut records: Vec<Vec<String>> = Vec::new();
+    let mut record: Vec<String> = Vec::new();
     let (mut value, mut quoted, mut was_quoted) = (String::new(), false, false);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -1530,13 +1532,13 @@ fn from_text(text: &str, by: char, comma: bool, named: bool) -> Result<Frame, St
                 was_quoted = true;
             }
             c if c == by && !quoted => {
-                records.last_mut().expect("a record").push(std::mem::take(&mut value));
+                record.push(std::mem::take(&mut value));
                 was_quoted = false;
             }
             '\r' if !quoted => {}
             '\n' if !quoted => {
-                records.last_mut().expect("a record").push(std::mem::take(&mut value));
-                records.push(Vec::new());
+                record.push(std::mem::take(&mut value));
+                records.push(std::mem::take(&mut record));
                 was_quoted = false;
             }
             c => value.push(c),
@@ -1545,9 +1547,10 @@ fn from_text(text: &str, by: char, comma: bool, named: bool) -> Result<Frame, St
     if quoted {
         return Err("a value in quotes does not end".into());
     }
-    if !value.is_empty() || !records.last().is_some_and(Vec::is_empty) {
-        records.last_mut().expect("a record").push(value);
+    if !value.is_empty() || !record.is_empty() {
+        record.push(value);
     }
+    records.push(record);
     records.retain(|r| !(r.is_empty() || r.len() == 1 && r[0].is_empty()));
     let mut rows = records.into_iter().peekable();
     let head = match named {

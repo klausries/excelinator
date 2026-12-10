@@ -1,5 +1,6 @@
 //! This executor against Polars, the measure: the workbooks of the corpus calculated by
 //! both must come out the same, cell by cell.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a test: a failed unwrap is how it fails")]
 use std::path::{Path, PathBuf};
 use xl_cells::Workbook;
 use xl_engine::lift::calculate_with;
