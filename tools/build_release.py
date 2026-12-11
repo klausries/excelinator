@@ -39,7 +39,7 @@ DOWNLOADS = ROOT / "target" / "downloads"
 PYTHON = "3.13.17"
 UV = "0.13.9"
 # What the folders hold beside xlcells: (package, version), as the tests ran with them.
-WHEELS = [("polars", "2.1.0"), ("polars-runtime-32", "2.1.0"), ("wasmtime", "51.0.0")]
+WHEELS = [("polars", "2.2.0"), ("polars-runtime-32", "2.2.0"), ("wasmtime", "51.0.0")]
 ARCHES = {
     # name: (wheel platform tag, python.org suffix, uv target)
     "x64": ("win_amd64", "amd64", "x86_64-pc-windows-msvc"),

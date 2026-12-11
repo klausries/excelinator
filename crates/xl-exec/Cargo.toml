@@ -1,7 +1,8 @@
 [package]
 name = "xl-exec"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The engine of xl-engine without Polars: its formula expressions run by a small executor of its own, for where there is no Polars (a browser)"
 

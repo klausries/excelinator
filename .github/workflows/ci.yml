@@ -3,7 +3,8 @@
 # large workbook T4, the desktop app) is listed in tools/measure.sh and tools/test_all.sh.
 #
 # rust     all Rust tests (with tests/m365: the engine against what Excel stored, T2b)
-# python   the package as it is released (its engine as WebAssembly), all Python tests
+# python   the package as it is released (its engine as WebAssembly), all Python tests, on
+#          the smallest and the largest Python it supports
 # app      the app's core against the real server, the page in Chrome, and that the page
 #          kept in the repository is the page of its sources
 # web      the module the page runs on without a server, built, and its tests; the page
@@ -23,12 +24,19 @@ jobs:
         with:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
+      - name: the workspace lints (no panic paths, unsafe only where said why), also for WebAssembly
+        run: |
+          cargo clippy --workspace --all-targets
+          cargo clippy -p xl-wasm --target wasm32-wasip1 --all-targets
       - run: cargo test --profile quick
       - run: cargo test --profile quick -p xl-wasm
       - run: cargo test --profile quick -p xl-arrow --features ipc
 
   python:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -39,7 +47,7 @@ jobs:
       - run: uv run --no-project python tools/build_release.py --only wheel
       - name: the wheel in an environment of its own, with what the tests use
         run: |
-          uv venv /tmp/check --python 3.12
+          uv venv /tmp/check --python ${{ matrix.python }}
           uv pip install --python /tmp/check dist/*.whl pytest hypothesis openpyxl xlsxwriter python-calamine fastexcel xlrd xlwt lxml pillow pyarrow numpy
       - run: /tmp/check/bin/python -m pytest bindings/python/tests -q -p no:cacheprovider
       - run: /tmp/check/bin/python tools/smoke_release.py --mcp /tmp/check/bin/xlcells-mcp
@@ -52,7 +60,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: 3.14.0-315.3.beta
+          sdk: 3.14.2
       - name: the page kept in the repository is the page of its sources
         run: |
           test "$(sh tools/page_source.sh)" = "$(cat crates/xl-mcp/web/source.sha)" || { echo "crates/xl-mcp/web is older than app/core and app/web: run tools/build_app.sh"; exit 1; }
@@ -79,7 +87,7 @@ jobs:
           workspaces: bindings/web
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: 3.14.0-315.3.beta
+          sdk: 3.14.2
       - run: dart pub global activate jaspr_cli
       - name: wasi-sdk (C of the module, zstd, needs the headers of WebAssembly)
         run: |

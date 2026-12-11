@@ -5,7 +5,7 @@
 | Datei | Inhalt | Für wen |
 |---|---|---|
 | `xlcells-VERSION-py3-none-any.whl` | das Python-Paket; sein Rechenkern ist ein WebAssembly-Modul (`xlcells/_wasm/xlcells.wasm`, aus `bindings/wasm`), läuft auf jedem Prozessor mit Python ≥ 3.11, Polars und `wasmtime` | alle mit Python (`uv tool install` / `uv pip install`) |
-| `excelinator-VERSION-windows-x64.zip`, `…-arm64.zip` | ein Ordner zum Entpacken: eingebettetes Python 3.13.17, das Paket mit Polars 2.1.0 und wasmtime 51.0.0 entpackt, uv 0.13.9, `.cmd`-Dateien | Windows-Rechner, auch stark gesicherte: keine Installation, keine Administratorrechte, nichts zu bauen, kein Netz |
+| `excelinator-VERSION-windows-x64.zip`, `…-arm64.zip` | ein Ordner zum Entpacken: eingebettetes Python 3.13.17, das Paket mit Polars 2.2.0 und wasmtime 51.0.0 entpackt, uv 0.13.9, `.cmd`-Dateien | Windows-Rechner, auch stark gesicherte: keine Installation, keine Administratorrechte, nichts zu bauen, kein Netz |
 | `excelinator-VERSION-site.zip` | die App ohne Server: Seite, `engine.js` und das WebAssembly-Modul mit Polars darin (`tools/build_site.sh`); jeder Dateiserver zeigt sie, die Daten bleiben im Browser | wer die App im Browser nutzt oder selbst hostet |
 | `excel-port-skill.zip` | die Anleitung für Agenten zur Portierung (`skills/excel-port`) als Skill für Claude | wer mit Claude portiert |
 | `excel-bridge-skill.zip` | die Brücke (`skills/excel-bridge`): `SKILL.md` und `xl.py` (nur Python-Standardbibliothek). Sie holt `excelinator-VERSION-site.zip` aus demselben Release, zeigt die Seite im Browser des Nutzers und reicht die Aufrufe eines Agenten an sie weiter | Agenten auf dem Rechner des Nutzers, ohne etwas zu installieren |

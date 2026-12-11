@@ -1,7 +1,8 @@
 [package]
 name = "xl-opc"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 quick-xml = "0.42.0"

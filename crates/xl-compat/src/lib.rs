@@ -492,7 +492,7 @@ impl Table {
 }
 
 /// Largest text buffer a [`Table`] can address.
-const MAX_TEXT: usize = u32::MAX as usize;
+const MAX_TEXT: u64 = u32::MAX as u64;
 
 /// Read a workbook into a [`Table`].
 pub fn read_table(bytes: Vec<u8>) -> Result<Table> {
@@ -553,7 +553,8 @@ pub fn read_table(bytes: Vec<u8>) -> Result<Table> {
     // the file holds (POI's poc-shared-strings.xlsx: 12,000 cells x 1 MB). Refuse before allocating.
     let text_len: usize = c.text.iter().map(|s| s.as_deref().map_or(0, str::len)).sum();
     let formula_len: usize = c.formula.iter().map(|s| s.as_deref().map_or(0, str::len)).sum();
-    if text_len > MAX_TEXT || formula_len > MAX_TEXT {
+    // As u64: on 32-bit targets (WebAssembly) a usize cannot exceed the limit at all.
+    if text_len as u64 > MAX_TEXT || formula_len as u64 > MAX_TEXT {
         return Err(Error::Invalid("the workbook's text does not fit into 4 GiB".into()));
     }
     t.text_data.reserve_exact(text_len);

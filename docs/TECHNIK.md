@@ -88,9 +88,9 @@ Drei Python-Pakete, getrennt installierbar:
 
 | Paket | Inhalt | Wheel | Polars | Python |
 | --- | --- | --- | --- | --- |
-| `xlcells` | Lesen und Schreiben, die Fassaden | 1,4 MB | keines | ab 3.9 |
+| `xlcells` | Lesen und Schreiben, die Fassaden | 1,4 MB | keines | ab 3.11 |
 | `xlcells-engine` | Rechenkern, DataFrames, Regionen, Speicher, Aussehen | 4,0 MB | das der Umgebung (`polars>=2,<3`, wird mitinstalliert) | ab 3.11 |
-| `xlcells-engine-bundled` | dasselbe mit eingebautem Polars 0.55.2 | 21,5 MB | eigenes, zusätzlich | ab 3.9 |
+| `xlcells-engine-bundled` | dasselbe mit eingebautem Polars 0.55.2 | 21,5 MB | eigenes, zusätzlich | ab 3.11 |
 
 Ohne Rechenkern arbeitet alles außer `wb.calculate()`, `ws.to_polars()`, `wb.regions`, `wb.to_store()`, `cell.look` und
 `xlcells.polars.read_excel`; diese nennen dann das fehlende Paket. Sind beide Rechenkerne installiert, nimmt `xlcells`
@@ -303,6 +303,10 @@ Gemessen (`cargo run --release -p xl-polars --example baseline` schreibt jeden b
 | Zahlen, die sich in den letzten Bits unterscheiden | 5.489; größter relativer Unterschied 3,2e-14 |
 | nur von einem der beiden berechnet, oder anderer Art | 0 |
 | Rechenzeit | gut doppelt so lang wie eingebaut (ein Übergang nach Python je Formelgruppe und Runde) |
+
+Nachgemessen mit Polars 2.2.0 (2026-12-11, dieselben Mappen): 538.874 Formelzellen bitgleich (98,87 %), 6.173 nur in den
+letzten Bits verschieden, 3 Zellen, in denen eine Differenz fast gleicher Zahlen bei dem einen genau 0 ergibt und bei dem
+anderen einen Rest um 1e-11; nichts nur von einer Seite berechnet, keine andere Art.
 
 Die Unterschiede kommen vom Teilen: Polars 2.1 teilt, 0.55.2 multipliziert eine Spalte mit dem Kehrwert einer Konstanten.
 Von den 397 Zellen in xlsx-Dateien, die sich jenseits der 15. Stelle unterscheiden, liegt das Polars der Umgebung bei

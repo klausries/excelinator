@@ -1,7 +1,8 @@
 [package]
 name = "xl-look"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The formatting an Excel cell shows: every attribute resolved through named styles, row and column formats, table styles and conditional formats, with where it came from"
 

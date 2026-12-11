@@ -44,7 +44,7 @@ fn wildcard_regex(pattern: &str) -> String {
 }
 
 /// A matcher for the patterns `wildcard_regex` makes: `^`, `$`, `.`, `.*` and escapes.
-fn regex_lite(pattern: &str) -> impl Fn(&str) -> bool {
+fn regex_lite(pattern: &str) -> impl Fn(&str) -> bool + use<> {
     // Tokens: Some(c) a literal character, None any one character; `star` marks `.*`.
     let mut tokens: Vec<(Option<char>, bool)> = Vec::new();
     let body = pattern.trim_start_matches("(?s)^").trim_end_matches('$');

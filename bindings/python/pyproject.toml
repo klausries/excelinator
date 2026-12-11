@@ -7,7 +7,7 @@ name = "xlcells"
 version = "0.1.0"
 description = "Read and write Excel workbooks as cell tables; includes a pyExcelerator-compatible API"
 license = { text = "MIT OR Apache-2.0" }
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 
 [tool.maturin]
 module-name = "xlcells._xlcells"

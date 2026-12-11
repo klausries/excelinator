@@ -1,7 +1,8 @@
 [package]
 name = "xl-wasm"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "xlcells as one WebAssembly module (wasm32-wasip1): reading and writing workbooks, the formula engine, stores, regions and the MCP server; its host (Python with wasmtime and Polars) runs the plans and reads and writes Parquet"
 publish = false

@@ -39,7 +39,37 @@ fn built_in() -> Box<dyn Backend> {
 
 #[cfg(not(feature = "native"))]
 fn built_in() -> Box<dyn Backend> {
-    panic!("xl-mcp without the feature `native` needs a backend: call set_backend first")
+    Box::new(Missing)
+}
+
+/// Without the feature `native` and before `set_backend`: every call says what is missing.
+#[cfg(not(feature = "native"))]
+struct Missing;
+
+#[cfg(not(feature = "native"))]
+const MISSING: &str = "xl-mcp without the feature `native` needs a backend: call set_backend first";
+
+#[cfg(not(feature = "native"))]
+impl xl_engine::ir::Executor for Missing {
+    fn run(&self, _plan: &std::sync::Arc<xl_engine::ir::Plan>, _input: &xl_engine::ir::Table) -> Result<xl_engine::ir::Table, String> {
+        Err(MISSING.into())
+    }
+}
+
+#[cfg(not(feature = "native"))]
+impl Backend for Missing {
+    fn executor(&self) -> &dyn xl_engine::ir::Executor {
+        self
+    }
+    fn write_parquet(&self, _path: &Path, _frame: &xl_engine::data::Frame, _note: Option<&str>) -> Result<(), String> {
+        Err(MISSING.into())
+    }
+    fn read_parquet(&self, _path: &Path) -> Result<xl_engine::data::Frame, String> {
+        Err(MISSING.into())
+    }
+    fn read_note(&self, _path: &Path) -> Result<Option<String>, String> {
+        Err(MISSING.into())
+    }
 }
 
 /// Runs the check of a port where Python can run it (see `xl_engine::port::Check`).

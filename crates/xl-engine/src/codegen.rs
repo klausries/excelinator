@@ -793,18 +793,18 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
     let mut idents = Idents(HashSet::new());
     let frames: Vec<String> = found.iter().map(|r| idents.take(&r.name)).collect();
     let at = (0..wb.cells.len()).map(|i| ((wb.cells.sheet[i], wb.cells.row[i], wb.cells.col[i]), i)).collect();
-    let mut gen = Gen { wb, regions: found, frames, scalars: HashMap::new(), cell_at: HashMap::new(), at, last_rows: crate::lift::last_rows_of(wb), calculated: HashSet::new(), uses_round: false, uses_numbers: false, ex };
+    let mut translator = Gen { wb, regions: found, frames, scalars: HashMap::new(), cell_at: HashMap::new(), at, last_rows: crate::lift::last_rows_of(wb), calculated: HashSet::new(), uses_round: false, uses_numbers: false, ex };
     for (k, r) in found.iter().enumerate() {
         for cell in &r.cells {
             let key = (k, cell.name.clone());
-            gen.scalars.insert(key.clone(), idents.take(&cell.name));
-            gen.cell_at.insert((r.area.sheet, cell.row, cell.col), key.clone());
+            translator.scalars.insert(key.clone(), idents.take(&cell.name));
+            translator.cell_at.insert((r.area.sheet, cell.row, cell.col), key.clone());
             if cell.formula.is_some() {
-                gen.calculated.insert(key);
+                translator.calculated.insert(key);
             }
         }
         for c in r.columns.iter().filter(|c| c.is_calculated()) {
-            gen.calculated.insert((k, c.name.clone()));
+            translator.calculated.insert((k, c.name.clone()));
         }
     }
     // Translate everything; the order comes from what reads what.
@@ -825,7 +825,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
                     let formula = c.formula.clone().unwrap_or_else(|| format!("(values; {} rows have a formula of their own)", c.exceptions.len()));
                     // Rows with a plain value are written as that value where the column has a formula.
                     let (values, own) = if c.formula.is_some() {
-                        let values: Vec<(u32, String)> = c.exceptions.iter().filter(|e| e.formula.is_none()).map(|e| (e.row, gen.literal(r.area.sheet, e.row, c.col))).collect();
+                        let values: Vec<(u32, String)> = c.exceptions.iter().filter(|e| e.formula.is_none()).map(|e| (e.row, translator.literal(r.area.sheet, e.row, c.col))).collect();
                         let own = c.exceptions.len() - values.len();
                         (values, own)
                     } else {
@@ -852,7 +852,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
                 match xl_formula::parse(&formula) {
                     Ok(e) => {
                         let mut ctx = Ctx { table, sheet: r.area.sheet, deps: &mut deps, pre: &mut pre, temp: &temp };
-                        gen.tr(&e, &mut ctx).and_then(|v| match (&v, table) {
+                        translator.tr(&e, &mut ctx).and_then(|v| match (&v, table) {
                             (Val::Cols(..), _) => Err("whole columns as a result".to_string()),
                             (Val::List(_), _) => Err("a range of cells as a result".to_string()),
                             (Val::Row(_), None) => Err("a value per row in a single cell".to_string()),
@@ -876,8 +876,8 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
             };
             let polars = polars.map(|v| (pre, v));
             let mut plan = None;
-            if polars.is_err() && !asked && exceptions == 0 && values.is_empty() && gen.ex.is_some() {
-                let p = gen.plan_step(k, &name);
+            if polars.is_err() && !asked && exceptions == 0 && values.is_empty() && translator.ex.is_some() {
+                let p = translator.plan_step(k, &name);
                 if let Ok(p) = &p {
                     deps = p.deps.clone();
                 }
@@ -916,18 +916,18 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
     let mut body = String::new();
     body.push_str(&format!("wb = xo.load_workbook({})\nregions = wb.regions\n\n# --- data: what is not calculated ---\n", py_str(file)));
     for (k, r) in found.iter().enumerate() {
-        let var = &gen.frames[k];
+        let var = &translator.frames[k];
         let sheet = &wb.sheets[r.area.sheet as usize].name;
         let calculated: Vec<String> = r.columns.iter().filter(|c| c.formula.is_some()).map(|c| py_str(&c.name)).collect();
         // strict=False: data without the calculated columns (a ported project's inputs) is fine too.
         let drop = if calculated.is_empty() { String::new() } else { format!(".drop({}, strict=False)", calculated.join(", ")) };
         body.push_str(&format!("{var} = regions[{}].to_polars(){drop}  # {} {sheet}!{}\n", py_str(&r.name), r.kind.as_str(), r.range()));
         for cell in r.cells.iter().filter(|c| c.formula.is_none()) {
-            body.push_str(&format!("{} = _value({var}[{}][0])\n", gen.scalars[&(k, cell.name.clone())], py_str(&cell.name)));
+            body.push_str(&format!("{} = _value({var}[{}][0])\n", translator.scalars[&(k, cell.name.clone())], py_str(&cell.name)));
             uses_value = true;
         }
     }
-    let inputs: Vec<String> = found.iter().enumerate().map(|(k, r)| format!("{}: {}", py_str(&r.name), gen.frames[k])).collect();
+    let inputs: Vec<String> = found.iter().enumerate().map(|(k, r)| format!("{}: {}", py_str(&r.name), translator.frames[k])).collect();
     let exact_statement = format!("exact = wb.evaluate({{{}}})", inputs.join(", "));
     if uses_engine {
         body.push_str(&format!("\n# The formula engine's values for these inputs: exactly Excel's.\n{exact_statement}\n"));
@@ -937,14 +937,14 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
         let step = &steps[i];
         let (k, name) = &step.key;
         let r = &found[*k];
-        let var = &gen.frames[*k];
+        let var = &translator.frames[*k];
         let is_cell = r.kind == RegionKind::Cells;
         let title = if is_cell { format!("{}: {}", r.name, name) } else { format!("{}[{}]", r.name, name) };
         // A name with a line break would end the comment.
         let title = title.replace(['\n', '\r'], " ");
         let line = body.lines().count() + 1;
         let (fallback, check) = if is_cell {
-            let scalar = &gen.scalars[&step.key];
+            let scalar = &translator.scalars[&step.key];
             (format!("{scalar} = _value(exact[{}][{}][0])", py_str(&r.name), py_str(name)), format!("pl.DataFrame({{{}: [{scalar}]}}, strict=False)", py_str(name)))
         } else {
             (format!("{var} = {var}.with_columns(exact[{}][{}])", py_str(&r.name), py_str(name)), format!("{var}.select({})", py_str(name)))
@@ -958,7 +958,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
                 }
                 let strip = |s: &str| if s.starts_with('(') && s.ends_with(')') && balanced(&s[1..s.len() - 1]) { s[1..s.len() - 1].to_string() } else { s.to_string() };
                 match (value, is_cell) {
-                    (Val::Scalar(s), true) => body.push_str(&format!("{} = {}\n", gen.scalars[&step.key], strip(s))),
+                    (Val::Scalar(s), true) => body.push_str(&format!("{} = {}\n", translator.scalars[&step.key], strip(s))),
                     (Val::Scalar(s), false) => body.push_str(&format!("{var} = {var}.with_columns(pl.lit({}).alias({}))\n", strip(s), py_str(name))),
                     (Val::Row(s), _) => body.push_str(&format!("{var} = {var}.with_columns({}.alias({}))\n", wrap_for_alias(&strip(s)), py_str(name))),
                     (Val::Cols(..) | Val::List(_), _) => unreachable!(),
@@ -1004,14 +1004,14 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
     body.push_str("\n# --- check: every value against the workbook ---\nresults = {\n");
     for (k, r) in found.iter().enumerate() {
         if r.kind == RegionKind::Cells {
-            let fields: Vec<String> = r.cells.iter().map(|c| format!("{}: [{}]", py_str(&c.name), gen.scalars[&(k, c.name.clone())])).collect();
+            let fields: Vec<String> = r.cells.iter().map(|c| format!("{}: [{}]", py_str(&c.name), translator.scalars[&(k, c.name.clone())])).collect();
             body.push_str(&format!("    {}: pl.DataFrame({{{}}}, strict=False),\n", py_str(&r.name), fields.join(", ")));
         } else {
-            body.push_str(&format!("    {}: {},\n", py_str(&r.name), gen.frames[k]));
+            body.push_str(&format!("    {}: {},\n", py_str(&r.name), translator.frames[k]));
         }
     }
     body.push_str("}\nproblems = pl.concat([regions[name].verify(frame) for name, frame in results.items()])\nprint(problems if problems.height else \"every value as in the workbook\")\n");
-    if gen.uses_round {
+    if translator.uses_round {
         src.push_str("\ndef _round(x, digits=0):\n    \"\"\"Round halves away from zero, as Excel does.\"\"\"\n    q = 10 ** digits\n    return (float(f\"{abs(x) * q:.15g}\") + 0.5) // 1 / q * (1 if x >= 0 else -1)\n\n\n");
     }
     // The engine's values of single cells go through `_value`: it is always there.
@@ -1023,7 +1023,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
     if uses_plan {
         src.push_str(PLAN_HELPERS);
     }
-    if gen.uses_numbers {
+    if translator.uses_numbers {
         src.push_str("\ndef _numbers(values):\n    \"\"\"The numbers among values: what SUM, MIN, MAX, AVERAGE and COUNT take from a range.\"\"\"\n    return [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]\n\n");
     }
     // The lines of the items count from the top of the whole program.

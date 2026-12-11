@@ -1,7 +1,8 @@
 [package]
 name = "xl-polars"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The engine of xl-engine on Polars: its formula expressions run by Polars, frames as Polars frames, stores with Parquet"
 

@@ -1,7 +1,8 @@
 [package]
 name = "xl-arrow"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The frames of xl-engine as Arrow C streams and back, without any dataframe library: the way they reach Polars, pyarrow or DuckDB of any version"
 

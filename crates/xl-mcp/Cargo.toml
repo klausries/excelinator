@@ -1,7 +1,8 @@
 [package]
 name = "xl-mcp"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "MCP server: Excel workbooks as stores of tables and logic, for agents that move them to a database application"
 

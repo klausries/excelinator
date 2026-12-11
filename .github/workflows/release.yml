@@ -96,7 +96,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: beta
+          sdk: stable
       - run: dart pub global activate jaspr_cli
       - name: wasi-sdk (C of the module, zstd, needs the headers of WebAssembly)
         run: |

@@ -17,7 +17,8 @@ use xl_engine::store::Backend;
 
 #[cfg(target_family = "wasm")]
 #[link(wasm_import_module = "xl")]
-extern "C" {
+#[allow(unsafe_code, reason = "the functions the host gives the module")]
+unsafe extern "C" {
     fn host_call(ptr: *const u8, len: u32) -> u32;
     fn host_take(ptr: *mut u8);
 }

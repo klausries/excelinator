@@ -1,0 +1,8 @@
+# The Rust used to build and check excelinator. Pinned, because the workspace lints are on
+# `deny`: a new Clippy may bring new findings. Raised on purpose (about every three months),
+# then `just lint-crates` and `sh tools/test_all.sh`. The desktop app builds its Rust with
+# `rustup run stable` (cargokit): keep stable at least this version (`rustup update stable`).
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt", "llvm-tools"]
+targets = ["wasm32-wasip1", "wasm32-unknown-unknown"]

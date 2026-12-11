@@ -1,7 +1,8 @@
 [package]
 name = "xl-xls"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Read Excel 97-2003 workbooks (.xls, BIFF8) into the xl-cells model"
 

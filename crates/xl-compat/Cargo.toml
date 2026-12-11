@@ -1,7 +1,8 @@
 [package]
 name = "xl-compat"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Cell-level workbook API in the shape of pyExcelerator (Workbook, add_sheet, write, save, parse_xls) on top of xl-cells"
 
