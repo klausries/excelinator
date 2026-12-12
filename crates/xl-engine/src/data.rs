@@ -233,6 +233,11 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// A day as text, `2026-01-31` (days since 1970).
+pub fn days_text(days: i64) -> String {
+    date_text(days)
+}
+
 fn date_text(days: i64) -> String {
     let (y, m, d) = civil(days);
     format!("{y:04}-{m:02}-{d:02}")

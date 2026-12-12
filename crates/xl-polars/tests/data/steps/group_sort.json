@@ -1,0 +1,114 @@
+{
+ "tables": {
+  "Orders": {
+   "columns": [
+    [
+     "nr",
+     "Int64"
+    ],
+    [
+     "region",
+     "String"
+    ],
+    [
+     "kunde",
+     "Int64"
+    ],
+    [
+     "menge",
+     "Int64"
+    ],
+    [
+     "preis",
+     "Float64"
+    ]
+   ],
+   "rows": [
+    {
+     "nr": 1,
+     "region": "Nord",
+     "kunde": 10,
+     "menge": 3,
+     "preis": 2.5
+    },
+    {
+     "nr": 2,
+     "region": "Süd",
+     "kunde": 11,
+     "menge": 1,
+     "preis": 4.0
+    },
+    {
+     "nr": 3,
+     "region": "Nord",
+     "kunde": 12,
+     "menge": 5,
+     "preis": 1.0
+    },
+    {
+     "nr": 4,
+     "region": "West",
+     "kunde": 10,
+     "menge": 2,
+     "preis": 3.0
+    }
+   ]
+  }
+ },
+ "steps": [
+  {
+   "op": "source",
+   "table": "Orders"
+  },
+  {
+   "op": "group",
+   "by": [
+    "region"
+   ],
+   "values": [
+    {
+     "name": "menge",
+     "column": "menge",
+     "how": "sum"
+    },
+    {
+     "name": "n",
+     "how": "count"
+    },
+    {
+     "name": "teuer",
+     "expr": "pl.col(\"preis\").max()"
+    }
+   ]
+  },
+  {
+   "op": "sort",
+   "by": [
+    {
+     "column": "menge",
+     "desc": true
+    }
+   ]
+  }
+ ],
+ "expect": [
+  {
+   "region": "Nord",
+   "menge": 8,
+   "n": 2,
+   "teuer": 2.5
+  },
+  {
+   "region": "West",
+   "menge": 2,
+   "n": 1,
+   "teuer": 3.0
+  },
+  {
+   "region": "Süd",
+   "menge": 1,
+   "n": 1,
+   "teuer": 4.0
+  }
+ ]
+}

@@ -154,6 +154,7 @@ extension _Frame on App {
               if (table!['kind'] == 'table' && canChange) Entry('${table!['name']}', (to) => _do(() => _renameTable('${table!['name']}', to)), hint: 'Name', tip: 'Der Name der Tabelle, wie Formeln ihn schreiben') else Words('${table!['name']}', Tone.strong),
             ]),
             RibbonGroup('Tools', [
+              if (table!['kind'] == 'table') Act(W.newQuery, id: 'query.new', () => _do(() => _newQuery('${table!['name']}')), tip: 'Eine Abfrage aus dieser Tabelle: Schritt für Schritt filtern, verbinden, umformen, zusammenfassen; sie folgt der Tabelle'),
               if (table!['kind'] == 'table') Act(W.summarizePivot, id: 'derive.from', () => _do(() => _deriveNew('${table!['name']}_Auswertung', {'source': table!['name']})), tip: 'Eine PivotTable aus dieser Tabelle, die ihr folgt'),
               ?there('dedupe'),
             ]),
@@ -178,6 +179,7 @@ extension _Frame on App {
           ]),
           RibbonGroup('Anzeigen', [
             if (place.level == Level.data) Act(W.card, id: 'card', () => _beside('card'), on: beside == 'card', tip: 'Zeigt neben den Daten, was die gewählte Spalte enthält: ihre häufigsten Werte oder wie sie sich verteilen; ein Klick auf einen Wert filtert'),
+            if (place.level == Level.data && table?['derived'] != null) Act(W.appliedSteps, id: 'query', () => _beside('query'), on: beside == 'query', tip: 'Neben den Daten die Schritte, aus denen die Abfrage oder PivotTable gemacht ist'),
             if (place.level == Level.data) Act(W.inspect, id: 'inspect', () => _beside('inspect'), on: beside == 'inspect', tip: 'Zeigt neben den Daten den Wert der gewählten Zelle mit allen Teilen: Listen und Strukturen lassen sich dort in jeder Tiefe ändern'),
             if (place.level == Level.data) Act(W.history, id: 'history', () => _beside('history'), on: beside == 'history', tip: 'Zeigt neben den Daten die Änderungen bisher: jede lässt sich ansehen, und man kann zu jedem Stand zurück'),
             _legend(),
@@ -420,6 +422,7 @@ extension _Frame on App {
       if (beside == 'card' && back == null) ..._cardSide(),
       if (beside == 'history') ..._historySide(),
       if (beside == 'inspect') ..._inspectSide(),
+      if (beside == 'query') ..._querySide(),
       if (beside == 'legend') ..._legendSide(),
       if (views.isNotEmpty) const Words('Ansichten', Tone.heading),
       for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${(v.value as Map)['region']}'),

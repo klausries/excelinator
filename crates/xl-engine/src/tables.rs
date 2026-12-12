@@ -402,7 +402,7 @@ pub(crate) fn hash_data(h: &mut impl std::hash::Hasher, data: &Data) {
 
 /// The tables a table is made from, as its note says (none: it is a table of data).
 fn sources_of(spec: &J) -> Vec<String> {
-    [&spec["source"], &spec["join"]["table"]].into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+    crate::query::sources(&crate::query::steps_of(spec))
 }
 
 /// What a table made from others was made from: how it is made, and those tables as
@@ -456,9 +456,10 @@ fn source_files(files: &[(PathBuf, J)], spec: &J) -> Result<Vec<(String, PathBuf
 pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recalculation, String> {
     let files = store::noted_files(b, dir)?;
     let sources = sources_of(spec);
-    if spec["source"].as_str().is_none() {
-        return Err("a table made from another needs `source`: the table it is made from".into());
+    if spec["source"].as_str().is_none() && !spec["steps"].is_array() {
+        return Err("a table made from another needs `source`: the table it is made from (or `steps`, the first a source)".into());
     }
+    crate::query::valid(&crate::query::steps_of(spec))?;
     for s in &sources {
         if files[table_at(&files, s)?].1["kind"] == "cells" {
             return Err(crate::said::said("derive_cells", &[s], format!("{s:?} holds single values, no rows: a table is made from a table")));
@@ -485,7 +486,7 @@ pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recal
     note["derived"] = spec.clone();
     note["seen"] = json!(seen_sources(&read_all(b, &files)?, spec));
     note.as_object_mut().map(|o| o.remove("failed"));
-    b.derive(&spec.to_string(), &source_files(&files, spec)?, &path, &note.to_string())?;
+    b.derive(&crate::query::normalized(spec).to_string(), &source_files(&files, spec)?, &path, &note.to_string())?;
     settle(b, dir)
 }
 
@@ -496,6 +497,9 @@ fn made_from(files: &[(PathBuf, J)], table: &str, column: Option<&str>) -> Vec<S
         .filter(|(_, n)| sources_of(&n["derived"]).iter().any(|s| s == table))
         .filter(|(_, n)| {
             let (spec, Some(column)) = (&n["derived"], column) else { return true };
+            if spec["steps"].is_array() {
+                return crate::query::names_column(&crate::query::steps_of(spec), table, column);
+            }
             let own = spec["source"] == table;
             let on = spec["join"]["on"].as_array().into_iter().flatten().any(|pair| (own && pair[0] == column) || (spec["join"]["table"] == table && pair[1] == column));
             on || (own && (names(&spec["group"]).iter().any(|c| c == column) || names(&spec["values"]).iter().any(|c| c == column)))
@@ -506,7 +510,10 @@ fn made_from(files: &[(PathBuf, J)], table: &str, column: Option<&str>) -> Vec<S
 
 /// Refuses a change of what a table made from others is made of.
 fn not_derived(note: &J, table: &str, column: Option<&str>) -> Result<(), String> {
-    let Some(from) = note["derived"]["source"].as_str() else { return Ok(()) };
+    if !note["derived"].is_object() {
+        return Ok(());
+    }
+    let from = crate::query::sources(&crate::query::steps_of(&note["derived"])).into_iter().next().unwrap_or_default();
     let made = |c: &str| note["columns"].as_array().into_iter().flatten().any(|e| e["name"] == c && e["derived"] == true);
     match column {
         Some(c) if !made(c) => Ok(()),
@@ -657,7 +664,7 @@ fn recalculating(b: &dyn Backend, dir: &Path, derived_only: bool) -> Result<Reca
             }
             files[k].1["seen"] = json!(now);
             files[k].1.as_object_mut().map(|o| o.remove("failed"));
-            let made = source_files(&files, &spec).and_then(|sources| b.derive(&spec.to_string(), &sources, &files[k].0, &files[k].1.to_string()));
+            let made = source_files(&files, &spec).and_then(|sources| b.derive(&crate::query::normalized(&spec).to_string(), &sources, &files[k].0, &files[k].1.to_string()));
             match made {
                 Ok((_, noted)) => files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?,
                 // It keeps the rows it has and says why; the rest is calculated on.
@@ -1190,6 +1197,24 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
                 continue;
             }
             done.insert(name.clone());
+            if spec["steps"].is_array() {
+                // Steps: the column is named anew in each that names it; it passes on where no
+                // step gathers rows or chooses columns.
+                let mut steps = crate::query::steps_of(&spec);
+                for t in &passed {
+                    steps = crate::query::column_renamed(&steps, t, column, to);
+                }
+                if !steps.iter().any(|s| matches!(s["op"].as_str(), Some("group" | "select" | "pivot" | "unpivot" | "implode" | "nest" | "unnest" | "rename"))) {
+                    passed.push(name.clone());
+                }
+                spec["steps"] = J::Array(steps);
+                files[k].1["derived"] = spec.clone();
+                files[k].1["seen"] = J::Null;
+                let normal = crate::query::normalized(&spec);
+                let (_, noted) = b.derive(&normal.to_string(), &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
+                files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?;
+                continue;
+            }
             let (own, other) = (passed.iter().any(|t| spec["source"] == t.as_str()), passed.iter().any(|t| spec["join"]["table"] == t.as_str()));
             let rows = spec["group"].as_array().is_none_or(|g| g.is_empty()) && spec["values"].as_array().is_none_or(|v| v.is_empty());
             let grouped = spec["group"].as_array().is_some_and(|g| g.iter().any(|g| g == column));
@@ -1225,7 +1250,7 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
             }
             files[k].1["derived"] = spec.clone();
             files[k].1["seen"] = J::Null;
-            let (_, noted) = b.derive(&spec.to_string(), &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
+            let (_, noted) = b.derive(&crate::query::normalized(&spec).to_string(), &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
             files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?;
         }
     }
@@ -1307,6 +1332,9 @@ pub fn rename_table(b: &dyn Backend, dir: &Path, table: &str, to: &str) -> Resul
             if let Some(v) = note.pointer_mut(key).filter(|v| **v == table) {
                 *v = json!(to);
             }
+        }
+        if let Some(steps) = note["derived"]["steps"].as_array() {
+            note["derived"]["steps"] = J::Array(crate::query::table_renamed(steps, table, to));
         }
         store::write_parquet(b, path, &store::read_parquet(b, path)?, Some(note))?;
     }
@@ -1549,7 +1577,11 @@ pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
     }
     let mut files = store::noted_files(b, dir)?;
     let items = read_all(b, &files)?;
+    // What the sheets say of whole columns of their tables (conditional formatting, data
+    // validation) the columns keep as their rules and checks.
+    let book = store::workbook_of(dir).ok();
     for k in 0..files.len() {
+        let looks = book.as_deref().map(|wb| crate::excel::taken_looks(wb, &files[k].1).0).unwrap_or_default();
         // A table made from others is of the data alone already.
         if files[k].1["derived"].is_object() {
             continue;
@@ -1565,9 +1597,17 @@ pub fn detach(b: &dyn Backend, dir: &Path) -> Result<Recalculation, String> {
         // and the rows that are not as the column is (they keep the values they have).
         let plain = |c: &J| {
             let mut o = json!({ "name": c["name"], "dtype": c["dtype"] });
-            for key in ["cell", "format"] {
+            for key in ["cell", "format", "about", "align", "wrap", "check", "rules"] {
                 if !c[key].is_null() {
                     o[key] = c[key].clone();
+                }
+            }
+            if let Some((rules, check)) = c["name"].as_str().and_then(|n| looks.get(n)) {
+                if !rules.is_empty() && o["rules"].is_null() {
+                    o["rules"] = J::Array(rules.clone());
+                }
+                if !check.is_null() && o["check"].is_null() {
+                    o["check"] = check.clone();
                 }
             }
             if let Some(rows) = c["exceptions"].as_array() {

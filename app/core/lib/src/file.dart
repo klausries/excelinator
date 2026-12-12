@@ -82,7 +82,7 @@ extension _File on App {
             Words(t['derived'] != null ? 'PivotTable' : kindOf(t['kind']), Tone.soft),
             Words('${rowCounts[_rowsKey(t)] ?? ''}'),
             Words('${list(t['columns']).length}'),
-            Words(t['derived'] != null ? 'aus ${(t['derived'] as Map)['source']}' : '${t['sheet'] ?? ''}${'${t['ref'] ?? ''}'.isEmpty ? '' : '!${t['ref']}'}', Tone.soft),
+            Words(t['derived'] != null ? 'aus ${stepsOf((t['derived'] as Map).cast()).firstOrNull?['table']}' : '${t['sheet'] ?? ''}${'${t['ref'] ?? ''}'.isEmpty ? '' : '!${t['ref']}'}', Tone.soft),
             // (A table of the workbook: its range given anew, as Excel's dialog asks it.)
             if (hasBook && t['kind'] == 'table' && '${t['ref'] ?? ''}'.isNotEmpty)
               Act(W.changeRange, id: 'table.change', () => _create('${t['sheet']}', '${t['ref']}', name: '${t['name']}'), tip: 'Wo die Daten dieser Tabelle stehen, anders angeben')

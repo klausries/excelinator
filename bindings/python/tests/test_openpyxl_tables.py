@@ -350,3 +350,27 @@ def test_rules_of_a_column_and_of_rows_are_kept_and_checked(tmp_path):
         store.set_column("T", "betrag", rules=[{"kind": "bar", "fill": "blue"}])
     with pytest.raises(ValueError, match="formula of the row"):
         store.set_table("T", row_rules=[{"bold": True}])
+
+
+STEPS = Path(__file__).resolve().parents[3] / "crates" / "xl-polars" / "tests" / "data" / "steps"
+
+
+@pytest.mark.parametrize("case", sorted(STEPS.glob("*.json")), ids=lambda p: p.stem)
+def test_steps_give_the_same_tables(tmp_path, case):
+    """Gate P2: each list of steps gives here the rows it gives on the Polars built in
+    (crates/xl-polars/tests/steps.rs)."""
+    import json
+
+    spec = json.loads(case.read_text())
+    folder = tmp_path / "q"
+    folder.mkdir()
+    for name, t in spec["tables"].items():
+        schema = {c: getattr(pl, d) for c, d in t["columns"]}
+        pl.DataFrame(t["rows"], schema=schema, orient="row").write_parquet(folder / (name + ".parquet"))
+    store = xo.open_store(folder)
+    store.adopt()
+    if "spec" in spec:
+        store._tables("derive", table="Q", spec=spec["spec"])
+    else:
+        store.derive("Q", steps=spec["steps"])
+    assert store.read("Q").to_dicts() == spec["expect"]

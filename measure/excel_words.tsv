@@ -105,6 +105,33 @@ rule.bottom10	Spaltenkopf	Bedingte Formatierung	Untere 10 Elemente	excel
 rule.formula	Spaltenkopf	Bedingte Formatierung	Neue Regel …	excel
 rule.clear	Spaltenkopf	Bedingte Formatierung	Regeln löschen	excel
 table.banded	Tabellenentwurf	Tabellenformatoptionen	Gebänderte Zeilen	excel
+query	Ansicht	Anzeigen	Angewendete Schritte	excel
+query.open	Seite	Abfrage	Angewendete Schritte	excel
+query.new	Tabellenentwurf	Tools	Aus Tabelle/Bereich	own
+query.step	Seite	Abfrage	Schritt	own
+query.up	Seite	Abfrage	↑	own
+query.remove	Seite	Abfrage	✕ (Schritt löschen)	own
+query.add	Seite	Abfrage	+ Schritt	own
+query.filter	Seite	Abfrage	Zeilen filtern …	own
+query.add.column	Seite	Abfrage	Benutzerdefinierte Spalte	excel
+query.select	Seite	Abfrage	Spalten auswählen	excel
+query.drop	Seite	Abfrage	Spalten entfernen	excel
+query.rename	Seite	Abfrage	Umbenennen …	own
+query.sort	Seite	Abfrage	Sortieren …	own
+query.group	Seite	Abfrage	Gruppieren nach	excel
+query.join	Seite	Abfrage	Abfragen zusammenführen	excel
+query.concat	Seite	Abfrage	Abfragen anfügen	excel
+query.head	Seite	Abfrage	Erste Zeilen beibehalten	excel
+query.unique	Seite	Abfrage	Duplikate entfernen	excel
+as.excel	Formelzeile	Formel	Als Excel-Formel	own
+list.sum	Spaltenkopf	Liste	Summe der Elemente	own
+list.first	Spaltenkopf	Liste	Erstes Element	own
+per.group	Spaltenkopf	Berechnung je Gruppe	Berechnung je Gruppe	own
+group.sum	Spaltenkopf	Berechnung je Gruppe	Summe je Gruppe …	own
+group.share	Spaltenkopf	Berechnung je Gruppe	Anteil an der Gruppe …	own
+group.rank	Spaltenkopf	Berechnung je Gruppe	Rang	own
+group.cumsum	Spaltenkopf	Berechnung je Gruppe	Laufende Summe	own
+group.diff	Spaltenkopf	Berechnung je Gruppe	Differenz zur Zeile davor	own
 data.check	Spaltenkopf	Datenüberprüfung	Datenüberprüfung	excel
 check.required	Spaltenkopf	Datenüberprüfung	Pflichtfeld	own
 check.unique	Spaltenkopf	Datenüberprüfung	Eindeutig	own

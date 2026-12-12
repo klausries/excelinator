@@ -21,6 +21,7 @@ part 'data.dart';
 part 'create.dart';
 part 'file.dart';
 part 'inspect.dart';
+part 'query.dart';
 part 'frame.dart';
 part 'model.dart';
 part 'program.dart';
@@ -150,6 +151,11 @@ class App {
 
   /// Whether a table is shown in its design (a line for each column) in place of its rows.
   bool design = false;
+
+  /// The steps of a query shown beside the data (`query`): which is picked (null: the
+  /// last), and what the steps give up to it.
+  int? queryAt;
+  Json? queryShown;
 
   /// The cells of the rows read that break a check of their column (by the row's number
   /// in the table and the column: why), and how many rows of the table do.

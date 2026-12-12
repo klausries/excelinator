@@ -1,0 +1,128 @@
+{
+ "tables": {
+  "Orders": {
+   "columns": [
+    [
+     "nr",
+     "Int64"
+    ],
+    [
+     "region",
+     "String"
+    ],
+    [
+     "kunde",
+     "Int64"
+    ],
+    [
+     "menge",
+     "Int64"
+    ],
+    [
+     "preis",
+     "Float64"
+    ]
+   ],
+   "rows": [
+    {
+     "nr": 1,
+     "region": "Nord",
+     "kunde": 10,
+     "menge": 3,
+     "preis": 2.5
+    },
+    {
+     "nr": 2,
+     "region": "Süd",
+     "kunde": 11,
+     "menge": 1,
+     "preis": 4.0
+    },
+    {
+     "nr": 3,
+     "region": "Nord",
+     "kunde": 12,
+     "menge": 5,
+     "preis": 1.0
+    },
+    {
+     "nr": 4,
+     "region": "West",
+     "kunde": 10,
+     "menge": 2,
+     "preis": 3.0
+    }
+   ]
+  },
+  "Kunden": {
+   "columns": [
+    [
+     "id",
+     "Int64"
+    ],
+    [
+     "name",
+     "String"
+    ]
+   ],
+   "rows": [
+    {
+     "id": 10,
+     "name": "Ada"
+    },
+    {
+     "id": 11,
+     "name": "Kim"
+    }
+   ]
+  }
+ },
+ "steps": [
+  {
+   "op": "source",
+   "table": "Orders"
+  },
+  {
+   "op": "join",
+   "table": "Kunden",
+   "on": [
+    [
+     "kunde",
+     "id"
+    ]
+   ],
+   "how": "inner"
+  },
+  {
+   "op": "drop",
+   "columns": [
+    "preis",
+    "kunde"
+   ]
+  },
+  {
+   "op": "rename",
+   "columns": {
+    "name": "kundin"
+   }
+  },
+  {
+   "op": "head",
+   "n": 2
+  }
+ ],
+ "expect": [
+  {
+   "nr": 1,
+   "region": "Nord",
+   "menge": 3,
+   "kundin": "Ada"
+  },
+  {
+   "nr": 2,
+   "region": "Süd",
+   "menge": 1,
+   "kundin": "Kim"
+  }
+ ]
+}

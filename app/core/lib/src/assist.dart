@@ -239,6 +239,7 @@ extension Assist on App {
   /// its values stay to choose from).
   Future<void> _loadCard() async {
     await _loadInspect();
+    await _loadQuery();
     final name = pickedName, t = table;
     if (beside != 'card' || name == null || t == null || t['kind'] == 'cells' || !list(t['columns']).any((c) => c['name'] == name)) {
       card = null;

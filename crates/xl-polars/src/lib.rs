@@ -12,6 +12,7 @@
 pub mod builtin;
 pub mod expr;
 pub mod reshape;
+pub mod steps;
 pub mod types;
 pub mod convert;
 
@@ -228,64 +229,10 @@ impl xl_engine::store::Backend for Polars {
             let (_, file) = sources.iter().find(|(n, _)| n == name).ok_or_else(|| format!("no table named {name:?}"))?;
             ParquetReader::new(owned(file)?).finish().map_err(|e| e.to_string())
         };
-        let names = |v: &J| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect() };
-        let mut lf = read(spec["source"].as_str().ok_or("a table made from another needs `source`")?)?.lazy();
-        // Beside each row, the first row of another table with the same values in some columns.
-        if let Some(other) = spec["join"]["table"].as_str() {
-            let on: Vec<(String, String)> = spec["join"]["on"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string()))).collect();
-            if on.is_empty() {
-                return Err(format!("joined with {other:?}, the table needs `on`: pairs of columns [its own, that of {other}] whose values are the same"));
-            }
-            let theirs: Vec<Expr> = on.iter().map(|(_, r)| col(r.as_str())).collect();
-            let right = read(other)?.lazy().unique_stable_generic(Some(theirs.clone()), UniqueKeepStrategy::First);
-            let mine: Vec<Expr> = on.iter().map(|(l, _)| col(l.as_str())).collect();
-            lf = lf.join(right, mine, theirs, JoinArgs { maintain_order: MaintainOrderJoin::Left, ..JoinArgs::new(JoinType::Left).with_suffix(Some(format!("_{other}").into())) });
-        }
-        if let Some(text) = spec["filter"].as_str().filter(|t| !t.trim().is_empty()) {
-            lf = lf.filter(expr::parse(text).map_err(|why| format!("filter {text}: {why}"))?);
-        }
-        let group = names(&spec["group"]);
-        // Values without a group: one row, of all rows (as a PivotTable with fields in
-        // »Werte« only gives the total).
-        let total = group.is_empty() && spec["values"].as_array().is_some_and(|v| !v.is_empty());
-        if !group.is_empty() || total {
-            let mut values = Vec::new();
-            for v in spec["values"].as_array().into_iter().flatten() {
-                let name = v["name"].as_str().or(v["column"].as_str()).ok_or("a value of a group needs a `name`")?;
-                let of = || v["column"].as_str().map(col).ok_or_else(|| format!("the value {name:?} needs the `column` it is taken of"));
-                let e = match (v["expr"].as_str(), v["how"].as_str().unwrap_or("sum")) {
-                    (Some(text), _) => expr::parse(text).map_err(|why| format!("{name} = {text}: {why}"))?,
-                    (None, "count") => len().cast(DataType::Int64),
-                    (None, "sum") => of()?.sum(),
-                    (None, "mean") => of()?.mean(),
-                    (None, "median") => of()?.median(),
-                    (None, "min") => of()?.min(),
-                    (None, "max") => of()?.max(),
-                    (None, "n_unique") => of()?.n_unique().cast(DataType::Int64),
-                    (None, "first") => of()?.first(),
-                    (None, "last") => of()?.last(),
-                    (None, other) => return Err(format!("{name}: {other:?} is no way to take the value of a group; there are sum, mean, median, min, max, count, n_unique, first, last")),
-                };
-                values.push(e.alias(name));
-            }
-            // A column of dates grouped by month or year (`every`): the first day of each.
-            let mut by = Vec::new();
-            for g in &group {
-                by.push(match spec["every"][g.as_str()].as_str() {
-                    None => col(g.as_str()),
-                    Some("month") => col(g.as_str()).dt().truncate(lit("1mo")).alias(g.as_str()),
-                    Some("year") => col(g.as_str()).dt().truncate(lit("1y")).alias(g.as_str()),
-                    Some(other) => return Err(format!("{g} every {other:?}: dates are grouped by month or year")),
-                });
-            }
-            lf = if total { lf.select(values) } else { lf.group_by_stable(by).agg(values) };
-        }
-        let order: Vec<(String, bool)> = spec["sort"].as_array().into_iter().flatten().filter_map(|x| Some((x["column"].as_str()?.to_string(), x["desc"] == true))).collect();
-        if !order.is_empty() {
-            let by: Vec<Expr> = order.iter().map(|(c, _)| col(c.as_str())).collect();
-            lf = lf.sort_by_exprs(by, SortMultipleOptions::default().with_order_descending_multi(order.iter().map(|(_, d)| *d)).with_maintain_order(true).with_nulls_last(true));
-        }
-        let mut df = lf.collect().map_err(|e| e.to_string())?;
+        // The steps it is made by (the older form is the same steps: xl_engine::query).
+        let all = xl_engine::query::steps_of(&spec);
+        let upto = spec["upto"].as_u64().map(|n| n as usize);
+        let mut df = steps::run(&all, upto, &read)?;
         let made: Vec<String> = df.get_column_names().iter().map(|n| n.to_string()).collect();
         // A type given here to a column it is made of stays its type.
         let casts: Vec<(String, String)> = noted["columns"].as_array().into_iter().flatten().filter(|c| c["derived"] == true).filter_map(|c| Some((c["name"].as_str()?.to_string(), c["cast"].as_str()?.to_string()))).collect();

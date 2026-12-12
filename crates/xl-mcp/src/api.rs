@@ -77,6 +77,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("tables", Class::Read, "describe", "tables"),
     ("rows", Class::Read, "read_region", "read"),
     ("cell", Class::Read, "app_call", "cell"),
+    ("as_excel", Class::Other, "app_call", "- xl_engine::pl_excel in Rust"),
     ("profile", Class::Read, "app_call", "- read() and Polars"),
     ("preview", Class::Alone, "app_call", "- set_formula on a copy"),
     ("state", Class::Read, "app_call", "- the version: app_call"),
@@ -100,6 +101,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("set_type", Class::Change, "app_call", "set_type"),
     ("set_format", Class::Change, "set_format", "set_format"),
     ("set_column", Class::Change, "set_column", "set_column"),
+    ("query_preview", Class::Alone, "app_call", "- derive on a copy"),
     ("reshape", Class::Change, "reshape_table", "reshape"),
     ("set_table", Class::Change, "set_table", "set_table"),
     ("rename_column", Class::Change, "rename_column", "rename_column"),
@@ -825,6 +827,8 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         "rows" => rows(&dir()?, args),
         // What a column holds in the rows of a view, to show beside it.
         "cell" => cell(&dir()?, args),
+        // A Polars expression as the Excel formula that says the same (or why there is none).
+        "as_excel" => xl_engine::pl_excel::formula(text_arg(args, "expr")?, args["region"].as_str().unwrap_or("Tabelle")).map(|f| json!({ "formula": f })),
         "profile" => {
             let df = store::read_region(&dir()?, text_arg(args, "region")?)?;
             view::profile(&df, &view::rows(&df, &args["view"])?, text_arg(args, "column")?, args["most"].as_u64().map_or(8, |n| n as usize))
@@ -1020,6 +1024,36 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             Ok(done)
         }
         // A table made from others (rows filtered, joined, grouped), or made another way.
+        // What the steps of a table made from others give up to one of them (`upto`; all
+        // where it is not given), on a copy: its first rows, and of each step the number of
+        // rows and the columns after it (or why it fails).
+        "query_preview" => {
+            let (dir, name) = (dir()?, text_arg(args, "name")?);
+            let steps = xl_engine::query::steps_of(&args["spec"]);
+            let upto = args["upto"].as_u64().map_or(steps.len(), |n| n as usize).min(steps.len());
+            store::tried(&dir, |copy| {
+                let mut each = Vec::new();
+                let mut rows = J::Null;
+                for k in 1..=upto {
+                    let mut spec = xl_engine::query::normalized(&args["spec"]);
+                    spec["steps"] = J::Array(steps[..k].to_vec());
+                    match tables::derive(copy, name, &spec) {
+                        Ok(_) => {
+                            let df = store::read_region(copy, name)?;
+                            each.push(json!({ "rows": df.height, "columns": df.columns.iter().map(|c| json!({ "name": c.name, "dtype": c.data.type_name() })).collect::<Vec<_>>() }));
+                            if k == upto {
+                                rows = store::rows_json(&df, 0, args["limit"].as_u64().unwrap_or(20) as usize)?;
+                            }
+                        }
+                        Err(why) => {
+                            each.push(json!({ "error": why }));
+                            break;
+                        }
+                    }
+                }
+                Ok(json!({ "steps": each, "rows": rows }))
+            })
+        }
         "derive" => {
             let (dir, name) = (dir()?, text_arg(args, "name")?);
             change(&dir, &format!("table {name}"), || Ok(json!({ "table": name, "recalculate": recalculated(&tables::derive(&dir, name, &args["spec"])?) })))

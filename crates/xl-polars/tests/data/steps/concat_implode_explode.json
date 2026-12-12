@@ -1,0 +1,89 @@
+{
+ "tables": {
+  "Jan": {
+   "columns": [
+    [
+     "region",
+     "String"
+    ],
+    [
+     "wert",
+     "Int64"
+    ]
+   ],
+   "rows": [
+    {
+     "region": "Nord",
+     "wert": 1
+    }
+   ]
+  },
+  "Feb": {
+   "columns": [
+    [
+     "region",
+     "String"
+    ],
+    [
+     "wert",
+     "Float64"
+    ],
+    [
+     "notiz",
+     "String"
+    ]
+   ],
+   "rows": [
+    {
+     "region": "Süd",
+     "wert": 2.5,
+     "notiz": "x"
+    }
+   ]
+  }
+ },
+ "steps": [
+  {
+   "op": "source",
+   "table": "Jan"
+  },
+  {
+   "op": "concat",
+   "tables": [
+    "Feb"
+   ]
+  },
+  {
+   "op": "add",
+   "name": "eins",
+   "expr": "pl.lit(1)"
+  },
+  {
+   "op": "implode",
+   "by": [
+    "eins"
+   ]
+  },
+  {
+   "op": "explode",
+   "column": "region"
+  },
+  {
+   "op": "select",
+   "columns": [
+    "region",
+    "eins"
+   ]
+  }
+ ],
+ "expect": [
+  {
+   "region": "Nord",
+   "eins": 1
+  },
+  {
+   "region": "Süd",
+   "eins": 1
+  }
+ ]
+}

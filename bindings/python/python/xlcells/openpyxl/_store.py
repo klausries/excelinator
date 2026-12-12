@@ -422,7 +422,7 @@ class Store:
         name the table are written with it. Returns what ``recalculate`` returns."""
         return self._tables("rename_table", table=table, to=to)
 
-    def derive(self, name, source, *, join=None, on=None, filter=None, group=None, values=None, sort=None, every=None, chart=None):
+    def derive(self, name, source=None, *, join=None, on=None, filter=None, group=None, values=None, sort=None, every=None, chart=None, steps=None):
         """A table made from other tables, which follows them (an analysis: in data alone,
         or beside the workbook's tables, which it follows after every run): the rows of
         `source`; with `join` (another table) and `on` (``{"own column": "its column"}``,
@@ -438,7 +438,16 @@ class Store:
         "region", "y": "amount"}``; kinds bar, line, spread). Called again with the same
         name, the table is made that other way.
         Its rows cannot be changed themselves; it can have calculated columns of its own
-        (``set_formula``). Returns what ``recalculate`` returns."""
+        (``set_formula``). Returns what ``recalculate`` returns.
+
+        Or as a list of steps, as Power Query's »Angewendete Schritte«: ``steps=[{"op":
+        "source", "table": "Orders"}, {"op": "filter", "when": 'pl.col("qty") > 2'},
+        {"op": "group", "by": ["region"], "values": [{"name": "n", "how": "count"}]}]``;
+        the steps are source, join, filter, add, select, drop, rename, cast, group,
+        unnest, nest, explode, implode, split, unpivot, pivot, sort, unique, head, concat."""
+        if steps is not None:
+            spec = {"steps": list(steps), **({"chart": dict(chart)} if chart else {})}
+            return self._tables("derive", table=name, spec=spec)
         hows = ("sum", "mean", "median", "min", "max", "count", "n_unique", "first", "last")
         spec = {"source": source}
         if join is not None:

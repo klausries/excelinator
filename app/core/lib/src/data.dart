@@ -489,7 +489,18 @@ extension _Data on App {
   /// each part to change where it stands, and the columns to put (drag, or press) into
   /// what the rows are grouped by (»je«) and what is taken of each group (»Werte«).
   List<Part> _derivedLine(Json t) {
-    final Json spec = (t['derived'] as Map).cast();
+    final Json raw = (t['derived'] as Map).cast();
+    // A query of other steps than a PivotTable's: its steps beside the data.
+    final Json? pivot = pivotOf(raw);
+    if (pivot == null) {
+      return [
+        Parts(Lay.bar, [
+          Words('Abfrage aus ${counted(stepsOf(raw).length, 'Schritt', 'Schritten')}: ${stepsOf(raw).map(stepWords).join(' › ')}', Tone.soft),
+          if (beside != 'query') Act(W.appliedSteps, id: 'query.open', () => _beside('query'), tip: 'Die Schritte neben den Daten: ansehen, ändern, hinzufügen'),
+        ]),
+      ];
+    }
+    final Json spec = pivot;
     final others = [
       for (final x in list(info!['tables']))
         if (x['name'] != t['name'] && (x['kind'] == 'table' || x['kind'] == 'derived')) x,
@@ -687,7 +698,8 @@ extension _Data on App {
     final plain = t['kind'] == 'table' || stack;
     // A table made from others: its rows are what that gives, and it has calculated
     // columns of its own.
-    final Json? spec = (t['derived'] as Map?)?.cast();
+    final Json? raw = (t['derived'] as Map?)?.cast();
+    final Json? spec = raw == null ? null : pivotOf(raw) ?? {'source': stepsOf(raw).firstOrNull?['table'], 'chart': ?raw['chart']};
     final made = spec != null;
     final group = ((spec?['group'] as List?) ?? const []).cast<String>();
     final values = list(spec?['values']);
@@ -1114,8 +1126,26 @@ extension _Data on App {
                   }
                   pickedName = name;
                 }), tip: 'Je Feld eine berechnete Spalte (${[for (final (f, _) in fields) '${name}_$f'].join(', ')}): Sie lassen sich filtern, sortieren und in Formeln nennen')
-              else if (const ['List', 'Array'].contains(typeParts(typeOf(c)).$1))
+              else if (const ['List', 'Array'].contains(typeParts(typeOf(c)).$1)) ...[
                 Act(W.countAsColumn, id: 'count.as.column', () => _do(() => _addColumn('${name}_anzahl = pl.col("$name").list.len()')), tip: 'Eine berechnete Spalte ${name}_anzahl: wie viele Elemente die Liste jeder Zeile hat'),
+                Act(W.listSum, id: 'list.sum', () => _do(() => _addColumn('${name}_summe = pl.col("$name").list.sum()')), tip: 'Eine berechnete Spalte ${name}_summe: die Summe der Elemente jeder Zeile'),
+                Act(W.listFirst, id: 'list.first', () => _do(() => _addColumn('${name}_erstes = pl.col("$name").list.first()')), tip: 'Eine berechnete Spalte ${name}_erstes: das erste Element jeder Zeile'),
+              ],
+            if (!made && const ['Int64', 'Float64'].contains(c['dtype']))
+              Act(W.perGroup, id: 'per.group', null, menu: [
+                Act(W.groupSum, id: 'group.sum', () => _do(() async {
+                  final g = (await host.ask('Summe von $name je Wert welcher Spalte?', initial: ''))?.trim();
+                  if (g != null && g.isNotEmpty) await _addColumn('${name}_je_$g = pl.col("$name").sum().over("$g")');
+                })),
+                Act(W.groupShare, id: 'group.share', () => _do(() async {
+                  final g = (await host.ask('Anteil von $name an der Summe je Wert welcher Spalte? (leer: an der ganzen Spalte)', initial: ''))?.trim();
+                  if (g == null) return;
+                  await _addColumn(g.isEmpty ? '${name}_anteil = pl.col("$name") / pl.col("$name").sum()' : '${name}_anteil = pl.col("$name") / pl.col("$name").sum().over("$g")');
+                })),
+                Act(W.rankIn, id: 'group.rank', () => _do(() => _addColumn('${name}_rang = pl.col("$name").rank("min", descending=True)'))),
+                Act(W.runningSum, id: 'group.cumsum', () => _do(() => _addColumn('${name}_laufend = pl.col("$name").cum_sum()'))),
+                Act(W.difference, id: 'group.diff', () => _do(() => _addColumn('${name}_diff = pl.col("$name").diff()'))),
+              ]),
             if (isLogic(c) && !made) Act(W.toData, id: 'to.data', () => _do(() => _setLogic(place.item!, name, '')), tip: 'Die Spalte behält ihre Werte und wird nicht mehr berechnet'),
             Act(W.left, id: 'left', k == 0 ? null : () => _do(() => _moveColumn(name, k - 1))),
             Act(W.right, id: 'right', k == n - 1 ? null : () => _do(() => _moveColumn(name, k + 1))),
@@ -1244,11 +1274,23 @@ extension _Data on App {
     }
     if (made) {
       band['fields'] = Act('${fields ? '☑' : '☐'} ${W.fieldList}', id: 'fields', () => toggle('nofields'), on: fields, tip: 'Über der PivotTable: woraus sie gemacht ist, je Gruppe und Werte');
-      band['pivot.refresh'] = Act(W.refreshPivot, id: 'pivot.refresh', () => _do(() => _derive({...spec})), tip: 'Die PivotTable aus ihrer Quelle neu rechnen');
+      band['pivot.refresh'] = Act(W.refreshPivot, id: 'pivot.refresh', () => _do(() => _derive({...?raw})), tip: 'Die PivotTable aus ihrer Quelle neu rechnen');
       band['pivot.source'] = Act(W.changeSource, id: 'pivot.source', () => _do(() async {
         final names = [for (final x in tables) if (x['name'] != t['name'] && (x['kind'] == 'table' || x['kind'] == 'derived')) '${x['name']}'];
         final to = await host.ask('Aus welcher Tabelle? (${names.join(', ')})', initial: '${spec['source']}');
-        if (to != null && to.trim().isNotEmpty && to.trim() != spec['source']) await _derive({...spec, 'source': to.trim()});
+        if (to == null || to.trim().isEmpty || to.trim() == spec['source']) return;
+        if (raw?['steps'] is List) {
+          final steps = stepsOf(raw!);
+          await _derive({
+            ...raw,
+            'steps': [
+              {'op': 'source', 'table': to.trim()},
+              ...steps.skip(1),
+            ],
+          });
+        } else {
+          await _derive({...spec, 'source': to.trim()});
+        }
       }), tip: 'Die Tabelle, aus der die PivotTable gemacht ist');
     }
     if (made ? chartMenu(t, spec, group, values) : const <Act>[] case final menu when menu.isNotEmpty) band['chart'] = Act('${W.chart} ▾', null, id: 'chart', menu: menu, tip: 'Die PivotTable als Diagramm über ihren Zeilen');
@@ -1623,6 +1665,18 @@ extension _Data on App {
               if (asPolars) await _loadPolars();
               _changed();
             }), on: asPolars, tip: 'Zeigt unter der Formel, wie Polars sie schreibt (so steht sie im Programm)'),
+          // A Polars expression as the formula of Excel that says the same, where Excel has one.
+          if (meta['expr'] case final String expr when byNames)
+            Act(W.asExcel, id: 'as.excel', () => _do(() async {
+              final Json r;
+              try {
+                r = await _api('as_excel', {'expr': expr, 'region': place.item});
+              } catch (e) {
+                say('Für diesen Ausdruck hat Excel keine Formel: $e', error: true);
+                return;
+              }
+              if (await host.confirm('Als Excel-Formel: ${de('${r['formula']}'.replaceFirst('=', ''))}. Die Spalte damit rechnen?')) await _setLogic(place.item!, name, '${r['formula']}');
+            }), tip: 'Den Ausdruck von Polars als Formel von Excel schreiben, wo Excel eine dafür hat'),
           if (reads.isNotEmpty) Parts(Lay.line, [const Words('liest: ', Tone.soft), for (final r in reads) _reads('$r', tinted['$r'])]),
           if (own != null) Words(own['logic'] != null ? 'diese Zeile: = ${de(own['logic'])}' : 'diese Zeile: fester Wert', Tone.soft),
         ],

@@ -766,7 +766,7 @@ fn file_of(b: &dyn Backend, dir: &Path, name: &str) -> Result<(PathBuf, Option<J
 /// rows the region has afterwards.
 pub fn patch(b: &dyn Backend, dir: &Path, region: &str, patch: &J) -> Result<usize, String> {
     if let Ok((_, Some(note))) = file_of(b, dir, region) {
-        if let Some(from) = note["derived"]["source"].as_str() {
+        if let Some(from) = crate::query::sources(&crate::query::steps_of(&note["derived"])).first() {
             return Err(format!("{region:?} is made from {from:?}: its rows are changed there, and it follows"));
         }
     }

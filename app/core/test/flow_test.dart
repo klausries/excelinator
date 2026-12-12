@@ -561,6 +561,84 @@ void main() {
     expect(grid().at(1, 'betrag').mark?.bar, isNull);
   });
 
+  test('a query of a table as its applied steps: added, looked at step by step, moved and taken away; it follows its table', () async {
+    await app.backend.call('new_table', {
+      'store': 'query',
+      'name': 'T',
+      'columns': [
+        {'name': 'region', 'dtype': 'String'},
+        {'name': 'menge', 'dtype': 'Int64'},
+      ],
+    });
+    await after(() => app.go(const Place('query', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    for (final (r, region, menge) in [(0, 'Nord', '3'), (1, 'Süd', '1'), (2, 'Nord', '5')]) {
+      await after(() => grid().cell(r, 0).edit!(region));
+      await after(() => grid().cell(r, 1).edit!(menge));
+    }
+    await after(() => app.screen.act('query.new').run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(app.place.item, 'T_Abfrage');
+    List<String> steps() => [for (final a in every(app.screen.side).whereType<Act>()) if (a.id == 'query.step') a.label];
+    expect(steps(), ['1. Quelle: T']);
+    // A filter in words, a column of its own: each a step; the table is what they give.
+    host.answers.add('menge > 2');
+    await after(() => pick(app.screen.act('query.add').menu, W.stepFilter).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    host.answers.add('doppelt = pl.col("menge") * 2');
+    await after(() => pick(app.screen.act('query.add').menu, W.stepAdd).run!());
+    expect(steps(), ['1. Quelle: T', '2. Gefilterte Zeilen: menge > 2', '3. Spalte doppelt hinzugefügt']);
+    expect(grid().column('doppelt'), ['6', '10']);
+    // What the table is after the first step: all rows of the source.
+    await after(() => every(app.screen.side).whereType<Act>().firstWhere((a) => a.label.startsWith('1.')).run!());
+    expect(app.screen.words, contains('Nach Schritt 1: 3 Zeilen'));
+    // The step that adds the column goes before the filter; then the filter goes.
+    await after(() => every(app.screen.side).whereType<Act>().where((a) => a.id == 'query.up').last.run!());
+    expect(steps(), ['1. Quelle: T', '2. Spalte doppelt hinzugefügt', '3. Gefilterte Zeilen: menge > 2']);
+    await after(() => every(app.screen.side).whereType<Act>().where((a) => a.id == 'query.remove').last.run!());
+    expect(grid().column('doppelt'), ['6', '2', '10']);
+    // It follows its table.
+    await after(() => app.go(const Place('query', Level.data, 'T')));
+    await after(() => grid().cell(1, 1).edit!('4'));
+    await after(() => app.go(const Place('query', Level.data, 'T_Abfrage')));
+    expect(grid().column('doppelt'), ['6', '8', '10']);
+    // A PivotTable is a query too: its steps show beside it.
+    expect(app.screen.has('query'), isTrue);
+  });
+
+  test('a calculation by group is a Polars expression; written as the formula of Excel that says the same, it gives the same', () async {
+    await app.backend.call('new_table', {
+      'store': 'groups',
+      'name': 'T',
+      'columns': [
+        {'name': 'region', 'dtype': 'String'},
+        {'name': 'betrag', 'dtype': 'Int64'},
+      ],
+    });
+    await after(() => app.go(const Place('groups', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    for (final (r, region, betrag) in [(0, 'Nord', '3'), (1, 'Süd', '1'), (2, 'Nord', '5')]) {
+      await after(() => grid().cell(r, 0).edit!(region));
+      await after(() => grid().cell(r, 1).edit!(betrag));
+    }
+    host.answers.add('region');
+    await after(() => pick(grid().ofColumn('betrag', W.perGroup).menu, W.groupSum).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(grid().column('betrag_je_region'), ['8', '1', '8']);
+    // The expression as Excel's formula: asked first, then the column is calculated by it.
+    grid().cols[grid().col('betrag_je_region')].pick!();
+    await after(() => app.screen.act('as.excel').run!());
+    expect(host.asked.last, 'Als Excel-Formel: SUMMEWENNS(T[betrag];T[region];[@region]). Die Spalte damit rechnen?');
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(grid().column('betrag_je_region'), ['8', '1', '8']);
+    final c = list(dig(await app.backend.call('tables', {'store': 'groups'}), ['tables', 0, 'columns'])).firstWhere((c) => c['name'] == 'betrag_je_region');
+    expect(c['expr'], isNull);
+    expect(c['logic'], isNotNull);
+    // A rank and a running sum.
+    await after(() => pick(grid().ofColumn('betrag', W.perGroup).menu, W.runningSum).run!());
+    expect(grid().column('betrag_laufend'), ['3', '4', '9']);
+  });
+
   test('values are filled down, replaced, and columns get a width and stay in sight', () async {
     await open();
     final nav = app.screen.grid.nav!;

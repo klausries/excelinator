@@ -428,8 +428,10 @@ def misfits(dtype, path, column):
 def reshape(path, spec, key, note):
     """The table of a file built anew from itself, as `crates/xl-polars/src/reshape.rs`
     says (the same rules, so that both give the same table); written with `note`."""
-    spec = json.loads(spec)
-    df = pl.read_parquet(path)
+    _write(path, _reshaped(pl.read_parquet(path), json.loads(spec)), key, note)
+
+
+def _reshaped(df, spec):
     order = df.columns
     op = spec.get("op")
 
@@ -532,7 +534,7 @@ def reshape(path, spec, key, note):
         df = df.select(aggs) if not index else df.group_by(index, maintain_order=True).agg(aggs)
     else:
         raise ValueError("{0!r} is no way to build a table anew; there are unnest, nest, explode, implode, split, unpivot, pivot".format(op))
-    _write(path, df, key, note)
+    return df
 
 
 # Expressions of Polars as a person writes them (`pl.col("a").rolling_mean(3)`), from a
@@ -626,6 +628,118 @@ _HOW = {
 }
 
 
+def _steps_of(spec):
+    """The steps a table is made by (see the engine's `query::steps_of`)."""
+    if spec.get("steps") is not None:
+        return spec["steps"]
+    out = [{"op": "source", "table": spec["source"]}]
+    if (spec.get("join") or {}).get("table"):
+        out.append({"op": "join", **spec["join"]})
+    if (spec.get("filter") or "").strip():
+        out.append({"op": "filter", "when": spec["filter"]})
+    if spec.get("group") or spec.get("values"):
+        out.append({"op": "group", "by": spec.get("group") or [], "values": spec.get("values") or [], "every": spec.get("every") or {}})
+    if spec.get("sort"):
+        out.append({"op": "sort", "by": spec["sort"]})
+    return out
+
+
+def _group_values(values):
+    out = []
+    for v in values or []:
+        name = v.get("name") or v.get("column")
+        if name is None:
+            raise ValueError("a value of a group needs a `name`")
+        how = v.get("how") or "sum"
+        if v.get("expr"):
+            try:
+                e = expression(v["expr"])
+            except Exception as why:
+                raise ValueError("{0} = {1}: {2}".format(name, v["expr"], str(why).splitlines()[0])) from None
+        elif how == "count":
+            e = pl.len().cast(pl.Int64)
+        elif how not in _HOW:
+            raise ValueError("{0}: {1!r} is no way to take the value of a group; there are sum, mean, median, min, max, count, n_unique, first, last".format(name, how))
+        elif v.get("column") is None:
+            raise ValueError("the value {0!r} needs the `column` it is taken of".format(name))
+        else:
+            e = _HOW[how](pl.col(v["column"]))
+        out.append(e.alias(name))
+    return out
+
+
+def run_steps(steps, upto, read):
+    """The table the steps make (as `crates/xl-polars/src/steps.rs`), reading tables
+    with `read`; of the first `upto` steps where it is given."""
+    steps = steps[: len(steps) if upto is None else upto]
+    lf = None
+    for k, s in enumerate(steps):
+        op = s.get("op")
+
+        def at(why):
+            return ValueError("step {0} ({1}): {2}".format(k + 1, op, why))
+
+        if op == "source":
+            lf = read(s["table"]).lazy()
+            continue
+        if lf is None:
+            raise ValueError("the first step is a source")
+        try:
+            if op == "join":
+                other, on = s["table"], [(p[0], p[1]) for p in s.get("on") or []]
+                if not on:
+                    raise at("joined with {0!r}, the table needs `on`: pairs of columns [its own, that of {0}] whose values are the same".format(other))
+                right = read(other).lazy().unique(subset=[r for _, r in on], keep="first", maintain_order=True)
+                lf = lf.join(right, left_on=[m for m, _ in on], right_on=[r for _, r in on], how="inner" if s.get("how") == "inner" else "left", suffix="_" + other, maintain_order="left")
+            elif op == "filter":
+                lf = lf.filter(expression(s["when"]))
+            elif op == "add":
+                lf = lf.with_columns(expression(s["expr"]).alias(s["name"]))
+            elif op == "select":
+                lf = lf.select([pl.col(c) for c in s["columns"]])
+            elif op == "drop":
+                lf = lf.drop(s["columns"])
+            elif op == "rename":
+                lf = lf.rename(s["columns"])
+            elif op == "cast":
+                lf = lf.with_columns(pl.col(s["column"]).cast(type_of(s["dtype"]), strict=True))
+            elif op == "group":
+                by, values, every = list(s.get("by") or []), _group_values(s.get("values")), s.get("every") or {}
+                keys = []
+                for g in by:
+                    if g not in every:
+                        keys.append(pl.col(g))
+                    elif every[g] in ("month", "year"):
+                        keys.append(pl.col(g).dt.truncate("1mo" if every[g] == "month" else "1y").alias(g))
+                    else:
+                        raise at("{0} every {1!r}: dates are grouped by month or year".format(g, every[g]))
+                if by:
+                    lf = lf.group_by(keys, maintain_order=True).agg(values)
+                elif values:
+                    lf = lf.select(values)
+            elif op in ("unnest", "nest", "explode", "implode", "split", "unpivot", "pivot"):
+                lf = _reshaped(lf.collect(), s).lazy()
+            elif op == "sort":
+                order = [(o["column"], bool(o.get("desc"))) for o in s.get("by") or []]
+                if order:
+                    lf = lf.sort([c for c, _ in order], descending=[d for _, d in order], nulls_last=True, maintain_order=True)
+            elif op == "unique":
+                lf = lf.unique(subset=s.get("columns") or None, keep="first", maintain_order=True)
+            elif op == "head":
+                lf = lf.head(int(s.get("n") or 10))
+            elif op == "concat":
+                lf = pl.concat([lf.collect(), *[read(t) for t in s["tables"]]], how="diagonal_relaxed").lazy()
+            else:
+                raise at("{0!r} is no step".format(op))
+        except ValueError as e:
+            if str(e).startswith("step "):
+                raise
+            raise at(str(e).splitlines()[0]) from None
+    if lf is None:
+        raise ValueError("the first step is a source")
+    return lf.collect()
+
+
 def derive(spec, sources, path, key, note):
     """Make the table at `path` from other tables as `spec` says (see the engine's
     `tables::derive`): the rows of a source, joined, filtered, grouped, sorted.
@@ -640,58 +754,7 @@ def derive(spec, sources, path, key, note):
         return ValueError("{0} {1}: {2}".format(what, text, str(e).splitlines()[0]))
 
     try:
-        lf = pl.read_parquet(files[spec["source"]]).lazy()
-        join = spec.get("join") or {}
-        if join.get("table"):
-            other, on = join["table"], [(p[0], p[1]) for p in join.get("on") or []]
-            if not on:
-                raise ValueError("joined with {0!r}, the table needs `on`: pairs of columns [its own, that of {0}] whose values are the same".format(other))
-            right = pl.read_parquet(files[other]).lazy().unique(subset=[r for _, r in on], keep="first", maintain_order=True)
-            lf = lf.join(right, left_on=[m for m, _ in on], right_on=[r for _, r in on], how="left", suffix="_" + other, maintain_order="left")
-        if (spec.get("filter") or "").strip():
-            try:
-                lf = lf.filter(expression(spec["filter"]))
-            except Exception as e:
-                raise said("filter", spec["filter"], e) from None
-        group = list(spec.get("group") or [])
-        # Values without a group: one row, of all rows (a PivotTable with fields in
-        # »Werte« only gives the total).
-        total = not group and bool(spec.get("values"))
-        if group or total:
-            values = []
-            for v in spec.get("values") or []:
-                name = v.get("name") or v.get("column")
-                if name is None:
-                    raise ValueError("a value of a group needs a `name`")
-                how = v.get("how") or "sum"
-                if v.get("expr"):
-                    try:
-                        e = expression(v["expr"])
-                    except Exception as why:
-                        raise said(name, "= " + v["expr"], why) from None
-                elif how == "count":
-                    e = pl.len().cast(pl.Int64)
-                elif how not in _HOW:
-                    raise ValueError("{0}: {1!r} is no way to take the value of a group; there are sum, mean, median, min, max, count, n_unique, first, last".format(name, how))
-                elif v.get("column") is None:
-                    raise ValueError("the value {0!r} needs the `column` it is taken of".format(name))
-                else:
-                    e = _HOW[how](pl.col(v["column"]))
-                values.append(e.alias(name))
-            # A column of dates grouped by month or year (`every`): the first day of each.
-            every, by = spec.get("every") or {}, []
-            for g in group:
-                if g not in every:
-                    by.append(pl.col(g))
-                elif every[g] in ("month", "year"):
-                    by.append(pl.col(g).dt.truncate("1mo" if every[g] == "month" else "1y").alias(g))
-                else:
-                    raise ValueError("{0} every {1!r}: dates are grouped by month or year".format(g, every[g]))
-            lf = lf.select(values) if total else lf.group_by(by, maintain_order=True).agg(values)
-        order = [(o["column"], bool(o.get("desc"))) for o in spec.get("sort") or []]
-        if order:
-            lf = lf.sort([c for c, _ in order], descending=[d for _, d in order], nulls_last=True, maintain_order=True)
-        df = lf.collect()
+        df = run_steps(_steps_of(spec), spec.get("upto"), lambda name: pl.read_parquet(files[name]))
     except pl.exceptions.PolarsError as e:
         raise ValueError(str(e).splitlines()[0]) from None
 
