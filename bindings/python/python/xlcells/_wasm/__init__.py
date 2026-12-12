@@ -237,6 +237,11 @@ def _host(name, args, blobs):
         return {"ok": None}, []
     if name == "expressions":
         return {"ok": shim.expressions(*args)}, []
+    if name == "reshape":
+        shim.reshape(*args)
+        return {"ok": None}, []
+    if name == "misfits":
+        return {"ok": shim.misfits(*args)}, []
     if name == "derive":
         return {"ok": shim.derive(args[0], [tuple(s) for s in args[1]], *args[2:])}, []
     if name == "check_port":

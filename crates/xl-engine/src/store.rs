@@ -93,6 +93,30 @@ pub trait Backend {
         Ok(Vec::new())
     }
 
+    /// The rows of `data` whose value is no value of the type `dtype` (a cast would lose
+    /// it): what changing a column to the type would refuse. Here for the engine's kinds;
+    /// a backend with types of its own says it for those.
+    fn misfits(&self, _path: &Path, _column: &str, dtype: &str, data: &Data) -> Result<Vec<usize>, String> {
+        let like = Frame::of(vec![Column::new("v", crate::tables::empty(dtype, 1)?)])?;
+        // As a cast of Polars reads a text: a whole number, a number, true or false; a
+        // moment as the app writes it.
+        let fits = |t: &str| match dtype {
+            "Int64" => matches!(data, Data::Float64(_)) || t.trim().parse::<i64>().is_ok(),
+            "Float64" => t.trim().parse::<f64>().is_ok(),
+            "Boolean" => matches!(t.trim(), "true" | "false"),
+            "String" | "Null" => true,
+            _ => crate::view::frame_from_rows(&json!([{ "v": t }]), &like).is_ok(),
+        };
+        Ok((0..data.len()).filter(|&k| data.text(k).is_some_and(|t| !fits(&t))).collect())
+    }
+
+    /// Build the table at `path` anew from itself as `spec` says (see
+    /// `crates/xl-polars/src/reshape.rs`): written with `note`, which the caller then
+    /// makes fit the columns there are.
+    fn reshape(&self, _path: &Path, _spec: &str, _note: &str) -> Result<(), String> {
+        Err("a table is built anew where Polars is built in: not here".into())
+    }
+
     /// The kind (`Int64`, `String`, …) that holds values of a type.
     fn kind_of(&self, dtype: &str) -> Result<String, String> {
         Err(format!("a column of the type {dtype:?} cannot be made here; the types are Int64, Float64, String, Boolean, Date"))
@@ -757,6 +781,32 @@ pub fn patch(b: &dyn Backend, dir: &Path, region: &str, patch: &J) -> Result<usi
     }
     let new = crate::view::patched(&old, patch)?;
     write_frame(b, dir, region, &new)?;
+    // What is typed in is checked hard (crate::checks): the rows it touched; a check
+    // broken leaves the table as it was.
+    if let Ok((path, Some(note))) = file_of(b, dir, region) {
+        if note["columns"].as_array().into_iter().flatten().any(|c| c["check"].is_object()) {
+            let moved = crate::view::moved(old.height, patch);
+            let mut touched: Vec<usize> = patch["set"].as_array().into_iter().flatten().filter_map(|s| s["row"].as_u64().and_then(|r| moved.get(r as usize).copied().flatten())).collect();
+            let kept: HashSet<usize> = moved.iter().flatten().copied().collect();
+            touched.extend((0..new.height).filter(|k| !kept.contains(k)));
+            touched.sort_unstable();
+            touched.dedup();
+            let when = |f: &str| crate::tables::evaluate(b, dir, region, f);
+            let broken = crate::checks::violations(&read_parquet(b, &path)?, &note, Some(&touched), Some(&when));
+            match broken {
+                Ok(v) if v.is_empty() => {}
+                Ok(v) => {
+                    write_frame(b, dir, region, &old)?;
+                    let more = if v.len() > 1 { format!(" (und {} weitere)", v.len() - 1) } else { String::new() };
+                    return Err(format!("{}{more}. Nichts wurde geändert.", v.first().map_or(String::new(), |x| x.said.clone())));
+                }
+                Err(why) => {
+                    write_frame(b, dir, region, &old)?;
+                    return Err(why);
+                }
+            }
+        }
+    }
     // Data alone: a row that is not as its column is goes with its row (with a workbook
     // it stays where it lies in the sheet).
     if !dir.join(WORKBOOK).exists() {
@@ -1660,7 +1710,7 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
     };
     let item = |c: &J| {
         let mut o = json!({ "name": c["name"], "dtype": c["dtype"] });
-        for key in ["cell", "formula", "why", "polars", "expr", "derived", "format"] {
+        for key in ["cell", "formula", "why", "polars", "expr", "derived", "format", "about", "align", "wrap", "check", "rules", "via"] {
             if !c[key].is_null() {
                 o[key] = c[key].clone();
             }
@@ -1715,6 +1765,13 @@ pub fn tables(b: &dyn Backend, dir: &Path) -> Result<Vec<J>, String> {
                 "file": path.strip_prefix(dir).unwrap_or(path).display().to_string(),
                 "columns": columns,
             });
+            // What the table says beside its data (crate::tables::TABLE_PROPS), its key, the
+            // relations to other tables and its measures.
+            for key in ["about", "style", "row_rules", "key", "relations", "measures", "query"] {
+                if !note[key].is_null() {
+                    table[key] = note[key].clone();
+                }
+            }
             // A table made from others: how.
             if note["derived"].is_object() {
                 table["derived"] = note["derived"].clone();

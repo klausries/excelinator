@@ -17,5 +17,8 @@ xl-opc = { version = "0.1.0", path = "../xl-opc" }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = "0.2"
 
+[dev-dependencies]
+proptest = "1.6"
+
 [lints]
 workspace = true

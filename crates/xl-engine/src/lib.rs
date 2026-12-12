@@ -14,6 +14,7 @@
 //!   are the document.
 
 pub mod apply;
+pub mod checks;
 pub mod codegen;
 pub mod data;
 pub mod excel;
@@ -21,9 +22,12 @@ pub mod frame;
 pub mod ir;
 pub mod lift;
 pub mod define;
+pub mod dtype;
 pub mod modern;
 pub mod pivots;
 pub mod long;
+pub mod marks;
+pub mod path;
 pub mod plans;
 pub mod refresh;
 pub mod port;

@@ -6,9 +6,13 @@ extension _Data on App {
   /// come page by page as they are shown.
   Future<void> _loadRows() async {
     if (table == null) return;
-    final r = await _api('rows', {'store': place.store, 'region': place.item, 'view': view.spec, 'offset': 0, 'limit': App.pageRows, 'summary': true});
+    final r = await _api('rows', {'store': place.store, 'region': place.item, 'expand': _opened, 'view': view.spec, 'offset': 0, 'limit': App.pageRows, 'summary': true});
     _pages.clear();
     _asked.clear();
+    broken.clear();
+    marks.clear();
+    _broke(r);
+    brokenRows = (r['broken_rows'] as num?)?.toInt() ?? 0;
     _pages[0] = (list(r['rows']), (r['index'] as List).cast<int>());
     await _loadCard();
     total = r['total'] as int;
@@ -36,6 +40,21 @@ extension _Data on App {
     }
   }
 
+  /// Keeps what breaks a check in the rows of an answer (by the row's number in the
+  /// table and the column), as the cells say it.
+  void _broke(Json r) {
+    for (final v in list(r['broken'])) {
+      final at = ((v['row'] as num).toInt(), '${v['column']}');
+      broken[at] = [?broken[at], '${v['said']}'].join('\n');
+    }
+    // How the rules of the columns mark the cells read.
+    for (final row in ((r['marks'] as Map?) ?? const {}).entries) {
+      for (final m in ((row.value as Map?) ?? const {}).entries) {
+        marks[(int.parse('${row.key}'), '${m.key}')] = (m.value as Map).cast();
+      }
+    }
+  }
+
   /// A row of the view with its number in the table; null while its page is fetched
   /// (which this starts: the screen is made anew when it is there).
   (Json, int)? _row(int r) {
@@ -47,9 +66,12 @@ extension _Data on App {
         // screen, which this is called from).
         _do(() async {
           try {
-            final got = await _api('rows', {'store': store, 'region': item, 'view': spec, 'offset': p * App.pageRows, 'limit': App.pageRows});
+            final got = await _api('rows', {'store': store, 'region': item, 'expand': _opened, 'view': spec, 'offset': p * App.pageRows, 'limit': App.pageRows});
             // Only if this is still what is shown.
-            if (place.store == store && place.item == item && _asked.contains(p)) _pages[p] = (list(got['rows']), (got['index'] as List).cast<int>());
+            if (place.store == store && place.item == item && _asked.contains(p)) {
+              _pages[p] = (list(got['rows']), (got['index'] as List).cast<int>());
+              _broke(got);
+            }
           } catch (_) {
             _asked.remove(p);
           }
@@ -83,6 +105,150 @@ extension _Data on App {
     view = to;
     await _loadRows();
     _changed();
+  }
+
+  /// Another type for a column of data. First it is looked at what would not fit: those
+  /// values are named, and only if the person wants it they become empty.
+  Future<void> _setType(String name, String to) async {
+    if (!isLogicColumn(name)) {
+      final dry = await _api('set_type', {'store': place.store, 'region': place.item, 'name': name, 'dtype': to, 'dry': true});
+      final count = (dry['misfits'] as num?)?.toInt() ?? 0;
+      if (count > 0) {
+        final first = [for (final m in list(dry['first']).take(3)) 'Zeile ${(m['row'] as num) + 1}: »${m['value']}«'].join(', ');
+        if (!await host.confirm('${counted(count, 'Wert passt', 'Werte passen')} nicht zum Typ ${typeShown(to)} ($first${count > 3 ? ', …' : ''}). Trotzdem ändern? ${count == 1 ? 'Er wird' : 'Sie werden'} leer.')) {
+          say('Der Typ von $name bleibt, wie er war.');
+          return;
+        }
+        await _change('set_type', {'region': place.item, 'name': name, 'dtype': to, 'force': true}, (_) => 'Spalte $name ist jetzt ${typeShown(to)}; ${counted(count, 'Wert ist', 'Werte sind')} leer.');
+        return;
+      }
+    }
+    await _change('set_type', {'region': place.item, 'name': name, 'dtype': to}, (_) => 'Spalte $name ist jetzt $to.');
+  }
+
+  /// Builds the table shown anew from itself (»Umformen«): first what it gives is said
+  /// (columns, rows before and after), and only on a yes it is done.
+  Future<void> _reshape(Json spec, String done) async {
+    if (!await _freeHere()) return;
+    final Json dry;
+    try {
+      dry = await _api('reshape', {'store': place.store, 'region': place.item, 'spec': spec, 'dry': true});
+    } catch (e) {
+      say('$e', error: true);
+      return;
+    }
+    final cols = [for (final c in list(dry['columns'])) c['name']].join(', ');
+    final before = (dry['rows_before'] as num?)?.toInt() ?? 0, after = (dry['rows'] as num?)?.toInt() ?? 0;
+    final rowsSaid = before == after ? '${counted(after, 'Zeile', 'Zeilen')} wie bisher' : '${counted(after, 'Zeile', 'Zeilen')} statt $before';
+    if (!await host.confirm('So sieht die Tabelle danach aus: Spalten $cols; $rowsSaid. Umformen? (Rückgängig geht danach wie immer.)')) return;
+    await _change('reshape', {'region': place.item, 'spec': spec}, (_) => '$done.');
+  }
+
+  /// How the values of a column stand: left, centered, right; wrapped or not.
+  List<Act> _alignMenu(Json c) {
+    final name = c['name'] as String;
+    Future<void> set(Json change, String said) => _change('set_column', {'region': place.item, 'name': name, 'set': change}, (_) => 'Spalte $name: $said.');
+    return [
+      Act(W.alignLeft, id: 'align.left', () => _do(() => set({'align': c['align'] == 'left' ? null : 'left'}, W.alignLeft)), on: c['align'] == 'left'),
+      Act(W.alignCenter, id: 'align.center', () => _do(() => set({'align': c['align'] == 'center' ? null : 'center'}, W.alignCenter)), on: c['align'] == 'center'),
+      Act(W.alignRight, id: 'align.right', () => _do(() => set({'align': c['align'] == 'right' ? null : 'right'}, W.alignRight)), on: c['align'] == 'right'),
+      Act(W.wrap, id: 'align.wrap', () => _do(() => set({'wrap': c['wrap'] == true ? null : true}, W.wrap)), on: c['wrap'] == true),
+    ];
+  }
+
+  /// Excel's »Bedingte Formatierung« of a column: data bars, colour scales, rules that
+  /// highlight; each one more rule of the column, »Regeln löschen« takes them all.
+  List<Act> _ruleMenu(Json c) {
+    final name = c['name'] as String;
+    final now = list(c['rules']);
+    Future<void> add(Json rule, String said) => _change('set_column', {'region': place.item, 'name': name, 'set': {'rules': [...now, rule]}}, (_) => 'Spalte $name: $said.');
+    Future<void> ask(String question, String op, String said) async {
+      final got = await host.ask(question, initial: '');
+      if (got == null || got.trim().isEmpty) return;
+      final value = numberOf(got.trim()) ?? '"${got.trim().replaceAll('"', '""')}"';
+      await add({'kind': 'when', 'when': '=[@$name]$op$value', 'fill': '#ffc7ce', 'color': '#9c0006'}, '$said ${got.trim()} hervorgehoben');
+    }
+
+    return [
+      Act(W.dataBars, id: 'rule.bar', () => _do(() => add({'kind': 'bar', 'fill': '#9ecae1'}, 'Datenbalken'))),
+      Act(W.colorScale, id: 'rule.scale', () => _do(() => add({'kind': 'scale', 'colors': ['#f8696b', '#ffeb84', '#63be7b']}, 'Farbskala rot–gelb–grün'))),
+      Act(W.highlightRules, id: 'rule.highlight', null, menu: [
+        Act(W.greaterThan, id: 'rule.greater', () => _do(() => ask('Zellen hervorheben, die größer sind als:', '>', 'größer als'))),
+        Act(W.lessThan, id: 'rule.less', () => _do(() => ask('Zellen hervorheben, die kleiner sind als:', '<', 'kleiner als'))),
+        Act(W.equalTo, id: 'rule.equal', () => _do(() => ask('Zellen hervorheben, die gleich sind:', '=', 'gleich'))),
+        Act(W.duplicates, id: 'rule.duplicate', () => _do(() => add({'kind': 'duplicate', 'fill': '#ffc7ce', 'color': '#9c0006'}, 'doppelte Werte hervorgehoben'))),
+      ]),
+      Act(W.topBottom, id: 'rule.top', null, menu: [
+        Act(W.top10, id: 'rule.top10', () => _do(() => add({'kind': 'top', 'n': 10, 'fill': '#c6efce', 'color': '#006100'}, 'obere 10 hervorgehoben'))),
+        Act(W.bottom10, id: 'rule.bottom10', () => _do(() => add({'kind': 'top', 'n': 10, 'bottom': true, 'fill': '#ffc7ce', 'color': '#9c0006'}, 'untere 10 hervorgehoben'))),
+      ]),
+      Act(W.newRule, id: 'rule.formula', () => _do(() async {
+        final got = await host.ask('Neue Regel: eine Formel der Zeile; wo sie WAHR ergibt, wird die Zelle hervorgehoben (z. B. =[@$name]>1000):', initial: '=');
+        if (got == null || got.trim().replaceFirst('=', '').trim().isEmpty) return;
+        await add({'kind': 'when', 'when': got.trim(), 'fill': '#fff2cc', 'bold': true}, 'Regel ${got.trim()}');
+      })),
+      if (now.isNotEmpty) Act(W.clearRules, id: 'rule.clear', () => _do(() => _change('set_column', {'region': place.item, 'name': name, 'set': {'rules': null}}, (_) => 'Spalte $name: keine Regeln mehr.'))),
+    ];
+  }
+
+  /// What the values of a column must be (Excel's »Datenüberprüfung«): each check of
+  /// the column to set or take away. What is typed in afterwards is checked; what is there
+  /// already is only marked.
+  List<Act> _checkMenu(Json c) {
+    final name = c['name'] as String;
+    final Json now = (c['check'] as Map?)?.cast() ?? {};
+    Future<void> set(Json change) async {
+      final next = {...now, ...change}..removeWhere((_, v) => v == null || v == false);
+      final r = await _change('set_column', {'region': place.item, 'name': name, 'set': {'check': next.isEmpty ? null : next}}, (_) => next.isEmpty ? 'Spalte $name hat keine Regel mehr.' : 'Regel für $name: ${checkWords(next)}.');
+      if (r != null && brokenRows > 0) say('${counted(brokenRows, 'Zeile verstößt', 'Zeilen verstoßen')} schon jetzt gegen eine Regel: Sie sind rot umrandet.');
+    }
+
+    return [
+      Act(W.checkRequired, id: 'check.required', () => _do(() => set({'required': now['required'] != true})), on: now['required'] == true, tip: 'Jede Zeile braucht einen Wert'),
+      Act(W.checkUnique, id: 'check.unique', () => _do(() => set({'unique': now['unique'] != true})), on: now['unique'] == true, tip: 'Kein Wert darf zweimal vorkommen'),
+      Act(W.checkRange, id: 'check.range', () => _do(() async {
+        final got = await host.ask('Erlaubte Werte von $name (z. B. »0 bis 100«, »ab 0«, »bis 2026-12-31«):', initial: [if (now['min'] != null) '${now['min']}', if (now['max'] != null) 'bis ${now['max']}'].join(' '));
+        if (got == null) return;
+        final m = RegExp(r'^\s*(?:ab\s+)?([^\s]+)?\s*(?:bis\s+([^\s]+))?\s*$').firstMatch(got.trim());
+        if (m == null) return say('»$got« ist kein Bereich: z. B. »0 bis 100«.', error: true);
+        Object? bound(String? t) => switch (t == null ? null : numberOf(t)) {
+          null => t,
+          final n when n == n.roundToDouble() && n.abs() < 1e15 => n.round(),
+          final n => n,
+        };
+        await set({'min': bound(m[1]), 'max': bound(m[2])});
+      }), on: now['min'] != null || now['max'] != null),
+      Act(W.checkAmong, id: 'check.among', () => _do(() async {
+        final got = await host.ask('Erlaubte Werte von $name, mit Komma getrennt:', initial: [for (final v in (now['among'] as List?) ?? const <Object?>[]) '$v'].join(', '));
+        if (got == null) return;
+        final values = [for (final v in got.split(',')) if (v.trim().isNotEmpty) v.trim()];
+        await set({'among': values.isEmpty ? null : values});
+      }), on: now['among'] != null),
+      Act(W.checkWhen, id: 'check.when', () => _do(() async {
+        final got = await host.ask('Regel als Formel der Zeile, die WAHR ergibt, wo die Zeile stimmt (z. B. =menge<=bestand):', initial: '${now['when'] ?? '='}');
+        if (got == null) return;
+        await set({'when': got.trim().replaceFirst(RegExp(r'^=\s*$'), '').isEmpty ? null : got.trim()});
+      }), on: now['when'] != null),
+      if (now.isNotEmpty) Act(W.checkNone, id: 'check.none', () => _do(() => _change('set_column', {'region': place.item, 'name': name, 'set': {'check': null}}, (_) => 'Spalte $name hat keine Regel mehr.'))),
+    ];
+  }
+
+  /// Whether a column of the table shown is calculated.
+  bool isLogicColumn(String name) => list(table?['columns']).any((c) => c['name'] == name && (c['logic'] != null || c['expr'] != null || c['derived'] == true));
+
+  /// The struct columns of the table shown that are opened, field by field (kept in the
+  /// layout of the store).
+  List<String> get _opened => [for (final o in (((info?['layout'] as Map?)?[place.item] as Map?)?['open'] as List?) ?? const <Object?>[]) '$o'];
+
+  /// Opens a struct column (its fields as columns beside) or closes it.
+  Future<void> _openFields(String name, bool open) async {
+    final now = _opened;
+    await _api('layout', {
+      'store': place.store,
+      'region': place.item,
+      'open': [for (final o in now) if (o != name) o, if (open) name],
+    });
+    await _show();
   }
 
   Future<Json?> _patch(Json patch, [String Function(Json)? done]) => _change('patch', {'region': place.item, 'patch': patch}, done);
@@ -500,13 +666,23 @@ extension _Data on App {
     final stack = t['kind'] == 'stack';
     final own = list(t['columns']);
     final byName = {for (final c in own) c['name'] as String: c};
+    // Struct columns opened: each field a column beside (`order.kunde`), typed into at
+    // its path; of a calculated struct only to read.
+    final opened = _opened;
     final columns = cells
         ? <Json>[
             {'name': 'name', 'dtype': 'String'},
             {'name': 'cell', 'dtype': 'String'},
             {'name': 'value', 'dtype': ''},
           ]
-        : own;
+        : <Json>[
+            for (final c in own) ...[
+              c,
+              if (opened.contains(c['name']))
+                for (final (field, type) in fieldsOf(c['polars'] ?? c['dtype']) ?? const <(String, String)>[])
+                  {'name': '${c['name']}.$field', 'dtype': engineKind(type), 'polars': type, 'of': c['name'], 'field': field, if (c['logic'] != null || c['derived'] == true || c['expr'] != null) 'derived': true},
+            ],
+          ];
     Json? sortOf(String name) => view.sort.where((s) => s['column'] == name).firstOrNull;
     final plain = t['kind'] == 'table' || stack;
     // A table made from others: its rows are what that gives, and it has calculated
@@ -579,6 +755,12 @@ extension _Data on App {
           });
         }
       }
+      if (beside == 'inspect') {
+        _do(() async {
+          await _loadInspect();
+          _changed();
+        });
+      }
       _changed();
     }
 
@@ -647,6 +829,9 @@ extension _Data on App {
       // what is typed into it is its formula.
       final calc = logic && except == null && !(stack && name == 'sheet');
       final item = cells ? row['name'] as String : name;
+      final wrong = broken[(number, name)];
+      final ruled = marks[(number, name)] ?? (c['of'] == null ? null : marks[(number, '${c['of']}')]);
+      final banded = (t['style'] as Map?)?['banded'] == true && r.isOdd;
       // What a cell holds, to type over: as it is written here (a number with its comma, a
       // date as 31.01.2026), so that what is read back is the value again.
       final raw = calc ? '= ${de(meta['logic'])}' : (value == null ? '' : value is num ? germanNumber(value) : value is bool ? shown(value) : value is String && RegExp(r'^(Date|Decimal)').hasMatch('${typeOf(meta)}') ? shownAs(value, typeOf(meta)) : '$value');
@@ -662,7 +847,10 @@ extension _Data on App {
           null => null,
         },
         ground: except != null ? Ground.own : !logic ? Ground.plain : meta['state'] != 'kept' ? Ground.calc : stale ? Ground.stale : Ground.kept,
-        tip: logic && except == null && meta['state'] == 'kept' && stale ? 'Noch der Wert vor der Änderung: Diese Formel rechnet die Mappe (Formeln › Neu berechnen). = ${de(meta['logic'])}' : except != null ? (except['logic'] != null ? 'Eigene Formel dieser Zeile: = ${de(except['logic'])}' : 'Fester Wert in einer berechneten Spalte') : logic ? '= ${de(meta['logic'])}' : meta['derived'] == true ? 'Ergibt sich aus ${spec?['source']}: dort ändern' : null,
+        mark: wrong == null && meta['align'] == null && ruled == null && !banded
+            ? null
+            : CellMark(wrong: wrong != null, align: meta['align'] as String?, fill: ruled?['fill'] as String? ?? (banded ? '#eef3f9' : null), color: ruled?['color'] as String?, bold: ruled?['bold'] == true, bar: (ruled?['bar'] as num?)?.toDouble()),
+        tip: wrong != null ? 'Verstößt gegen die Regel der Spalte: $wrong' : logic && except == null && meta['state'] == 'kept' && stale ? 'Noch der Wert vor der Änderung: Diese Formel rechnet die Mappe (Formeln › Neu berechnen). = ${de(meta['logic'])}' : except != null ? (except['logic'] != null ? 'Eigene Formel dieser Zeile: = ${de(except['logic'])}' : 'Fester Wert in einer berechneten Spalte') : logic ? '= ${de(meta['logic'])}' : meta['derived'] == true ? 'Ergibt sich aus ${spec?['source']}: dort ändern' : null,
         tap: () {
           pickedCell = (r, name);
           pick(item, except);
@@ -683,6 +871,14 @@ extension _Data on App {
                   return;
                 }
                 final dtype = meta['dtype'] as String?;
+                if (meta['of'] != null) {
+                  _do(() => _patch({
+                    'set': [
+                      {'row': number, 'column': meta['of'], 'path': pathText(['${meta['field']}']), 'value': entered(meta, text)},
+                    ],
+                  }));
+                  return;
+                }
                 _do(() => _patch({
                   'set': [
                     cells ? {'name': row['name'], 'value': typed(text, dtype == 'String' ? 'String' : '')} : {'row': number, 'column': name, 'value': entered(meta, text)},
@@ -703,7 +899,7 @@ extension _Data on App {
       if (!built || c['expr'] != null || c['derived'] == true) return const [];
       Future<void> set(String to) async {
         if (to.isEmpty || to == now || !await _freeHere()) return;
-        await _change('set_type', {'region': place.item, 'name': name, 'dtype': to}, (_) => 'Spalte $name ist jetzt $to.');
+        await _setType(name, to);
       }
 
       return [
@@ -728,13 +924,88 @@ extension _Data on App {
       ];
     }
 
+    /// The table in its design: a line for each column with its name, type, formula,
+    /// number format and what it holds in words, each to change there.
+    List<Part> designList() {
+      final changeable = built && !cells && !stack;
+      Part typed(String value, String hint, void Function(String) done, {String? tip}) => changeable ? Entry(value, (text) => text == value ? null : done(text), hint: hint, tip: tip) : Words(value);
+      return [
+        Words('Entwurf von ${t['name']}: je Spalte eine Zeile. Die Daten bleiben, wie sie sind.', Tone.hint),
+        Listing(const ['Spalte', 'Typ', 'Formel', 'Zahlenformat', 'Regel', 'Beschreibung', ''], [
+          for (final (k, c) in own.indexed)
+            () {
+              final name = c['name'] as String;
+              final kinds = types(c);
+              final logic = c['logic'] as String?;
+              return ListRow([
+                if (changeable && c['derived'] != true) Entry(name, (to) => to.trim() == name || to.trim().isEmpty ? null : _do(() => _renameColumn(name, to.trim())), hint: 'Name') else Words(name, Tone.strong),
+                if (kinds.isNotEmpty) Act(typeShown(typeOf(c)), null, id: 'design.type', menu: kinds, tip: 'In Polars: ${typeOf(c)}') else Words(typeShown(typeOf(c))),
+                typed(logic == null ? (c['expr'] as String? ?? '') : '=${de(logic)}', 'Formel', (text) => _do(() => _setLogic(place.item!, name, text)), tip: 'Mit = eine Formel wie in Excel, mit pl. ein Ausdruck von Polars; leer: Werte'),
+                typed('${c['format'] ?? ''}', 'Standard', (text) => _do(() => _change('set_format', {'region': place.item, 'name': name, 'format': text.trim().isEmpty ? null : text.trim()}, (_) => 'Spalte $name: ${text.trim().isEmpty ? 'Standard' : text.trim()}.')), tip: 'Ein Zahlenformat, wie Excel es schreibt: #,##0.00 "€", 0.0%, dd.mm.yyyy'),
+                if (changeable && logic == null && c['expr'] == null) Act(c['check'] == null ? 'keine' : checkWords((c['check'] as Map).cast()), null, id: 'design.check', menu: _checkMenu(c), tip: 'Datenüberprüfung: was in die Spalte darf') else const Words(''),
+                typed('${c['about'] ?? ''}', 'Was die Spalte enthält', (text) => _do(() => _change('set_column', {'region': place.item, 'name': name, 'set': {'about': text.trim().isEmpty ? null : text.trim()}}, (_) => 'Spalte $name beschrieben.'))),
+                Parts(Lay.bar, [
+                  if (changeable && k > 0) Act('↑', id: 'design.up', () => _do(() => _moveColumn(name, k - 1)), tip: 'Eine Stelle nach vorn'),
+                  if (changeable && k < own.length - 1) Act('↓', id: 'design.down', () => _do(() => _moveColumn(name, k + 1)), tip: 'Eine Stelle nach hinten'),
+                ]),
+              ]);
+            }(),
+        ], wide: true),
+        if (changeable) Act(W.addColumn, id: 'design.add', () => _do(_askColumn), tip: 'Eine neue Spalte am Ende'),
+      ];
+    }
+
+    /// The ways to build the table anew from the column `c` (»Umformen«), as Power Query
+    /// has them; with several columns picked, those that take several take them.
+    List<Act> reshapes(Json c, int k) {
+      final name = c['name'] as String;
+      final (kind, _) = typeParts(typeOf(c));
+      final picked = switch (nav?.range) {
+        (_, _, final c0, final c1) when c0 <= k && k <= c1 && c1 > c0 => [for (var j = c0; j <= c1 && j < n; j++) columns[j]['name'] as String],
+        _ => [name],
+      };
+      final some = picked.length > 1 ? picked.join(', ') : name;
+      return [
+        if (kind == 'Struct') Act(W.unnest, id: 'reshape.unnest', () => _do(() => _reshape({'op': 'unnest', 'column': name}, 'Die Felder von $name sind jetzt Spalten'))),
+        if (kind == 'List' || kind == 'Array') Act(W.explode, id: 'reshape.explode', () => _do(() => _reshape({'op': 'explode', 'column': name}, 'Je Element von $name eine Zeile'))),
+        if (c['dtype'] == 'String') ...[
+          Act(W.splitColumns, id: 'reshape.split.columns', () => _do(() async {
+            final sep = await host.ask('Spalte $name teilen an:', initial: ',');
+            if (sep == null || sep.isEmpty) return;
+            await _reshape({'op': 'split', 'column': name, 'sep': sep, 'into': 'columns'}, '$name ist in Spalten geteilt');
+          })),
+          Act(W.splitList, id: 'reshape.split.list', () => _do(() async {
+            final sep = await host.ask('Text von $name teilen an:', initial: ',');
+            if (sep == null || sep.isEmpty) return;
+            await _reshape({'op': 'split', 'column': name, 'sep': sep, 'into': 'list'}, '$name ist jetzt eine Liste');
+          })),
+        ],
+        Act(W.implode, id: 'reshape.implode', () => _do(() => _reshape({'op': 'implode', 'by': picked}, 'Je Wert von $some eine Zeile; die anderen Spalten sind Listen')), tip: 'Je Wert von $some eine Zeile, die übrigen Spalten als Listen ihrer Werte'),
+        Act(W.unpivot, id: 'reshape.unpivot', () => _do(() async {
+          await _reshape({'op': 'unpivot', 'on': picked, 'variable': 'Attribut', 'value': 'Wert'}, '$some sind jetzt Zeilen (Attribut, Wert)');
+        }), tip: 'Die Spalten $some als Zeilen: ihr Name in »Attribut«, ihr Wert in »Wert«'),
+        Act(W.pivot, id: 'reshape.pivot', () => _do(() async {
+          final values = await host.ask('Spalte $name pivotieren: Welche Spalte liefert die Werte?', initial: [for (final o in own) if (o['name'] != name) o['name']].lastOrNull?.toString() ?? '');
+          if (values == null || values.trim().isEmpty) return;
+          await _reshape({'op': 'pivot', 'on': name, 'values': values.trim()}, 'Je Wert von $name eine Spalte');
+        })),
+        if (picked.length > 1)
+          Act(W.nest, id: 'reshape.nest', () => _do(() async {
+            final into = await host.ask('Name der Struktur aus $some:', initial: picked.first);
+            if (into == null || into.trim().isEmpty) return;
+            await _reshape({'op': 'nest', 'columns': picked, 'into': into.trim()}, '$some sind jetzt die Struktur ${into.trim()}');
+          })),
+      ];
+    }
+
     /// What can be done with a column, with a row, with a cell.
     List<Act> menu(int r, int k) {
       if (r < 0) {
         if (k < 0 || k >= n) return const [];
         final c = columns[k];
         final name = c['name'] as String, s = sortOf(name);
-        final real = built && !cells;
+        final field = c['of'] != null, isOpen = opened.contains(name);
+        final real = built && !cells && !field;
         final own = c['derived'] != true;
         final value = values.where((v) => v['name'] == name).firstOrNull;
         Json with_(Json change) => {...spec!, ...change};
@@ -743,7 +1014,15 @@ extension _Data on App {
           Act(W.sortDown, id: 'sort.down', () => sort(name, true), on: s?['desc'] == true),
           if (s != null) Act(W.unsort, id: 'unsort', () => sort(name, null)),
           // Filtered as Excel does: values to tick, numbers above or below, periods of dates.
-          if (!cells) ...[
+          if (field) ...[
+            Act.line,
+            Act(W.closeFields, id: 'column.close', () => _do(() => _openFields('${c['of']}', false)), tip: 'Die Felder von ${c['of']} wieder in einer Spalte'),
+          ],
+          if (fieldsOf(c['polars'] ?? c['dtype']) != null && !field && !cells) ...[
+            Act.line,
+            Act(isOpen ? W.closeFields : W.openFields, id: isOpen ? 'column.close' : 'column.open', () => _do(() => _openFields(name, !isOpen)), tip: isOpen ? 'Die Felder wieder in einer Spalte' : 'Jedes Feld als eigene Spalte daneben: zu lesen, zu ändern, zu filtern und zu sortieren; die Daten bleiben, wie sie sind'),
+          ],
+          if (!cells && !field) ...[
             Act.line,
             Act(W.filterValues, id: 'filter.values', () => _do(() async {
               pick(name);
@@ -813,6 +1092,10 @@ extension _Data on App {
               if (to != null) await _renameColumn(name, to);
             })),
             if (types(c) case final all when all.isNotEmpty) Act(W.type, id: 'type', null, menu: all),
+            Act(W.alignment, id: 'align', null, menu: _alignMenu(c)),
+            Act(W.condFormat, id: 'cond.format', null, menu: _ruleMenu(c), tip: 'Zellen nach ihrem Wert hervorheben, wie in Excel: Datenbalken, Farbskalen, Regeln'),
+            if (!isLogic(c)) Act(W.dataCheck, id: 'data.check', null, menu: _checkMenu(c), tip: 'Was in die Spalte darf, wie in Excels Datenüberprüfung: Pflichtfeld, eindeutig, Bereich, Liste, Formel'),
+            if (!made && !isLogic(c)) Act(W.reshape, id: 'reshape', null, menu: reshapes(c, k), tip: 'Die Tabelle aus sich selbst neu bauen, wie in Power Query: Strukturen, Listen, Texte, Spalten und Zeilen'),
             // How its numbers are shown (with a workbook, the workbook says it).
             if (byNames && const ['Int64', 'Float64'].contains(c['dtype']))
               Act(W.format, id: 'format', null, menu: [
@@ -949,6 +1232,11 @@ extension _Data on App {
         if (m.id != null) band.putIfAbsent(m.id!, () => m);
       }
     }
+    if (built && !cells) {
+      final style = ((t['style'] as Map?) ?? const {}).cast<String, Object?>();
+      final on = style['banded'] == true;
+      band['table.banded'] = Act('${on ? '☑' : '☐'} ${W.banded}', id: 'table.banded', () => _do(() => _change('set_table', {'region': place.item, 'set': {'style': {...style, 'banded': !on}}}, (_) => on ? 'Zeilen ohne Bänder.' : 'Gebänderte Zeilen.')), on: on, tip: 'Jede zweite Zeile leicht gefärbt; so steht es auch in der Excel-Datei');
+    }
     band['table.totals'] = Act('${totals ? '☑' : '☐'} ${W.totalRow}', id: 'table.totals', () => toggle('nototals'), on: totals, tip: 'Unter der Tabelle die Summe jeder Zahlenspalte');
     if (!cells) band['table.filters'] = Act('${filters ? '☑' : '☐'} ${W.filterButton}', id: 'table.filters', () => toggle('nofilters'), on: filters, tip: 'Im Kopf jeder Spalte ein Feld zum Filtern');
     if (plain && !stack && canChange) {
@@ -989,10 +1277,15 @@ extension _Data on App {
       // The picked cell holds a table: its rows, as a table.
       if (pickedCell case (final r, final name) when name == pickedName && !cells)
         if (tableOf(_row(r)?.$1[name], typeOf(byName[name] ?? const {})) case (final names, final inner)) ...[
-          Parts(Lay.bar, [Words('$name, Zeile ${r + 1}: ${counted(inner.length, 'Zeile', 'Zeilen')}', Tone.strong), if (inner.length > 50) const Words('die ersten 50', Tone.soft)]),
+          Parts(Lay.bar, [Words('$name, Zeile ${r + 1}: ${counted(inner.length, 'Zeile', 'Zeilen')}', Tone.strong), if (inner.length > 50) const Words('die ersten 50', Tone.soft), if (beside != 'inspect') Act(W.edit, id: 'inspect.open', _inspect, tip: 'Die Zeilen dieser Zelle neben den Daten ändern')]),
           Listing(names, [for (final row in inner.take(50)) ListRow([for (final x in row) Words(x)])]),
         ],
-      DataGrid(
+      if (brokenRows > 0 && !cells)
+        Parts(Lay.bar, [
+          Words('${counted(brokenRows, 'Zeile verstößt', 'Zeilen verstoßen')} gegen eine Regel einer Spalte (rot umrandet).', Tone.warn),
+          Act(view.invalid ? W.allRows : W.onlyBroken, id: 'only.broken', () => _review(() => view.invalid = !view.invalid), on: view.invalid),
+        ]),
+      if (design && !cells) ...designList() else DataGrid(
         cols: [
           for (final (k, c) in columns.indexed)
             () {

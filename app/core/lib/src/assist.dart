@@ -238,6 +238,7 @@ extension Assist on App {
   /// Reads what the picked column holds in the rows shown (not counting its own filter:
   /// its values stay to choose from).
   Future<void> _loadCard() async {
+    await _loadInspect();
     final name = pickedName, t = table;
     if (beside != 'card' || name == null || t == null || t['kind'] == 'cells' || !list(t['columns']).any((c) => c['name'] == name)) {
       card = null;

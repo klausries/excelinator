@@ -75,6 +75,56 @@ detach	Datei	Informationen	Ohne Mappe weiterarbeiten …	own
 data	Ansicht	Arbeitsmappenansichten	Daten	own
 book	Ansicht	Arbeitsmappenansichten	Mappe	own
 card	Ansicht	Anzeigen	Spaltenkarte	own
+inspect	Ansicht	Anzeigen	Zelle (Inspektor)	own
+inspect.top	Seite	Zelle	Spaltenname (oberste Ebene)	own
+inspect.up	Seite	Zelle	↑ (Element nach oben)	own
+inspect.remove	Seite	Zelle	✕ (Element entfernen)	own
+inspect.add	Seite	Zelle	+ Element	own
+inspect.open	Seite	Zelle	Bearbeiten …	own
+design.view	Tabellenentwurf	Ansicht	Entwurfsansicht	excel
+design.type	Entwurf	Spalte	Typ	own
+design.up	Entwurf	Spalte	↑	own
+design.down	Entwurf	Spalte	↓	own
+design.add	Entwurf	Spalte	+ Spalte	own
+align	Start	Ausrichtung	Ausrichtung	excel
+align.left	Spaltenkopf	Ausrichtung	Linksbündig	excel
+align.center	Spaltenkopf	Ausrichtung	Zentriert	excel
+align.right	Spaltenkopf	Ausrichtung	Rechtsbündig	excel
+align.wrap	Spaltenkopf	Ausrichtung	Textumbruch	excel
+cond.format	Start	Formatvorlagen	Bedingte Formatierung	excel
+rule.bar	Spaltenkopf	Bedingte Formatierung	Datenbalken	excel
+rule.scale	Spaltenkopf	Bedingte Formatierung	Farbskalen	excel
+rule.highlight	Spaltenkopf	Bedingte Formatierung	Regeln zum Hervorheben von Zellen	excel
+rule.greater	Spaltenkopf	Bedingte Formatierung	Größer als …	excel
+rule.less	Spaltenkopf	Bedingte Formatierung	Kleiner als …	excel
+rule.equal	Spaltenkopf	Bedingte Formatierung	Gleich …	excel
+rule.duplicate	Spaltenkopf	Bedingte Formatierung	Doppelte Werte	excel
+rule.top	Spaltenkopf	Bedingte Formatierung	Obere/untere Regeln	excel
+rule.top10	Spaltenkopf	Bedingte Formatierung	Obere 10 Elemente	excel
+rule.bottom10	Spaltenkopf	Bedingte Formatierung	Untere 10 Elemente	excel
+rule.formula	Spaltenkopf	Bedingte Formatierung	Neue Regel …	excel
+rule.clear	Spaltenkopf	Bedingte Formatierung	Regeln löschen	excel
+table.banded	Tabellenentwurf	Tabellenformatoptionen	Gebänderte Zeilen	excel
+data.check	Spaltenkopf	Datenüberprüfung	Datenüberprüfung	excel
+check.required	Spaltenkopf	Datenüberprüfung	Pflichtfeld	own
+check.unique	Spaltenkopf	Datenüberprüfung	Eindeutig	own
+check.range	Spaltenkopf	Datenüberprüfung	Bereich …	own
+check.among	Spaltenkopf	Datenüberprüfung	Liste …	own
+check.when	Spaltenkopf	Datenüberprüfung	Benutzerdefiniert (Formel) …	own
+check.none	Spaltenkopf	Datenüberprüfung	Alle löschen	excel
+design.check	Entwurf	Spalte	Regel	own
+only.broken	Seite	Regeln	Nur diese Zeilen zeigen	own
+reshape	Spaltenkopf	Umformen	Umformen	own
+reshape.unnest	Spaltenkopf	Umformen	Struktur in Spalten auflösen	own
+reshape.explode	Spaltenkopf	Umformen	Auf neue Zeilen erweitern (Liste in Zeilen auflösen)	excel
+reshape.split.columns	Spaltenkopf	Umformen	Spalte teilen	excel
+reshape.split.list	Spaltenkopf	Umformen	Text in Liste teilen	own
+reshape.implode	Spaltenkopf	Umformen	Zeilen zu Listen zusammenfassen	own
+reshape.unpivot	Spaltenkopf	Umformen	Spalten entpivotieren	excel
+reshape.pivot	Spaltenkopf	Umformen	Spalte pivotieren	excel
+reshape.nest	Spaltenkopf	Umformen	Spalten zu Struktur zusammenfassen	own
+column.open	Spaltenkopf	Felder	Felder aufklappen	own
+column.close	Spaltenkopf	Felder	Felder zuklappen	own
 history	Ansicht	Anzeigen	Versionsverlauf	excel
 legend	Ansicht	Anzeigen	Zeichen und Farben	own
 save.view	Ansicht	Blattansicht	Neue Ansicht …	own

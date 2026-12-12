@@ -76,6 +76,7 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("open", Class::Other, "open_workbook", "Workbook.to_store"),
     ("tables", Class::Read, "describe", "tables"),
     ("rows", Class::Read, "read_region", "read"),
+    ("cell", Class::Read, "app_call", "cell"),
     ("profile", Class::Read, "app_call", "- read() and Polars"),
     ("preview", Class::Alone, "app_call", "- set_formula on a copy"),
     ("state", Class::Read, "app_call", "- the version: app_call"),
@@ -98,6 +99,9 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("sample", Class::Other, "app_call", "- a workbook to try the app on: xlcells.openpyxl.load_workbook of any"),
     ("set_type", Class::Change, "app_call", "set_type"),
     ("set_format", Class::Change, "set_format", "set_format"),
+    ("set_column", Class::Change, "set_column", "set_column"),
+    ("reshape", Class::Change, "reshape_table", "reshape"),
+    ("set_table", Class::Change, "set_table", "set_table"),
     ("rename_column", Class::Change, "rename_column", "rename_column"),
     ("drop_column", Class::Change, "drop_column", "drop_column"),
     ("drop_table", Class::Change, "drop_table", "drop_table"),
@@ -299,7 +303,14 @@ fn cells_of(long: &crate::engine::data::Frame) -> Result<J, String> {
 /// the number of each row in the region (what `patch` takes).
 pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
     let df = store::read_region(dir, text_arg(args, "region")?)?;
-    let keep = view::rows(&df, &args["view"])?;
+    let mut keep = view::rows(&df, &args["view"])?;
+    // What breaks a check of a column, or a relation (soft: it stays and is said); with
+    // the view's `invalid`, only those rows.
+    let broken = if crate::engine::long::is_long(&df) { Vec::new() } else { xl_engine::checks::of_table(&*crate::engine::backend(), dir, text_arg(args, "region")?).unwrap_or_default() };
+    if args["view"]["invalid"] == true {
+        let rows: std::collections::HashSet<usize> = broken.iter().map(|v| v.row).collect();
+        keep.retain(|k| rows.contains(k));
+    }
     let (offset, limit) = (args["offset"].as_u64().unwrap_or(0) as usize, args["limit"].as_u64().unwrap_or(200) as usize);
     let page: Vec<usize> = keep.iter().skip(offset).take(limit).copied().collect();
     let mut part = view::taken(&df, &page);
@@ -311,11 +322,84 @@ pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
         }
         store::rows_json(&part, 0, usize::MAX)?
     };
+    let mut rows = rows;
+    // Struct columns opened in the grid: each field beside, as `order.kunde`.
+    for name in args["expand"].as_array().into_iter().flatten().filter_map(J::as_str) {
+        let Some(c) = part.column(name) else { continue };
+        let values: Vec<Option<J>> = (0..part.height).map(|k| c.data.text(k).and_then(|t| serde_json::from_str::<J>(&t).ok())).collect();
+        for (k, row) in rows.as_array_mut().into_iter().flatten().enumerate() {
+            let Some(J::Object(fields)) = values.get(k).cloned().flatten() else { continue };
+            for (field, v) in fields {
+                let shown = match v {
+                    J::Array(_) | J::Object(_) => J::String(v.to_string()),
+                    other => other,
+                };
+                row[format!("{name}.{field}")] = shown;
+            }
+        }
+    }
     let mut out = json!({ "total": keep.len(), "all": df.height, "offset": offset, "index": page, "rows": rows });
+    // How the cells shown are marked by rules (crate::marks): `marks` by row of the table.
+    if !crate::engine::long::is_long(&df) {
+        let b = crate::engine::backend();
+        let region = text_arg(args, "region")?;
+        if let Some((_, note)) = xl_engine::store::noted_files(&*b, dir).unwrap_or_default().into_iter().find(|(_, n)| n["region"] == region) {
+            let ruled = note["row_rules"].as_array().is_some_and(|r| !r.is_empty()) || note["columns"].as_array().into_iter().flatten().any(|c| c["rules"].as_array().is_some_and(|r| !r.is_empty()));
+            if ruled {
+                let when = |f: &str| xl_engine::tables::evaluate(&*b, dir, region, f);
+                out["marks"] = xl_engine::marks::marks(&df, &note, &page, &when)?;
+            }
+        }
+    }
+    if !broken.is_empty() {
+        let on_page: std::collections::HashSet<usize> = page.iter().copied().collect();
+        out["broken"] = J::Array(broken.iter().filter(|v| on_page.contains(&v.row)).map(xl_engine::checks::Violation::json).collect());
+        out["broken_rows"] = json!(broken.iter().map(|v| v.row).collect::<std::collections::BTreeSet<_>>().len());
+    }
+    // Lists and structs: each value short, as a cell shows it (`3 Werte: 12, 15, 9`).
+    let nested = nested_types(dir, text_arg(args, "region")?);
+    if !nested.is_empty() {
+        let mut short = serde_json::Map::new();
+        for (name, t) in &nested {
+            let Some(c) = part.column(name) else { continue };
+            let values: Vec<J> = (0..part.height).map(|k| c.data.text(k).map_or(J::Null, |text| json!(t.short(&serde_json::from_str(&text).unwrap_or(J::String(text)), 60)))).collect();
+            short.insert(name.clone(), J::Array(values));
+        }
+        out["short"] = J::Object(short);
+    }
     if args["summary"] == true {
         out["summary"] = view::summary(&df, &keep);
     }
     Ok(out)
+}
+
+/// The columns of a table whose values have parts (lists, arrays, structs), with their type.
+fn nested_types(dir: &Path, region: &str) -> Vec<(String, xl_engine::dtype::Type)> {
+    let Ok(listed) = store::tables(dir) else { return Vec::new() };
+    let Some(table) = listed.iter().find(|t| t["name"] == region) else { return Vec::new() };
+    table["columns"].as_array().into_iter().flatten().filter_map(|c| Some((c["name"].as_str()?.to_string(), xl_engine::dtype::Type::parse(c["polars"].as_str()?).ok()?))).filter(|(_, t)| t.nested()).collect()
+}
+
+/// One cell for the inspector of the app: its value (lists and structs as JSON), its
+/// type as a tree (`xl_engine::dtype::Type::tree`) and how it is shown short.
+fn cell(dir: &Path, args: &J) -> Result<J, String> {
+    let region = text_arg(args, "region")?;
+    let column = text_arg(args, "column")?;
+    let row = args["row"].as_u64().ok_or("`row` is the row of the table, counted from 0")? as usize;
+    let df = store::read_region(dir, region)?;
+    let c = df.column(column).ok_or_else(|| format!("{region:?} has no column {column:?}"))?;
+    if row >= df.height {
+        return Err(format!("{region:?} has the rows 0 to {}", df.height.saturating_sub(1)));
+    }
+    let listed = store::tables(dir)?;
+    let entry = listed.iter().find(|t| t["name"] == region).and_then(|t| t["columns"].as_array()?.iter().find(|x| x["name"] == column).cloned()).unwrap_or(J::Null);
+    let t = xl_engine::dtype::Type::parse(entry["polars"].as_str().or(entry["dtype"].as_str()).unwrap_or(c.data.type_name())).unwrap_or(xl_engine::dtype::Type::Plain(c.data.type_name().into()));
+    let text = c.data.text(row);
+    let value = match (&text, t.nested()) {
+        (Some(text), true) => serde_json::from_str(text).unwrap_or(J::String(text.clone())),
+        _ => store::rows_json(&df.slice(row, 1).select([column])?, 0, 1)?[0][column].clone(),
+    };
+    Ok(json!({ "region": region, "row": row, "column": column, "type": t.tree(), "value": value, "short": t.short(&value, 60), "format": entry["format"], "logic": entry["logic"] }))
 }
 
 /// A number of a cell as its format shows it, roughly: dates, percent, fixed decimals
@@ -740,6 +824,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         "rows" => rows(&dir()?, args),
         // What a column holds in the rows of a view, to show beside it.
+        "cell" => cell(&dir()?, args),
         "profile" => {
             let df = store::read_region(&dir()?, text_arg(args, "region")?)?;
             view::profile(&df, &view::rows(&df, &args["view"])?, text_arg(args, "column")?, args["most"].as_u64().map_or(8, |n| n as usize))
@@ -957,10 +1042,45 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             free(&dir, region)?;
             change(&dir, &format!("format of {region}[{name}]"), || tables::set_format(&dir, region, name, args["format"].as_str()).map(|_| json!({})))
         }
+        // What a column or a table says beside its data (its description, alignment,
+        // checks, rules): `set` holds the keys to change, `null` takes one away.
+        // A table built anew from itself (see `xl_engine::tables::reshape`): `spec` says how.
+        "reshape" => {
+            let (dir, region) = (dir()?, text_arg(args, "region")?);
+            // `dry`: what it gives, on a copy: the columns with their types, the number of
+            // rows before and after, the first rows.
+            if args["dry"] == true {
+                let before = store::read_region(&dir, region)?.height;
+                return store::tried(&dir, |copy| {
+                    tables::reshape(copy, region, &args["spec"])?;
+                    let df = store::read_region(copy, region)?;
+                    let listed = store::tables(copy)?;
+                    let columns = listed.iter().find(|t| t["name"] == region).map_or(J::Null, |t| t["columns"].clone());
+                    Ok(json!({ "rows_before": before, "rows": df.height, "columns": columns, "first": store::rows_json(&df, 0, 5)? }))
+                });
+            }
+            free(&dir, region)?;
+            change(&dir, &format!("{region} built anew"), || Ok(json!({ "recalculate": recalculated(&tables::reshape(&dir, region, &args["spec"])?) })))
+        }
+        "set_column" => {
+            let (dir, region, name) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?);
+            change(&dir, &format!("properties of {region}[{name}]"), || tables::set_column_props(&dir, region, name, &args["set"]).map(|_| json!({})))
+        }
+        "set_table" => {
+            let (dir, region) = (dir()?, text_arg(args, "region")?);
+            change(&dir, &format!("properties of {region}"), || tables::set_table_props(&dir, region, &args["set"]).map(|_| json!({})))
+        }
         "set_type" => {
             let (dir, region, name, dtype) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "dtype")?);
+            // `dry`: only what would be refused (how many values are none of the type, the
+            // first ten); `force`: those become empty, then the type is changed.
+            if args["dry"] == true {
+                let (count, first) = tables::misfits(&dir, region, name, dtype)?;
+                return Ok(json!({ "misfits": count, "first": first.iter().map(|(row, value)| json!({ "row": row, "value": value })).collect::<Vec<_>>() }));
+            }
             free(&dir, region)?;
-            change(&dir, &format!("type of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&tables::set_type(&dir, region, name, dtype)?) })))
+            let force = args["force"] == true;
+            change(&dir, &format!("type of {region}[{name}]"), || Ok(json!({ "recalculate": recalculated(&if force { tables::set_type_emptying(&dir, region, name, dtype)? } else { tables::set_type(&dir, region, name, dtype)? }) })))
         }
         "rename_column" => {
             let (dir, region, name, to) = (dir()?, text_arg(args, "region")?, text_arg(args, "name")?, text_arg(args, "to")?);
@@ -1086,7 +1206,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         "layout" => {
             let (dir, region) = (dir()?, text_arg(args, "region")?);
             let mut all = layout(&dir);
-            for key in ["widths", "frozen"] {
+            for key in ["widths", "frozen", "open"] {
                 if !args[key].is_null() {
                     all[region][key] = args[key].clone();
                 }

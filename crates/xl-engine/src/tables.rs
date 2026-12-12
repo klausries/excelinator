@@ -893,6 +893,101 @@ pub fn set_format(b: &dyn Backend, dir: &Path, table: &str, column: &str, format
     store::write_parquet(b, &files[at].0, &store::read_parquet(b, &files[at].0)?, Some(&files[at].1))
 }
 
+/// The values a formula of the row gives over the rows of `table`, without keeping it
+/// (what a check or a rule with `when` asks): translated and run as a calculated column
+/// would be, on the data as it is.
+pub fn evaluate(b: &dyn Backend, dir: &Path, table: &str, formula: &str) -> Result<Data, String> {
+    const TRIAL: &str = "__wenn";
+    let files = store::noted_files(b, dir)?;
+    let at = table_at(&files, table)?;
+    let items = read_all(b, &files)?;
+    let (entry, plan) = planned(b, &items, table, TRIAL, formula.trim().trim_start_matches('=').trim())?;
+    let mut notes: Vec<J> = files.iter().map(|(_, n)| n.clone()).collect();
+    if let Some(note) = notes.get_mut(at) {
+        noted(note, entry, Some(plan));
+    }
+    let mut frames: Vec<Frame> = items.into_iter().zip(&files).map(|((_, f), (_, n))| if n["kind"] == "cells" { store::wide(f) } else { Ok(f) }).collect::<Result<_, _>>()?;
+    let frame = frames.get_mut(at).ok_or("no such table")?;
+    frame.columns.push(Column::new(TRIAL, Data::Null(frame.height)));
+    crate::plans::recalculate(b.executor(), &notes, &mut frames)?;
+    frames.get(at).and_then(|f| f.column(TRIAL)).map(|c| c.data.clone()).ok_or_else(|| format!("the formula {formula} gives no values"))
+}
+
+/// What a column says beside its data, set in its note (`null` takes one away): `about`
+/// (what it holds, in words), `align` (`left`, `center`, `right`), `wrap` (a truth),
+/// `check` (what its values must be, see [`checked`]) and `rules` (how it is marked,
+/// see the plan's conditional formatting). The data stays as it is.
+pub const COLUMN_PROPS: &[&str] = &["about", "align", "wrap", "check", "rules"];
+
+/// What a table says beside its data: `about`, `style` (`{"header": true, "banded": true}`)
+/// and `row_rules` (rows marked by a condition).
+pub const TABLE_PROPS: &[&str] = &["about", "style", "row_rules"];
+
+/// Sets what a column says beside its data ([`COLUMN_PROPS`]); a key with `null` goes.
+pub fn set_column_props(b: &dyn Backend, dir: &Path, table: &str, column: &str, props: &J) -> Result<(), String> {
+    let mut files = store::noted_files(b, dir)?;
+    let at = table_at(&files, table)?;
+    let given = props.as_object().ok_or("the properties of a column are an object: {\"about\": \"…\"}")?;
+    if let Some(bad) = given.keys().find(|k| !COLUMN_PROPS.contains(&k.as_str())) {
+        return Err(format!("{bad:?} is nothing a column says; there are {}", COLUMN_PROPS.join(", ")));
+    }
+    check_props(given)?;
+    let entry = files[at].1["columns"].as_array_mut().into_iter().flatten().find(|c| c["name"] == column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?;
+    for (k, v) in given {
+        match v {
+            J::Null => {
+                entry.as_object_mut().map(|o| o.remove(k));
+            }
+            v => entry[k] = v.clone(),
+        }
+    }
+    store::write_parquet(b, &files[at].0, &store::read_parquet(b, &files[at].0)?, Some(&files[at].1))
+}
+
+/// Sets what a table says beside its data ([`TABLE_PROPS`]); a key with `null` goes.
+pub fn set_table_props(b: &dyn Backend, dir: &Path, table: &str, props: &J) -> Result<(), String> {
+    let mut files = store::noted_files(b, dir)?;
+    let at = table_at(&files, table)?;
+    let given = props.as_object().ok_or("the properties of a table are an object: {\"about\": \"…\"}")?;
+    if let Some(bad) = given.keys().find(|k| !TABLE_PROPS.contains(&k.as_str())) {
+        return Err(format!("{bad:?} is nothing a table says; there are {}", TABLE_PROPS.join(", ")));
+    }
+    if let Some(r) = given.get("row_rules") {
+        crate::marks::valid_rows(r)?;
+    }
+    for (k, v) in given {
+        match v {
+            J::Null => {
+                files[at].1.as_object_mut().map(|o| o.remove(k));
+            }
+            v => files[at].1[k] = v.clone(),
+        }
+    }
+    store::write_parquet(b, &files[at].0, &store::read_parquet(b, &files[at].0)?, Some(&files[at].1))
+}
+
+/// Whether the properties given are written as they must be.
+fn check_props(given: &serde_json::Map<String, J>) -> Result<(), String> {
+    if let Some(a) = given.get("align").filter(|a| !a.is_null()) {
+        if !matches!(a.as_str(), Some("left" | "center" | "right")) {
+            return Err(format!("align is left, center or right, not {a}"));
+        }
+    }
+    if let Some(w) = given.get("wrap").filter(|w| !w.is_null() && !w.is_boolean()) {
+        return Err(format!("wrap is true or false, not {w}"));
+    }
+    if let Some(a) = given.get("about").filter(|a| !a.is_null() && !a.is_string()) {
+        return Err(format!("about is a text, not {a}"));
+    }
+    if let Some(c) = given.get("check") {
+        crate::checks::valid(c)?;
+    }
+    if let Some(r) = given.get("rules") {
+        crate::marks::valid(r)?;
+    }
+    Ok(())
+}
+
 /// Give a column of data another type: its values are cast (what is no value of the
 /// type is said, and nothing is changed). All that is calculated is calculated anew.
 pub fn set_type(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
@@ -932,6 +1027,103 @@ pub fn set_type(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &
         false => entry["polars"] = json!(dtype),
     }
     b.retype(&files[at].0, column, dtype, &files[at].1.to_string())?;
+    settle(b, dir)
+}
+
+/// What changing the type of a column of data would refuse: how many of its values are no
+/// value of `dtype`, and the first ten of them (row, value as text).
+pub fn misfits(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &str) -> Result<(usize, Vec<(usize, String)>), String> {
+    let files = store::noted_files(b, dir)?;
+    let at = table_at(&files, table)?;
+    let frame = store::read_parquet(b, &files[at].0)?;
+    let data = &frame.column(column).ok_or_else(|| crate::said::said("no_column", &[table, column], format!("{table:?} has no column {column:?}")))?.data;
+    let rows = b.misfits(&files[at].0, column, dtype, data)?;
+    Ok((rows.len(), rows.iter().take(10).map(|&k| (k, data.text(k).unwrap_or_default())).collect()))
+}
+
+/// Change the type of a column of data even where values are no values of it: those
+/// become empty first (a step of the history like any other), then the type is changed.
+pub fn set_type_emptying(b: &dyn Backend, dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
+    let files = store::noted_files(b, dir)?;
+    let at = table_at(&files, table)?;
+    let frame = store::read_parquet(b, &files[at].0)?;
+    let data = &frame.column(column).ok_or_else(|| format!("{table:?} has no column {column:?}"))?.data;
+    let rows = b.misfits(&files[at].0, column, dtype, data)?;
+    if !rows.is_empty() {
+        let sets: Vec<J> = rows.iter().map(|&k| json!({ "row": k, "column": column, "value": null })).collect();
+        store::patch(b, dir, table, &json!({ "set": sets }))?;
+    }
+    set_type(b, dir, table, column, dtype)
+}
+
+/// Build a table of data anew from itself (»Umformen«): a struct into its fields and
+/// back, a list into rows and back, a text split, columns into rows and back; `spec` as
+/// `crates/xl-polars/src/reshape.rs` says. Refused where a column it takes away or turns
+/// is calculated, or is read by a formula or made into another table; and where rows
+/// change while some keep a value or formula of their own. Columns that stay keep what
+/// their note says; what is calculated is calculated anew.
+pub fn reshape(b: &dyn Backend, dir: &Path, table: &str, spec: &J) -> Result<Recalculation, String> {
+    let mut files = store::noted_files(b, dir)?;
+    let at = table_at(&files, table)?;
+    changeable(dir, &files[at].1)?;
+    not_derived(&files[at].1, table, None)?;
+    let op = spec["op"].as_str().unwrap_or("");
+    let list = |key: &str| -> Vec<String> { spec[key].as_array().into_iter().flatten().filter_map(J::as_str).map(str::to_string).collect() };
+    let one = |key: &str| -> Vec<String> { spec[key].as_str().map(|s| vec![s.to_string()]).unwrap_or_default() };
+    let columns: Vec<String> = files[at].1["columns"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str().map(str::to_string)).collect();
+    // The columns it takes away or turns into others, and whether the rows change.
+    let (touched, rows_change): (Vec<String>, bool) = match op {
+        "unnest" | "explode" => (one("column"), op == "explode"),
+        "split" => (one("column"), false),
+        "nest" => (list("columns"), false),
+        "implode" => (columns.iter().filter(|c| !list("by").contains(c)).cloned().collect(), true),
+        "unpivot" => (list("on"), true),
+        "pivot" => ([one("on"), one("values")].concat(), true),
+        other => return Err(format!("{other:?} is no way to build a table anew; there are unnest, nest, explode, implode, split, unpivot, pivot")),
+    };
+    for c in &touched {
+        let entry = files[at].1["columns"].as_array().into_iter().flatten().find(|e| e["name"] == c.as_str()).ok_or_else(|| crate::said::said("no_column", &[table, c], format!("{table:?} has no column {c:?}")))?;
+        if entry["formula"].is_string() || entry["expr"].is_string() || entry["logic"].is_string() {
+            return Err(format!("{table}[{c}] is calculated: turn it into values first (»In Daten umwandeln«)"));
+        }
+        let read_by = readers(&files, table, Some(c));
+        if !read_by.is_empty() {
+            return Err(format!("{table}[{c}] is read by {}: change those formulas first", read_by.iter().map(|(t, x)| format!("{t}[{x}]")).collect::<Vec<_>>().join(", ")));
+        }
+        let made = made_from(&files, table, Some(c));
+        if !made.is_empty() {
+            return Err(format!("{table}[{c}] is what {} is made from: change that first", made.join(", ")));
+        }
+    }
+    if rows_change {
+        let own = files[at].1["columns"].as_array().into_iter().flatten().filter(|c| c["exceptions"].as_array().is_some_and(|a| !a.is_empty())).filter_map(|c| c["name"].as_str()).collect::<Vec<_>>();
+        if !own.is_empty() {
+            return Err(format!("rows of {} keep a value or formula of their own, which would not know their row afterwards: make them as their column is first", own.join(", ")));
+        }
+        // A calculated column whose formula reads other rows would read other rows then: it is calculated anew.
+    }
+    let path = files[at].0.clone();
+    b.reshape(&path, &spec.to_string(), &files[at].1.to_string())?;
+    // The note as the columns are now: those that stay keep their entry.
+    let frame = store::read_parquet(b, &path)?;
+    let own: std::collections::HashMap<String, String> = b.types(&path)?.into_iter().collect();
+    let old: Vec<J> = files[at].1["columns"].as_array().cloned().unwrap_or_default();
+    let entries: Vec<J> = frame
+        .columns
+        .iter()
+        .map(|c| {
+            let kept = old.iter().find(|e| e["name"] == c.name.as_str() && !touched.contains(&c.name)).cloned();
+            kept.unwrap_or_else(|| {
+                let mut e = json!({ "name": c.name, "dtype": c.data.type_name() });
+                if let Some(t) = own.get(&c.name) {
+                    e["polars"] = json!(t);
+                }
+                e
+            })
+        })
+        .collect();
+    files[at].1["columns"] = J::Array(entries);
+    store::write_parquet(b, &path, &frame, Some(&files[at].1))?;
     settle(b, dir)
 }
 
@@ -1451,8 +1643,12 @@ pub fn call(b: &dyn Backend, dir: &Path, op: &str, a: &J) -> Result<Recalculatio
         }
         "set_formula" => set_formula(b, dir, text("table")?, text("column")?, a["formula"].as_str()),
         "add_column" => nothing(add_column(b, dir, text("table")?, text("column")?, a["dtype"].as_str().unwrap_or("Float64"))),
+        "set_type" if a["force"] == true => set_type_emptying(b, dir, text("table")?, text("column")?, text("dtype")?),
         "set_type" => set_type(b, dir, text("table")?, text("column")?, text("dtype")?),
         "set_format" => nothing(set_format(b, dir, text("table")?, text("column")?, a["format"].as_str())),
+        "reshape" => reshape(b, dir, text("table")?, &a["spec"]),
+        "set_column" => nothing(set_column_props(b, dir, text("table")?, text("column")?, &a["set"])),
+        "set_table" => nothing(set_table_props(b, dir, text("table")?, &a["set"])),
         "adopt" => nothing(adopt(b, dir).map(|_| ())),
         "rename_column" => rename_column(b, dir, text("table")?, text("column")?, text("to")?),
         "drop_column" => nothing(drop_column(b, dir, text("table")?, text("column")?)),

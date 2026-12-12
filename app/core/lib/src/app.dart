@@ -20,6 +20,7 @@ part 'book.dart';
 part 'data.dart';
 part 'create.dart';
 part 'file.dart';
+part 'inspect.dart';
 part 'frame.dart';
 part 'model.dart';
 part 'program.dart';
@@ -29,6 +30,9 @@ class RowView {
   Map<String, String> filter = {};
   List<Json> sort = [];
   String search = '';
+
+  /// Only the rows that break a check of a column.
+  bool invalid = false;
 
   RowView();
 
@@ -46,6 +50,7 @@ class RowView {
     ],
     'sort': sort,
     'search': search,
+    if (invalid) 'invalid': true,
   };
 }
 
@@ -138,6 +143,22 @@ class App {
   /// as the server describes it), or the changes so far (`history`); null: nothing.
   String? beside;
   Json? card;
+
+  /// The picked cell as the inspector shows it (`inspect` beside the data): its value,
+  /// its type as a tree; and where in it one is (fields by name, elements by number).
+  Json? inspected;
+
+  /// Whether a table is shown in its design (a line for each column) in place of its rows.
+  bool design = false;
+
+  /// The cells of the rows read that break a check of their column (by the row's number
+  /// in the table and the column: why), and how many rows of the table do.
+  final broken = <(int, String), String>{};
+
+  /// How the rules of the columns mark the cells read (by row number and column).
+  final marks = <(int, String), Json>{};
+  int brokenRows = 0;
+  List<Object> inspectPath = const [];
 
   /// A file being taken in (»Daten aktualisieren«): which, how, by which key, with the
   /// single values or not; what it would do; why it cannot be.

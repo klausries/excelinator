@@ -101,6 +101,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .grid th.kept, .grid td.kept { background: var(--kept); }
 .grid td.stale { font-style: italic; color: var(--soft); }
 .grid td.own { background: var(--own); }
+/* A value that breaks a check of its column (Datenüberprüfung): a red frame, as Excel circles it. */
+.grid td.wrong { box-shadow: inset 0 0 0 2px #d93025; }
 .grid tr.picked td, .grid tr.picked th { background: var(--pick) !important; }
 .grid tr.picked th { color: var(--accent); font-weight: 600; }
 .grid td.picked { outline: 2px solid var(--accent); outline-offset: -2px; }

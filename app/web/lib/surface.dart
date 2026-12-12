@@ -643,6 +643,18 @@ class Grid extends StatefulComponent {
 
 const _grounds = {Ground.plain: '', Ground.calc: 'calc', Ground.kept: 'kept', Ground.stale: 'kept stale', Ground.own: 'own', Ground.preview: 'preview'};
 
+/// The style of a cell's mark: its fill (or its bar), the colour and weight of its text.
+String? _marked(CellMark? m) {
+  if (m == null) return null;
+  final out = [
+    if (m.bar != null) 'background-image:linear-gradient(to right,${m.fill ?? '#9ecae1'} ${(m.bar! * 100).round()}%,transparent ${(m.bar! * 100).round()}%)' else if (m.fill != null) 'background:${m.fill}',
+    if (m.color != null) 'color:${m.color}',
+    if (m.bold) 'font-weight:600',
+    if (m.align != null) 'text-align:${m.align}',
+  ];
+  return out.isEmpty ? null : out.join(';');
+}
+
 /// The height of a row of the grid, in pixels (as `app.css` has it), and of what stays
 /// in sight above and below the rows (the heads with their filters, the sums).
 const _rowHeight = 24, _around = 92;
@@ -776,10 +788,10 @@ class _GridState extends State<Grid> {
       final at = nav != null && nav.at == (r, k);
       final attrs = {
         'aria-selected': at ? 'true' : null,
-        'class': '${c.number ? 'num' : ''} ${_grounds[c.ground]} ${at ? 'at' : ''} ${many && r >= r0 && r <= r1 && k >= c0 && k <= c1 ? 'sel' : ''} ${k < g.frozen ? 'stay' : ''}',
+        'class': '${c.number ? 'num' : ''} ${_grounds[c.ground]} ${at ? 'at' : ''} ${many && r >= r0 && r <= r1 && k >= c0 && k <= c1 ? 'sel' : ''} ${k < g.frozen ? 'stay' : ''} ${c.mark?.wrong ?? false ? 'wrong' : ''}',
         'title': c.tip,
         'data-at': '$r,$k',
-        'style': stay(k),
+        'style': [?stay(k), ?_marked(c.mark)].join(';'),
       };
       if (editing == (r, k) && c.edit != null) {
         void end() {

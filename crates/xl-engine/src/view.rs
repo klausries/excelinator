@@ -157,9 +157,19 @@ pub fn frame_from_rows(rows: &J, like: &Frame) -> Result<Frame, String> {
 /// list: the row's value is one of them, `null` in it for rows without one). `search` is a
 /// text some column of the row contains. Rows without a value come last when sorted.
 pub fn rows(df: &Frame, view: &J) -> Result<Vec<usize>, String> {
+    // A field of a struct column (`order.kunde`), as a column of its own: filtered and
+    // sorted as one.
+    let mut fields: HashMap<String, Data> = HashMap::new();
+    for f in view["filter"].as_array().into_iter().flatten().chain(view["sort"].as_array().into_iter().flatten()) {
+        if let Some(name) = f["column"].as_str().filter(|n| df.column(n).is_none()) {
+            if let Some(data) = field_of(df, name) {
+                fields.insert(name.to_string(), data);
+            }
+        }
+    }
     let column = |name: &J| {
         let name = name.as_str().unwrap_or("");
-        df.column(name).map(|c| &c.data).ok_or_else(|| format!("no column {name:?}; the columns are {:?}", df.names()))
+        df.column(name).map(|c| &c.data).or_else(|| fields.get(name)).ok_or_else(|| format!("no column {name:?}; the columns are {:?}", df.names()))
     };
     let lower = |d: &Data, k: usize| d.text(k).map(|t| t.to_lowercase());
     let mut keep: Vec<usize> = (0..df.height).collect();
@@ -229,6 +239,31 @@ pub fn rows(df: &Frame, view: &J) -> Result<Vec<usize>, String> {
         });
     }
     Ok(keep)
+}
+
+/// The values at a path into a column of lists or structs (JSON in its cells), as a
+/// column: `order.kunde`, `order.posten[0].menge`. Numbers where every value there is
+/// one (whole numbers as such), truth values where all are, else text.
+pub fn field_of(df: &Frame, name: &str) -> Option<Data> {
+    // The longest start of the name that is a column; the rest is the path.
+    let (column, rest) = name.char_indices().filter(|(_, c)| *c == '.' || *c == '[').map(|(k, _)| (&name[..k], &name[k..])).filter(|(c, _)| df.column(c).is_some()).last()?;
+    let steps = crate::path::parse(rest.strip_prefix('.').unwrap_or(rest)).ok()?;
+    let data = &df.column(column)?.data;
+    let values: Vec<J> = (0..df.height).map(|k| data.text(k).and_then(|t| serde_json::from_str::<J>(&t).ok()).and_then(|v| crate::path::get(&v, &steps).cloned()).unwrap_or(J::Null)).collect();
+    let present = || values.iter().filter(|v| !v.is_null());
+    Some(if present().all(|v| v.as_i64().is_some()) {
+        Data::Int64(values.iter().map(J::as_i64).collect())
+    } else if present().all(J::is_number) {
+        Data::Float64(values.iter().map(J::as_f64).collect())
+    } else if present().all(J::is_boolean) {
+        Data::Bool(values.iter().map(J::as_bool).collect())
+    } else {
+        Data::String(values.iter().map(|v| match v {
+            J::Null => None,
+            J::String(t) => Some(t.clone()),
+            other => Some(other.to_string()),
+        }).collect())
+    })
 }
 
 /// What the columns of numbers add up to in some rows of a frame: by column its
@@ -338,7 +373,26 @@ pub fn patched(df: &Frame, patch: &J) -> Result<Frame, String> {
     for set in list(&patch["set"]) {
         let name = set["column"].as_str().ok_or("a change needs `row`, `column` and `value`")?;
         known(name)?;
-        sets.insert((row_of(&set["row"])?, name.to_string()), set["value"].clone());
+        let key = (row_of(&set["row"])?, name.to_string());
+        // A change inside a value of lists and structs (JSON in its cell): `path` and what
+        // is done there (see `crate::path::change`); several on one cell follow each other.
+        let value = if set.get("path").is_some() {
+            let before = match sets.get(&key) {
+                Some(v) => v.clone(),
+                None => df.column(name).and_then(|c| c.data.text(key.0)).map_or(J::Null, J::String),
+            };
+            let parsed = match &before {
+                J::String(text) => serde_json::from_str(text).map_err(|_| format!("row {} of {name:?} holds no list or struct: {text:?}", key.0))?,
+                other => other.clone(),
+            };
+            match crate::path::change(&parsed, &set).map_err(|why| format!("row {} of {name:?}: {why}", key.0))? {
+                J::Null => J::Null,
+                changed => J::String(changed.to_string()),
+            }
+        } else {
+            set["value"].clone()
+        };
+        sets.insert(key, value);
     }
     let new = list(&patch["insert"]["rows"]);
     for name in new.iter().flat_map(|r| r.as_object().into_iter().flat_map(|o| o.keys())) {
@@ -401,6 +455,16 @@ pub fn moved(n: usize, patch: &J) -> Vec<Option<usize>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_field_of_a_struct_column_is_filtered_and_sorted_as_a_column() {
+        let order = |k: &str, n: i64| Some(format!("{{\"kunde\": \"{k}\", \"posten\": [{{\"menge\": {n}}}]}}"));
+        let df = Frame::of(vec![Column::new("order", Data::String(vec![order("Kim", 3), order("Lu", 1), None, order("Ada", 2)]))]).unwrap();
+        assert_eq!(rows(&df, &json!({"sort": [{"column": "order.kunde"}]})).unwrap(), vec![3, 0, 1, 2]);
+        assert_eq!(rows(&df, &json!({"filter": [{"column": "order.posten[0].menge", "op": ">", "value": 1}]})).unwrap(), vec![0, 3]);
+        assert!(matches!(field_of(&df, "order.posten[0].menge"), Some(Data::Int64(_))));
+        assert!(field_of(&df, "other.x").is_none());
+    }
     use super::*;
 
     #[test]

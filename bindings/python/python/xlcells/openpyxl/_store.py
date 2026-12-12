@@ -156,6 +156,15 @@ class Store:
         self._did()
         return _frames.as_polars(engine("A store").store_read(self.path, region))
 
+    def cell(self, region, row, column):
+        """The value of one cell of a table as Polars holds it: a list as a list, a
+        struct as a dict (see ``patch`` for changing it inside)."""
+        value = self.read(region)[column][row]
+        dtype = next((c.get("polars") or "" for c in self.tables[region]["columns"] if c["name"] == column), "")
+        if isinstance(value, str) and dtype.startswith(("List(", "Array(", "Struct(")):
+            return json.loads(value)
+        return value
+
     def values(self, region):
         """The single cells of a region by name: a dict of numbers, texts, booleans,
         dates and times (``None`` for a cell without a value)."""
@@ -179,7 +188,13 @@ class Store:
         ``{"row": 0, "column": "qty", "value": 5}`` (rows counted from 0; single cells:
         ``{"name": "Tax rate", "value": 0.07}``), `delete` a list of rows, `insert` a list
         of rows as dicts (before the row `at`, else at the end). The state before is kept
-        (``undo``). ``recalculate`` or ``run`` works the calculated columns out again."""
+        (``undo``). ``recalculate`` or ``run`` works the calculated columns out again.
+
+        A value of a list or struct is changed inside at a path:
+        ``{"row": 0, "column": "order", "path": "lines[1].qty", "value": 3}``; with
+        ``"insert": k`` (and ``value``) an element goes into the list at the path before
+        its element k, with ``"remove": k`` one goes, with ``"move": [i, j]`` one moves.
+        The column keeps its type: what is no value of it there is refused."""
         patch = {"set": set or [], "delete": delete or []}
         if insert:
             patch["insert"] = {"rows": insert, **({} if at is None else {"at": at})}
@@ -355,12 +370,35 @@ class Store:
         stays as it is; ``to_excel`` writes the format. ``tables`` names it as ``format``."""
         return self._tables("set_format", table=table, column=column, format=format)
 
-    def set_type(self, table, column, dtype):
+    def reshape(self, table, op, **spec):
+        """Build a table of data anew from itself (as Power Query's transforms do):
+        ``reshape("T", "unnest", column="adresse")`` (a struct into a column per field),
+        ``"nest", columns=[...], into="adresse"``, ``"explode", column="posten"`` (a row
+        per element of a list), ``"implode", by=["nr"]`` (every other column a list per
+        key), ``"split", column="tags", sep=",", into="list"`` or ``into="columns"``,
+        ``"unpivot", on=[...], variable="monat", value="wert"``,
+        ``"pivot", on="monat", values="wert"``. Refused while a column it takes away is
+        calculated or read by a formula. Returns what ``recalculate`` returns."""
+        return self._tables("reshape", table=table, spec={"op": op, **spec})
+
+    def set_column(self, table, column, **props):
+        """What a column says beside its data: ``about`` (what it holds, in words),
+        ``align`` (``left``, ``center``, ``right``), ``wrap``, ``check`` (what its values
+        must be) and ``rules`` (how its cells are marked). ``None`` takes one away."""
+        return self._tables("set_column", table=table, column=column, set=props)
+
+    def set_table(self, table, **props):
+        """What a table says beside its data: ``about``, ``style``
+        (``{"header": True, "banded": True}``) and ``row_rules``. ``None`` takes one away."""
+        return self._tables("set_table", table=table, set=props)
+
+    def set_type(self, table, column, dtype, force=False):
         """Give a column of data another type (data alone): any type of Polars, written
         as Polars names it (``Int32``, ``Decimal(10, 2)``, ``Datetime(us, Europe/Berlin)``,
         ``List(String)``, ``Categorical``); its values are cast, and what is no value of
-        the type raises ValueError. Returns what ``recalculate`` returns."""
-        return self._tables("set_type", table=table, column=column, dtype=dtype)
+        the type raises ValueError. With ``force=True`` those values become empty first.
+        Returns what ``recalculate`` returns."""
+        return self._tables("set_type", table=table, column=column, dtype=dtype, force=force or None)
 
     def adopt(self):
         """Take Parquet files of the store that other programs put there as tables."""

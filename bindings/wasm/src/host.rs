@@ -153,6 +153,15 @@ impl Backend for HostBackend {
         call("retype", json!([path(p), column, dtype, xl_engine::store::NOTE_KEY, note]), Vec::new()).map(|_| ())
     }
 
+    fn reshape(&self, p: &Path, spec: &str, note: &str) -> Result<(), String> {
+        call("reshape", json!([path(p), spec, xl_engine::store::NOTE_KEY, note]), Vec::new()).map(|_| ())
+    }
+
+    fn misfits(&self, p: &Path, column: &str, dtype: &str, _data: &xl_engine::data::Data) -> Result<Vec<usize>, String> {
+        let m = call("misfits", json!([dtype, path(p), column]), Vec::new())?;
+        Ok(m.json["ok"].as_array().into_iter().flatten().filter_map(|k| k.as_u64().map(|k| k as usize)).collect())
+    }
+
     fn derive(&self, spec: &str, sources: &[(String, std::path::PathBuf)], p: &Path, note: &str) -> Result<(bool, String), String> {
         let sources: Vec<(String, String)> = sources.iter().map(|(n, s)| (n.clone(), path(s))).collect();
         let m = call("derive", json!([spec, sources, path(p), xl_engine::store::NOTE_KEY, note]), Vec::new())?;

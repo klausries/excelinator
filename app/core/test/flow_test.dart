@@ -295,6 +295,272 @@ void main() {
     expect(app.screen.side.whereType<Act>().map((a) => (a.label, a.note)).take(3).toList(), [('Nord', '1'), ('Mitte', '0'), ('Süd', '1')]);
   });
 
+  test('the inspector changes a value deep inside: a field of a struct, an element of a list added, changed, moved and taken away', () async {
+    await app.backend.call('new_table', {
+      'store': 'deep',
+      'name': 'T',
+      'columns': [
+        {'name': 'nr', 'dtype': 'Int64'},
+        {'name': 'order', 'dtype': 'Struct(kunde: String, posten: List(Struct(menge: Int64, sku: String)))'},
+      ],
+    });
+    await after(() => app.go(const Place('deep', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    await after(() => grid().cell(0, 1).edit!('{"kunde": "Kim", "posten": [{"menge": 1, "sku": "a"}]}'));
+    Future<Json> cell() => app.backend.call('cell', {'store': 'deep', 'region': 'T', 'row': 0, 'column': 'order'});
+    Iterable<Part> side() => every(app.screen.side);
+
+    // Without a cell picked it says what it is for; with one, its fields.
+    await after(() => app.screen.act('inspect').run!());
+    expect(app.screen.words, contains('Eine Zelle anklicken'));
+    await after(() => grid().cell(0, 1).tap!());
+    expect(app.screen.words, contains('order, Zeile 1'));
+    final fields = side().whereType<Listing>().single;
+    expect(fields.head, ['Feld', 'Wert']);
+    expect([for (final r in fields.rows) (r.cells.first as Words).text], ['kunde', 'posten']);
+
+    // A field of no parts is typed; the cell keeps its type.
+    await after(() => side().whereType<Entry>().firstWhere((e) => e.value == 'Kim').done!('Kai'));
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(dig(await cell(), ['value', 'kunde']), 'Kai');
+
+    // Into the list: an element is added at its end, typed into, moved up, taken away.
+    await after(() => side().whereType<Act>().firstWhere((a) => a.label.startsWith('1 Wert')).run!());
+    expect(app.screen.words, contains('›'));
+    await after(() => app.screen.act('inspect.add').run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect((dig(await cell(), ['value', 'posten'])! as List).length, 2);
+    await after(() => side().whereType<Act>().where((a) => a.label == '(leer) …').last.run!());
+    await after(() => side().whereType<Entry>().firstWhere((e) => e.hint == 'Zahl (ganz)').done!('5'));
+    await after(() => side().whereType<Entry>().firstWhere((e) => e.hint == 'Text').done!('b'));
+    expect(dig(await cell(), ['value', 'posten', 1]), {'menge': 5, 'sku': 'b'});
+    // Back up one step, by the line above.
+    await after(() => side().whereType<Act>().firstWhere((a) => a.label == 'posten').run!());
+    await after(() => app.screen.act('inspect.up').run!());
+    expect(dig(await cell(), ['value', 'posten', 0]), {'menge': 5, 'sku': 'b'});
+    // What is no value of the type is refused in words, and nothing is changed.
+    await after(() => side().whereType<Act>().where((a) => a.label.startsWith('menge: 5')).first.run!());
+    await after(() => side().whereType<Entry>().firstWhere((e) => e.hint == 'Zahl (ganz)').done!('viele'));
+    expect(app.messages.last.error, isTrue);
+    expect(dig(await cell(), ['value', 'posten', 0]), {'menge': 5, 'sku': 'b'});
+    await after(() => side().whereType<Act>().firstWhere((a) => a.label == 'posten').run!());
+    await after(() => app.screen.act('inspect.remove').run!());
+    expect(dig(await cell(), ['value', 'posten']), [
+      {'menge': 1, 'sku': 'a'},
+    ]);
+    // A change is undone as any other.
+    await after(() => app.screen.act('undo').run!());
+    expect((dig(await cell(), ['value', 'posten'])! as List).length, 2);
+  });
+
+  test('a struct column is opened in the grid: each field a column beside, typed into, sorted and filtered; closed again', () async {
+    await app.backend.call('new_table', {
+      'store': 'open',
+      'name': 'T',
+      'columns': [
+        {'name': 'nr', 'dtype': 'Int64'},
+        {'name': 'adresse', 'dtype': 'Struct(ort: String, plz: Int64)'},
+      ],
+    });
+    await after(() => app.go(const Place('open', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    await after(() => grid().cell(0, 1).edit!('{"ort": "Köln", "plz": 50667}'));
+    await after(() => grid().cell(1, 1).edit!('{"ort": "Aachen", "plz": 52062}'));
+    await after(() => grid().ofColumn('adresse', W.openFields).run!());
+    expect(grid().names, ['nr', 'adresse', 'adresse.ort', 'adresse.plz']);
+    expect(grid().column('adresse.ort'), ['Köln', 'Aachen']);
+    // A field is typed into at its path; the struct keeps its type.
+    await after(() => grid().at(1, 'adresse.plz').edit!('52064'));
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(dig(await app.backend.call('cell', {'store': 'open', 'region': 'T', 'row': 1, 'column': 'adresse'}), ['value']), {'ort': 'Aachen', 'plz': 52064});
+    // Sorted and filtered by a field as by a column.
+    await after(() => grid().ofColumn('adresse.ort', W.sortUp).run!());
+    expect(grid().column('adresse.ort'), ['Aachen', 'Köln']);
+    await after(() => grid().cols[grid().col('adresse.plz')].filter!.done!('> 52000'));
+    expect(grid().column('adresse.ort'), ['Aachen']);
+    // A field column has no menu of a column of the table (no name, no type of its own).
+    expect(grid().ofColumn('adresse.ort', W.closeFields).id, 'column.close');
+    expect(() => grid().ofColumn('adresse.ort', W.dropColumn), throwsStateError);
+    // It stays open (the layout of the store keeps it), and closes.
+    await after(() => app.go(const Place('open', Level.data, 'T')));
+    expect(grid().names, contains('adresse.plz'));
+    await after(() => grid().ofColumn('adresse', W.closeFields).run!());
+    expect(grid().names, ['nr', 'adresse']);
+  });
+
+  test('the design view: a line per column to name, type, calculate, format and describe it; a type that does not fit asks first', () async {
+    await app.backend.call('new_table', {
+      'store': 'design',
+      'name': 'T',
+      'columns': [
+        {'name': 'menge', 'dtype': 'String'},
+        {'name': 'preis', 'dtype': 'Float64'},
+      ],
+    });
+    await after(() => app.go(const Place('design', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    await after(() => grid().cell(0, 0).edit!('3'));
+    await after(() => grid().cell(0, 1).edit!('2,5'));
+    await after(() => grid().cell(1, 0).edit!('viele'));
+    await after(() => app.screen.act('design.view').run!());
+    final design = every(app.screen.main).whereType<Listing>().single;
+    expect(design.head.take(6), ['Spalte', 'Typ', 'Formel', 'Zahlenformat', 'Regel', 'Beschreibung']);
+    expect(design.rows.length, 2);
+    Entry field(int row, int k) => every(app.screen.main).whereType<Listing>().single.rows[row].cells[k] as Entry;
+
+    // What a column holds, in words; a formula; a number format.
+    await after(() => field(1, 5).done!('netto, je Stück'));
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    final columns = list(dig(await app.backend.call('tables', {'store': 'design'}), ['tables', 0, 'columns']));
+    expect(columns[1]['about'], 'netto, je Stück');
+    // A type to which a value does not fit: it is said which, and only on a yes they go.
+    host.yes = false;
+    await after(() => pick(every(app.screen.main).whereType<Act>().firstWhere((a) => a.id == 'design.type').menu, 'Zahl').run!());
+    expect(host.asked.last, contains('1 Wert passt nicht'));
+    expect(host.asked.last, contains('Zeile 2: »viele«'));
+    expect(app.messages.last.text, contains('bleibt'));
+    host.yes = true;
+    await after(() => pick(every(app.screen.main).whereType<Act>().firstWhere((a) => a.id == 'design.type').menu, 'Zahl').run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(app.messages.last.text, contains('1 Wert ist leer'));
+    // A column named anew and moved; back to the rows.
+    await after(() => field(0, 0).done!('stück'));
+    await after(() => app.screen.act('design.down').run!());
+    expect([for (final r in every(app.screen.main).whereType<Listing>().single.rows) switch (r.cells.first) { final Entry e => e.value, final Words w => w.text, _ => ''}], ['preis', 'stück']);
+    await after(() => app.screen.act('design.view').run!());
+    expect(grid().names, ['preis', 'stück']);
+    expect(grid().column('stück'), ['3', '']);
+  });
+
+  test('a table is built anew from the menu of a column: what it gives is said first, a no leaves it, a yes does it and is undone', () async {
+    await app.backend.call('new_table', {
+      'store': 'reshape',
+      'name': 'T',
+      'columns': [
+        {'name': 'region', 'dtype': 'String'},
+        {'name': 'jan', 'dtype': 'Int64'},
+        {'name': 'feb', 'dtype': 'Int64'},
+      ],
+    });
+    await after(() => app.go(const Place('reshape', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    await after(() => grid().cell(0, 0).edit!('Nord'));
+    await after(() => grid().cell(0, 1).edit!('1'));
+    await after(() => grid().cell(0, 2).edit!('2'));
+    // Two columns picked: unpivoted together.
+    grid().nav!
+      ..at = (0, 1)
+      ..anchor = (0, 2);
+    host.yes = false;
+    await after(() => pick(grid().ofColumn('jan', W.reshape).menu, W.unpivot).run!());
+    expect(host.asked.last, 'So sieht die Tabelle danach aus: Spalten region, Attribut, Wert; 2 Zeilen statt 1. Umformen? (Rückgängig geht danach wie immer.)');
+    expect(grid().names, ['region', 'jan', 'feb']);
+    host.yes = true;
+    await after(() => pick(grid().ofColumn('jan', W.reshape).menu, W.unpivot).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(grid().names, ['region', 'Attribut', 'Wert']);
+    expect(grid().column('Attribut'), ['jan', 'feb']);
+    // And back: a column for each value.
+    host.answers.add('Wert');
+    await after(() => pick(grid().ofColumn('Attribut', W.reshape).menu, W.pivot).run!());
+    expect(grid().names, ['region', 'jan', 'feb']);
+    await after(() => app.screen.act('undo').run!());
+    expect(grid().names, ['region', 'Attribut', 'Wert']);
+    // A text split into columns.
+    host.answers.add('r');
+    await after(() => pick(grid().ofColumn('region', W.reshape).menu, W.splitColumns).run!());
+    expect(grid().names, ['region_1', 'region_2', 'Attribut', 'Wert']);
+    expect(grid().column('region_1'), ['No', 'No']);
+  });
+
+  test('checks of a column as Excel\'s »Datenüberprüfung«: what is there is marked, what is typed in that breaks one is refused', () async {
+    await app.backend.call('new_table', {
+      'store': 'checks',
+      'name': 'T',
+      'columns': [
+        {'name': 'region', 'dtype': 'String'},
+        {'name': 'menge', 'dtype': 'Int64'},
+      ],
+    });
+    await after(() => app.go(const Place('checks', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    await after(() => grid().cell(0, 0).edit!('Nord'));
+    await after(() => grid().cell(0, 1).edit!('5'));
+    await after(() => grid().cell(1, 0).edit!('West'));
+    await after(() => grid().cell(1, 1).edit!('500'));
+    // A list of values allowed: what is there already stays, and is marked.
+    host.answers.add('Nord, Süd');
+    await after(() => pick(grid().ofColumn('region', W.dataCheck).menu, W.checkAmong).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(app.screen.words, contains('1 Zeile verstößt gegen eine Regel einer Spalte'));
+    expect(grid().at(1, 'region').mark?.wrong, isTrue);
+    expect(grid().at(1, 'region').tip, contains('»West« ist keiner der erlaubten Werte (Nord, Süd)'));
+    expect(grid().at(0, 'region').mark?.wrong ?? false, isFalse);
+    // A range: typed in, what breaks it is refused and nothing is written.
+    host.answers.add('0 bis 100');
+    await after(() => pick(grid().ofColumn('menge', W.dataCheck).menu, W.checkRange).run!());
+    expect(app.screen.words, contains('1 Zeile verstößt'));
+    await after(() => grid().at(0, 'menge').edit!('101'));
+    expect((app.messages.last.error, app.messages.last.text), (true, 'menge: 101 ist größer als 100 (Zeile 1). Nichts wurde geändert.'));
+    expect(grid().at(0, 'menge').text, '5');
+    await after(() => grid().at(0, 'menge').edit!('99'));
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    // Only the rows that break a rule, and all again.
+    await after(() => app.screen.act('only.broken').run!());
+    expect(grid().column('region'), ['West']);
+    await after(() => app.screen.act('only.broken').run!());
+    expect(grid().column('region'), ['Nord', 'West']);
+    // A formula of the row as the rule; a new row is checked as it is typed.
+    host.answers.add('=menge<1000');
+    await after(() => pick(grid().ofColumn('menge', W.dataCheck).menu, W.checkWhen).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    host.answers.add('');
+    await after(() => grid().ofColumn('menge', W.dataCheck).menu.firstWhere((a) => a.id == 'check.range').run!());
+    await after(() => grid().at(0, 'menge').edit!('5000'));
+    expect(app.messages.last.text, contains('die Regel =menge<1000 gilt nicht'));
+    expect(grid().at(0, 'menge').text, '99');
+  });
+
+  test('format as Excel has it: conditional formatting of a column, its alignment, banded rows; kept in the note', () async {
+    await app.backend.call('new_table', {
+      'store': 'format',
+      'name': 'T',
+      'columns': [
+        {'name': 'region', 'dtype': 'String'},
+        {'name': 'betrag', 'dtype': 'Int64'},
+      ],
+    });
+    await after(() => app.go(const Place('format', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    for (final (r, region, betrag) in [(0, 'Nord', '0'), (1, 'Süd', '50'), (2, 'Nord', '100')]) {
+      await after(() => grid().cell(r, 0).edit!(region));
+      await after(() => grid().cell(r, 1).edit!(betrag));
+    }
+    // Data bars: as long as the value's place between least and greatest.
+    await after(() => pick(grid().ofColumn('betrag', W.condFormat).menu, W.dataBars).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect([for (var r = 0; r < 3; r++) grid().at(r, 'betrag').mark?.bar], [0.0, 0.5, 1.0]);
+    // A rule that highlights: greater than 40.
+    host.answers.add('40');
+    await after(() => pick(pick(grid().ofColumn('betrag', W.condFormat).menu, W.highlightRules).menu, W.greaterThan).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect([for (var r = 0; r < 3; r++) grid().at(r, 'betrag').mark?.color], [null, '#9c0006', '#9c0006']);
+    // Duplicates of a text column; right aligned; banded rows.
+    await after(() => pick(pick(grid().ofColumn('region', W.condFormat).menu, W.highlightRules).menu, W.duplicates).run!());
+    expect([for (var r = 0; r < 3; r++) grid().at(r, 'region').mark?.fill], ['#ffc7ce', null, '#ffc7ce']);
+    await after(() => pick(grid().ofColumn('region', W.alignment).menu, W.alignRight).run!());
+    expect(grid().at(1, 'region').mark?.align, 'right');
+    await after(() => app.screen.act('table.banded').run!());
+    expect(grid().at(1, 'region').mark?.fill, '#eef3f9');
+    // All in the note: the rules of the columns, the style of the table.
+    final t = dig(await app.backend.call('tables', {'store': 'format'}), ['tables', 0])! as Map;
+    expect(dig(t, ['style', 'banded']), true);
+    expect([for (final r in list(dig(t, ['columns', 1, 'rules']))) r['kind']], ['bar', 'when']);
+    // Rules taken away.
+    await after(() => pick(grid().ofColumn('betrag', W.condFormat).menu, W.clearRules).run!());
+    expect(grid().at(1, 'betrag').mark?.bar, isNull);
+  });
+
   test('values are filled down, replaced, and columns get a width and stay in sight', () async {
     await open();
     final nav = app.screen.grid.nav!;
@@ -1534,7 +1800,7 @@ void main() {
   test('»Tabellenentwurf« and »PivotTable-Analyse« come with what is shown: options, duplicates, a PivotTable and its field list', () async {
     await open();
     RibbonTab tab(String name) => app.screen.ribbon!.tabs.firstWhere((t) => t.name == name);
-    expect([for (final g in tab('Tabellenentwurf').groups) g.name], ['Eigenschaften', 'Tools', 'Tabellenformatoptionen', 'Exportieren']);
+    expect([for (final g in tab('Tabellenentwurf').groups) g.name], ['Eigenschaften', 'Tools', 'Ansicht', 'Tabellenformatoptionen', 'Exportieren']);
     expect(app.screen.ribbon!.tabs.where((t) => t.name == 'PivotTable-Analyse'), isEmpty);
     // The row of totals and the fields to filter by, off and on again.
     expect(app.screen.grid.foot.any((c) => c.text.isNotEmpty), isTrue);
@@ -1638,7 +1904,7 @@ void main() {
     expect([for (final t in r.tabs) t.name], ['Datei', 'Start', 'Einfügen', 'Daten', 'Formeln', 'Tabellenentwurf', 'Ansicht']);
     expect(r.chosen!.name, 'Start', reason: 'what a new person sees first');
     expect(r.tabs.firstWhere((t) => t.name == 'Tabellenentwurf').context, isTrue, reason: 'it comes with the table shown');
-    expect([for (final g in r.chosen!.groups) g.name], ['Zwischenablage', 'Zahl', 'Zellen', 'Bearbeiten']);
+    expect([for (final g in r.chosen!.groups) g.name], ['Zwischenablage', 'Ausrichtung', 'Zahl', 'Formatvorlagen', 'Zellen', 'Bearbeiten']);
     // Choosing a tab is remembered for the next time.
     await after(() => r.choose('Einfügen'));
     expect((host.kept['ribbon'], app.screen.ribbon!.chosen!.name), ('Einfügen', 'Einfügen'));

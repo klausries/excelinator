@@ -235,3 +235,118 @@ def test_new_data_comes_in_below_or_matched_by_a_key(tmp_path):
     (tmp_path / "bad.csv").write_text("item;qty;price\nx;viel;1\n", encoding="utf-8")
     with pytest.raises(ValueError, match="not_fitting"):
         store.refresh(tmp_path / "bad.csv", how="append")
+
+
+def test_a_value_deep_inside_lists_and_structs_is_changed_at_a_path(tmp_path):
+    folder = tmp_path / "nested"
+    folder.mkdir()
+    order = pl.Struct({"kunde": pl.String, "posten": pl.List(pl.Struct({"menge": pl.Int64, "sku": pl.String}))})
+    made = pl.DataFrame({"nr": [10, 11], "bestellung": pl.Series([{"kunde": "Kim", "posten": [{"menge": 1, "sku": "a"}, {"menge": 2, "sku": "b"}]}, {"kunde": "Lu", "posten": []}], dtype=order)})
+    made.write_parquet(folder / "orders.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+
+    store.patch("orders", set=[{"row": 0, "column": "bestellung", "path": "posten[1].menge", "value": 7}])
+    store.patch("orders", set=[{"row": 1, "column": "bestellung", "path": "posten", "insert": 0, "value": {"menge": 3, "sku": "c"}}])
+    store.patch("orders", set=[{"row": 0, "column": "bestellung", "path": "posten", "remove": 0}])
+    now = pl.read_parquet(folder / "orders.parquet")
+    assert now.schema == made.schema, "the type stays"
+    assert now["nr"].equals(made["nr"])
+    assert store.cell("orders", 0, "bestellung") == {"kunde": "Kim", "posten": [{"menge": 7, "sku": "b"}]}
+    assert store.cell("orders", 1, "bestellung")["posten"] == [{"menge": 3, "sku": "c"}]
+    with pytest.raises(ValueError, match="row 0"):
+        store.patch("orders", set=[{"row": 0, "column": "bestellung", "path": "posten[3].menge", "value": 1}])
+    with pytest.raises(ValueError):
+        store.patch("orders", set=[{"row": 0, "column": "bestellung", "path": "posten[0].menge", "value": "viele"}])
+    assert pl.read_parquet(folder / "orders.parquet").equals(now), "a refused change writes nothing"
+
+
+def test_a_column_says_what_it_holds_and_takes_a_type_its_values_do_not_all_fit(tmp_path):
+    folder = tmp_path / "about"
+    folder.mkdir()
+    pl.DataFrame({"menge": ["3", "viele"]}).write_parquet(folder / "T.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+    store.set_column("T", "menge", about="Stück je Bestellung", align="right")
+    column = store.tables["T"]["columns"][0]
+    assert (column["about"], column["align"]) == ("Stück je Bestellung", "right")
+    store.set_column("T", "menge", align=None)
+    assert "align" not in store.tables["T"]["columns"][0]
+    with pytest.raises(ValueError, match="align"):
+        store.set_column("T", "menge", align="oben")
+    store.set_table("T", about="Bestellungen")
+    assert store.tables["T"]["about"] == "Bestellungen"
+    with pytest.raises(ValueError):
+        store.set_type("T", "menge", "Int64")
+    store.set_type("T", "menge", "Int64", force=True)
+    assert pl.read_parquet(folder / "T.parquet")["menge"].to_list() == [3, None]
+
+
+def test_a_table_is_built_anew(tmp_path):
+    """The same ways and values as crates/xl-polars/tests/reshape.rs: the Polars of the
+    environment gives what the one built in gives."""
+    folder = tmp_path / "reshape"
+    folder.mkdir()
+    pl.DataFrame({"nr": [1, 2], "adresse": pl.Series([{"ort": "Köln", "nr": 5}, None], dtype=pl.Struct({"ort": pl.String, "nr": pl.Int64}))}).write_parquet(folder / "S.parquet")
+    pl.DataFrame({"nr": [1, 2, 3], "tags": [["a", "b"], [], ["c"]]}).write_parquet(folder / "L.parquet")
+    pl.DataFrame({"region": ["Nord", "Süd"], "jan": [1, 3], "feb": [2, None]}).write_parquet(folder / "P.parquet")
+    pl.DataFrame({"name": ["Ada,Lovelace", "Kim"]}).write_parquet(folder / "N.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+
+    store.reshape("S", "unnest", column="adresse")
+    assert store.read("S").to_dicts() == [{"nr": 1, "ort": "Köln", "adresse_nr": 5}, {"nr": 2, "ort": None, "adresse_nr": None}]
+    store.reshape("S", "nest", columns=["ort", "adresse_nr"], into="adresse")
+    assert pl.read_parquet(folder / "S.parquet").schema["adresse"] == pl.Struct({"ort": pl.String, "adresse_nr": pl.Int64})
+
+    store.reshape("L", "explode", column="tags")
+    assert store.read("L").to_dicts() == [{"nr": 1, "tags": "a"}, {"nr": 1, "tags": "b"}, {"nr": 2, "tags": None}, {"nr": 3, "tags": "c"}]
+    store.reshape("L", "implode", by=["nr"])
+    assert pl.read_parquet(folder / "L.parquet")["tags"].to_list() == [["a", "b"], [None], ["c"]]
+
+    store.reshape("P", "unpivot", on=["jan", "feb"], variable="monat", value="wert")
+    assert store.read("P").to_dicts() == [{"region": "Nord", "monat": "jan", "wert": 1}, {"region": "Süd", "monat": "jan", "wert": 3}, {"region": "Nord", "monat": "feb", "wert": 2}, {"region": "Süd", "monat": "feb", "wert": None}]
+    store.reshape("P", "pivot", on="monat", values="wert")
+    assert store.read("P").to_dicts() == [{"region": "Nord", "jan": 1, "feb": 2}, {"region": "Süd", "jan": 3, "feb": None}]
+
+    store.reshape("N", "split", column="name", sep=",", into="columns")
+    assert store.read("N").to_dicts() == [{"name_1": "Ada", "name_2": "Lovelace"}, {"name_1": "Kim", "name_2": None}]
+    with pytest.raises(ValueError, match="no list"):
+        store.reshape("N", "explode", column="name_1")
+
+
+def test_a_check_of_a_column_refuses_what_is_typed_in_and_keeps_what_is_there(tmp_path):
+    folder = tmp_path / "checks"
+    folder.mkdir()
+    pl.DataFrame({"region": ["Nord", "West"], "menge": [5, 7]}).write_parquet(folder / "T.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+    store.set_column("T", "region", check={"among": ["Nord", "Süd"]})
+    assert store.read("T")["region"].to_list() == ["Nord", "West"], "what is there stays"
+    with pytest.raises(ValueError, match="keiner der erlaubten Werte"):
+        store.patch("T", set=[{"row": 0, "column": "region", "value": "Ost"}])
+    store.set_column("T", "menge", check={"when": "=menge<10", "required": True})
+    with pytest.raises(ValueError, match="Regel =menge<10"):
+        store.patch("T", insert=[{"region": "Süd", "menge": 12}])
+    with pytest.raises(ValueError, match="ein Wert muss da sein"):
+        store.patch("T", insert=[{"region": "Süd"}])
+    store.patch("T", insert=[{"region": "Süd", "menge": 9}])
+    assert store.read("T").height == 3
+    with pytest.raises(ValueError, match="no check"):
+        store.set_column("T", "menge", check={"often": 2})
+
+
+def test_rules_of_a_column_and_of_rows_are_kept_and_checked(tmp_path):
+    folder = tmp_path / "rules"
+    folder.mkdir()
+    pl.DataFrame({"betrag": [0, 50, 100]}).write_parquet(folder / "T.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+    store.set_column("T", "betrag", rules=[{"kind": "bar"}, {"kind": "when", "when": "=betrag>40", "fill": "#ffc7ce"}])
+    store.set_table("T", row_rules=[{"when": "=betrag=100", "bold": True}], style={"banded": True})
+    assert [r["kind"] for r in store.tables["T"]["columns"][0]["rules"]] == ["bar", "when"]
+    assert store.tables["T"]["style"] == {"banded": True}
+    with pytest.raises(ValueError, match="#rrggbb"):
+        store.set_column("T", "betrag", rules=[{"kind": "bar", "fill": "blue"}])
+    with pytest.raises(ValueError, match="formula of the row"):
+        store.set_table("T", row_rules=[{"bold": True}])

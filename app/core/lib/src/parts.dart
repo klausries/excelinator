@@ -384,11 +384,33 @@ class RowHead {
   final void Function()? pick;
 }
 
+/// How a cell is marked beyond its ground: by a rule of its column (a fill, a colour of
+/// its text, bold, a bar of its share), and whether it breaks a check of its column.
+class CellMark {
+  const CellMark({this.fill, this.color, this.bold = false, this.bar, this.wrong = false, this.align});
+
+  /// Colours as `#rrggbb`.
+  final String? fill, color;
+  final bool bold;
+
+  /// The share of the cell's width a data bar takes (0 to 1).
+  final double? bar;
+
+  /// It breaks a check (its tip says which).
+  final bool wrong;
+
+  /// `left`, `center`, `right`: how the column's values stand.
+  final String? align;
+}
+
 class Cell {
-  const Cell(this.text, {this.number = false, this.ground = Ground.plain, this.tip, this.tap, this.edit, this.raw, this.suggest});
+  const Cell(this.text, {this.number = false, this.ground = Ground.plain, this.tip, this.tap, this.edit, this.raw, this.suggest, this.mark});
   final String text;
   final bool number;
   final Ground ground;
+
+  /// How it is marked by the rules and checks of its column; null: as its ground says.
+  final CellMark? mark;
   final String? tip;
   final void Function()? tap;
 

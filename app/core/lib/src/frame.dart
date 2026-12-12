@@ -94,7 +94,9 @@ extension _Frame on App {
         RibbonTab(W.tabFile, const [], open: _openFile, tip: 'Was die Datei ist, speichern unter, ohne die Mappe weiterarbeiten, andere Dateien'),
         RibbonTab(W.tabStart, [
           RibbonGroup('Zwischenablage', [at('copy.table', W.copyTable, shown)]),
+          RibbonGroup('Ausrichtung', [at('align', W.alignment)]),
           RibbonGroup('Zahl', [at('format', W.format, 'Zuerst eine Spalte mit Zahlen wählen.')]),
+          RibbonGroup('Formatvorlagen', [at('cond.format', W.condFormat)]),
           RibbonGroup('Zellen', [
             at('add.row', W.addRow, shown),
             at('rows.drop', W.dropRowsNone, 'Zuerst Zeilen wählen: auf ihre Nummer links klicken (mit Umschalt mehrere).'),
@@ -155,7 +157,8 @@ extension _Frame on App {
               if (table!['kind'] == 'table') Act(W.summarizePivot, id: 'derive.from', () => _do(() => _deriveNew('${table!['name']}_Auswertung', {'source': table!['name']})), tip: 'Eine PivotTable aus dieser Tabelle, die ihr folgt'),
               ?there('dedupe'),
             ]),
-            RibbonGroup('Tabellenformatoptionen', [?there('table.totals'), ?there('table.filters')]),
+            RibbonGroup('Ansicht', [Act(W.designView, id: 'design.view', () => _review(() => design = !design), on: design, tip: 'Die Tabelle als Entwurf: je Spalte eine Zeile mit Name, Typ, Formel, Format und Beschreibung')]),
+            RibbonGroup('Tabellenformatoptionen', [?there('table.totals'), ?there('table.filters'), ?there('table.banded')]),
             RibbonGroup('Exportieren', [?there('table.to.excel'), ?there('csv.excel'), ?there('csv'), ?there('parquet')]),
           ], context: true, tip: 'Die Tabelle, die gezeigt wird'),
         if (onData && table!['derived'] != null)
@@ -175,6 +178,7 @@ extension _Frame on App {
           ]),
           RibbonGroup('Anzeigen', [
             if (place.level == Level.data) Act(W.card, id: 'card', () => _beside('card'), on: beside == 'card', tip: 'Zeigt neben den Daten, was die gewählte Spalte enthält: ihre häufigsten Werte oder wie sie sich verteilen; ein Klick auf einen Wert filtert'),
+            if (place.level == Level.data) Act(W.inspect, id: 'inspect', () => _beside('inspect'), on: beside == 'inspect', tip: 'Zeigt neben den Daten den Wert der gewählten Zelle mit allen Teilen: Listen und Strukturen lassen sich dort in jeder Tiefe ändern'),
             if (place.level == Level.data) Act(W.history, id: 'history', () => _beside('history'), on: beside == 'history', tip: 'Zeigt neben den Daten die Änderungen bisher: jede lässt sich ansehen, und man kann zu jedem Stand zurück'),
             _legend(),
           ]),
@@ -415,6 +419,7 @@ extension _Frame on App {
     return [
       if (beside == 'card' && back == null) ..._cardSide(),
       if (beside == 'history') ..._historySide(),
+      if (beside == 'inspect') ..._inspectSide(),
       if (beside == 'legend') ..._legendSide(),
       if (views.isNotEmpty) const Words('Ansichten', Tone.heading),
       for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${(v.value as Map)['region']}'),

@@ -401,6 +401,140 @@ def retype(path, column, dtype, key, note):
     _write(path, df.with_columns(new.alias(column)), key, note)
 
 
+def misfits(dtype, path, column):
+    """The rows of a column of a file whose value is no value of `dtype` (as `retype`
+    takes it: Polars' cast, else as a cell holds it)."""
+    old = pl.read_parquet(path)[column]
+    if isinstance(old.dtype, (pl.Categorical, pl.Enum)):
+        old = old.cast(pl.String)
+    to = type_of(dtype)
+    out = []
+    for k, v in enumerate(old):
+        if v is None:
+            continue
+        one = old.slice(k, 1)
+        try:
+            if one.cast(to, strict=True).null_count() == 0:
+                continue
+        except Exception:
+            pass
+        try:
+            _typed(_cells(one), dtype)
+        except Exception:
+            out.append(k)
+    return out
+
+
+def reshape(path, spec, key, note):
+    """The table of a file built anew from itself, as `crates/xl-polars/src/reshape.rs`
+    says (the same rules, so that both give the same table); written with `note`."""
+    spec = json.loads(spec)
+    df = pl.read_parquet(path)
+    order = df.columns
+    op = spec.get("op")
+
+    def need(k):
+        v = spec.get(k)
+        if not v:
+            raise ValueError("{0} needs `{1}`".format(op, k))
+        return v
+
+    def has(c):
+        if c not in order:
+            raise ValueError("there is no column {0!r}; the columns are {1}".format(c, order))
+
+    if op == "unnest":
+        c = need("column")
+        has(c)
+        if not isinstance(df.schema[c], pl.Struct):
+            raise ValueError("{0!r} is no struct: only a struct is opened into its fields".format(c))
+        out = []
+        for n in order:
+            if n != c:
+                out.append(pl.col(n))
+                continue
+            for f in df.schema[c].fields:
+                out.append(pl.col(c).struct.field(f.name).alias("{0}_{1}".format(c, f.name) if f.name in order and f.name != c else f.name))
+        df = df.select(out)
+    elif op == "nest":
+        cols, into = need("columns"), need("into")
+        for c in cols:
+            has(c)
+        if into in order and into not in cols:
+            raise ValueError("there is a column {0!r} already".format(into))
+        first = next(k for k, o in enumerate(order) if o in cols)
+        out = []
+        for k, n in enumerate(order):
+            if k == first:
+                out.append(pl.struct([pl.col(c) for c in cols]).alias(into))
+            if n not in cols:
+                out.append(pl.col(n))
+        df = df.select(out)
+    elif op == "explode":
+        c = need("column")
+        has(c)
+        if not isinstance(df.schema[c], (pl.List, pl.Array)):
+            raise ValueError("{0!r} is no list: only a list is opened into rows".format(c))
+        df = df.explode(c, empty_as_null=True, keep_nulls=True)
+    elif op == "implode":
+        by = need("by")
+        for c in by:
+            has(c)
+        others = [o for o in order if o not in by]
+        if not others:
+            raise ValueError("every column is a key: nothing is left to gather into lists")
+        df = df.group_by(by, maintain_order=True).agg([pl.col(o) for o in others]).select(order)
+    elif op == "split":
+        c, sep = need("column"), need("sep")
+        has(c)
+        if df.schema[c] != pl.String:
+            raise ValueError("{0!r} is no text: only a text is split".format(c))
+        listed = df.with_columns(pl.col(c).str.split(sep))
+        if spec.get("into") != "columns":
+            df = listed
+        else:
+            n = listed.select(pl.col(c).list.len().max()).item() or 0
+            parts = [pl.col(c).list.get(k, null_on_oob=True).alias("{0}_{1}".format(c, k + 1)) for k in range(n)]
+            out = []
+            for o in order:
+                out.extend(parts if o == c else [pl.col(o)])
+            df = listed.select(out)
+    elif op == "unpivot":
+        on = need("on")
+        for c in on:
+            has(c)
+        variable, value = spec.get("variable") or "variable", spec.get("value") or "value"
+        index = [o for o in order if o not in on]
+        if variable in index or value in index or variable == value:
+            raise ValueError("the columns {0!r} and {1!r} would stand twice: other names".format(variable, value))
+        types = [df.schema[c] for c in on]
+        if all(t == types[0] for t in types):
+            to = types[0]
+        elif all(t.is_integer() for t in types):
+            to = pl.Int64
+        elif all(t.is_numeric() for t in types):
+            to = pl.Float64
+        else:
+            to = pl.String
+        df = pl.concat([df.select([*[pl.col(i) for i in index], pl.lit(c).alias(variable), pl.col(c).cast(to).alias(value)]) for c in on])
+    elif op == "pivot":
+        on, values = need("on"), need("values")
+        has(on)
+        has(values)
+        index = [o for o in order if o not in (on, values)]
+        keys = [k for k in df[on].cast(pl.String).unique(maintain_order=True).to_list() if k is not None]
+        clash = next((k for k in keys if k in index), None)
+        if clash is not None:
+            raise ValueError("a value of {0!r} is {1!r}, which is a column already".format(on, clash))
+        if not keys:
+            raise ValueError("{0!r} has no values: no column to make".format(on))
+        aggs = [pl.col(values).filter(pl.col(on).cast(pl.String) == k).first().alias(k) for k in keys]
+        df = df.select(aggs) if not index else df.group_by(index, maintain_order=True).agg(aggs)
+    else:
+        raise ValueError("{0!r} is no way to build a table anew; there are unnest, nest, explode, implode, split, unpivot, pivot".format(op))
+    _write(path, df, key, note)
+
+
 # Expressions of Polars as a person writes them (`pl.col("a").rolling_mean(3)`), from a
 # note: built from their syntax, not run as Python. Only `pl`, its functions and types,
 # methods of what they give, numbers, texts, True, False, None, lists and the operators

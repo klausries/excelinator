@@ -143,6 +143,14 @@ mod engine {
             Python::attach(|py| py.import(SHIM)?.call_method1("retype", (path.to_string_lossy().to_string(), column, dtype, xl_engine::store::NOTE_KEY, note)).map(|_| ())).map_err(text)
         }
 
+        fn reshape(&self, path: &Path, spec: &str, note: &str) -> Result<(), String> {
+            Python::attach(|py| py.import(SHIM)?.call_method1("reshape", (path.to_string_lossy().to_string(), spec, xl_engine::store::NOTE_KEY, note)).map(|_| ())).map_err(text)
+        }
+
+        fn misfits(&self, path: &Path, column: &str, dtype: &str, _data: &xl_engine::data::Data) -> Result<Vec<usize>, String> {
+            Python::attach(|py| py.import(SHIM)?.call_method1("misfits", (dtype, path.to_string_lossy().to_string(), column))?.extract::<Vec<usize>>()).map_err(text)
+        }
+
         fn derive(&self, spec: &str, sources: &[(String, std::path::PathBuf)], path: &Path, note: &str) -> Result<(bool, String), String> {
             let sources: Vec<(String, String)> = sources.iter().map(|(n, p)| (n.clone(), p.to_string_lossy().to_string())).collect();
             Python::attach(|py| py.import(SHIM)?.call_method1("derive", (spec, sources, path.to_string_lossy().to_string(), xl_engine::store::NOTE_KEY, note))?.extract::<(bool, String)>()).map_err(text)

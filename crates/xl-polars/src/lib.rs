@@ -11,6 +11,7 @@
 
 pub mod builtin;
 pub mod expr;
+pub mod reshape;
 pub mod types;
 pub mod convert;
 
@@ -190,6 +191,29 @@ impl xl_engine::store::Backend for Polars {
     fn types(&self, path: &std::path::Path) -> Result<Vec<(String, String)>, String> {
         let df = ParquetReader::new(source(path)?).finish().map_err(|e| e.to_string())?;
         Ok(df.columns().iter().filter(|c| !types::is_plain(c.dtype())).map(|c| (c.name().to_string(), types::type_text(c.dtype()))).collect())
+    }
+
+    fn reshape(&self, path: &std::path::Path, spec: &str, note: &str) -> Result<(), String> {
+        let spec: serde_json::Value = serde_json::from_str(spec).map_err(|e| format!("how the table is built anew is not JSON: {e}"))?;
+        let df = ParquetReader::new(owned(path)?).finish().map_err(|e| e.to_string())?;
+        let mut df = reshape::reshape(df, &spec)?;
+        let (file, beside) = fresh(path)?;
+        let metadata = KeyValueMetadata::from_static(vec![(xl_engine::store::NOTE_KEY.to_string(), note.to_string())]);
+        ParquetWriter::new(file).with_key_value_metadata(Some(metadata)).finish(&mut df).map_err(|e| e.to_string())?;
+        placed(&beside, path)
+    }
+
+    fn misfits(&self, _path: &std::path::Path, _column: &str, dtype: &str, data: &xl_engine::data::Data) -> Result<Vec<usize>, String> {
+        let to = types::type_of(dtype)?;
+        // Each value as `retype` takes it: Polars' cast, else as a cell holds it.
+        Ok((0..data.len())
+            .filter(|&k| data.text(k).is_some())
+            .filter(|&k| {
+                let one = data.take(&[k]);
+                let fits = types::series_of("v", &one, &types::type_of(one.type_name()).unwrap_or(DataType::String)).ok().and_then(|s| s.strict_cast(&to).ok()).is_some_and(|s| s.null_count() == 0);
+                !fits && types::series_of("v", &one, &to).is_err()
+            })
+            .collect())
     }
 
     fn kind_of(&self, dtype: &str) -> Result<String, String> {

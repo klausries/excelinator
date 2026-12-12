@@ -262,4 +262,24 @@ pub mod tables {
     pub fn set_type(dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
         xl_engine::tables::set_type(&*backend(), dir, table, column, dtype)
     }
+
+    pub fn reshape(dir: &Path, table: &str, spec: &serde_json::Value) -> Result<Recalculation, String> {
+        xl_engine::tables::reshape(&*backend(), dir, table, spec)
+    }
+
+    pub fn set_column_props(dir: &Path, table: &str, column: &str, props: &serde_json::Value) -> Result<(), String> {
+        xl_engine::tables::set_column_props(&*backend(), dir, table, column, props)
+    }
+
+    pub fn set_table_props(dir: &Path, table: &str, props: &serde_json::Value) -> Result<(), String> {
+        xl_engine::tables::set_table_props(&*backend(), dir, table, props)
+    }
+
+    pub fn set_type_emptying(dir: &Path, table: &str, column: &str, dtype: &str) -> Result<Recalculation, String> {
+        xl_engine::tables::set_type_emptying(&*backend(), dir, table, column, dtype)
+    }
+
+    pub fn misfits(dir: &Path, table: &str, column: &str, dtype: &str) -> Result<(usize, Vec<(usize, String)>), String> {
+        xl_engine::tables::misfits(&*backend(), dir, table, column, dtype)
+    }
 }
