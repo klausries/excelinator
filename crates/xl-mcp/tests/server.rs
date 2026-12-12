@@ -451,3 +451,37 @@ fn who_may_do_what_comes_from_the_key_and_the_page_asks_with_a_cookie() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(&access);
 }
+
+/// A Parquet file opened by its whole path stays as it is (a copy onto itself once emptied
+/// it: agent run of 2026-12-12), and a folder of Parquet files opens as a database.
+#[test]
+fn a_parquet_file_and_a_folder_of_data_open_and_nothing_is_lost() {
+    let dir = std::env::temp_dir().join(format!("xl-mcp-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = Command::new(program()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    let mut c = Client { child, reader, next: 0 };
+    c.send("initialize", json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }));
+    let store = dir.to_string_lossy().to_string();
+    let (text, error) = c.tool("new_table", json!({ "store": store, "name": "T", "columns": [{"name": "n", "dtype": "Int64"}] }));
+    assert!(!error, "{text}");
+    let (text, error) = c.tool("change_rows", json!({ "store": store, "region": "T", "set": [{"row": 0, "column": "n", "value": 7}] }));
+    assert!(!error, "{text}");
+    let file = dir.join("T.parquet");
+    let size = std::fs::metadata(&file).unwrap().len();
+    assert!(size > 0);
+
+    let (text, error) = c.tool("open_workbook", json!({ "path": file.to_string_lossy() }));
+    assert!(!error, "{text}");
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), size, "the file opened stays as it was");
+    assert!(dir.join("T.parquet.store").join("T.parquet").exists());
+
+    std::fs::remove_dir_all(dir.join("T.parquet.store")).unwrap();
+    let (text, error) = c.tool("open_workbook", json!({ "path": store }));
+    assert!(!error, "{text}");
+    assert!(text.contains("A database") && text.contains("T: table, 1 rows") && text.contains("n: Int64"), "{text}");
+    let (text, error) = c.tool("describe", json!({ "store": store, "region": "T" }));
+    assert!(!error && text.contains("T: table"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

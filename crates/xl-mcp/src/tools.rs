@@ -18,7 +18,7 @@ pub(crate) fn tools(remote: bool) -> J {
     let mut all = json!([
         { "name": "list_workbooks", "description": "The Excel files that can be opened, and which of them have a store already.",
           "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "open_workbook", "description": "Open an Excel file (.xlsx, .xlsm, .xls) into a store and list its regions. An existing store of the file is replaced.",
+        { "name": "open_workbook", "description": "Open an Excel file (.xlsx, .xlsm, .xls) into a store and list its regions (an existing store of the file is replaced); or a CSV or Parquet file as a table of its own store; or a folder of Parquet files as a database (files without a note are taken in), listed with its tables. The store of a folder of data is the folder itself.",
           "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": file } }, "required": ["path"] } },
         { "name": "describe", "description": "Without `region`: the regions of a store (name, kind: table, cells or block, sheet and range, number of columns or cells and how many are calculated). With `region`: every column or cell of it with its data type (`no value`: empty, not calculated yet or an error) and, if calculated, its logic; `offset` and `limit` (default 200) page through a long region.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "offset": { "type": "integer" }, "limit": { "type": "integer" } }, "required": ["store"] } },
@@ -142,7 +142,54 @@ fn items_of(r: &J) -> &[J] {
 }
 
 /// The regions of a store; with a region, its columns or cells.
+/// A folder of data without a workbook (a database): its tables, each with its kind, rows
+/// and columns (type, formula, checks, rules, format), key, relations, measures, and how a
+/// query is made. Parquet files another program put there are taken in first.
+fn describe_data(cfg: &Config, dir: &Path, region: Option<&str>) -> Result<String, String> {
+    let shown = crate::api::call(cfg, "tables", &json!({ "store": dir.to_string_lossy() }))?;
+    let tables = store::tables(dir)?;
+    let mut out = format!("A database (a folder of data without a workbook): {}\n", dir.display());
+    if tables.is_empty() {
+        out.push_str("no tables yet: new_table makes one, or put Parquet files (with or without notes) into the folder\n");
+    }
+    let _ = shown;
+    for t in tables.iter().filter(|t| region.is_none_or(|r| t["name"] == r)) {
+        let name = t["name"].as_str().unwrap_or("");
+        let rows = store::read_region(dir, name).map(|f| f.height).unwrap_or(0);
+        let kind = if t["derived"].is_object() { "query (made from other tables; derive_table changes it)" } else if t["kind"] == "cells" { "single values" } else { "table" };
+        out.push_str(&format!("{name}: {kind}, {rows} rows\n"));
+        for c in t["columns"].as_array().into_iter().flatten() {
+            let mut line = format!("  {}: {}", c["name"].as_str().unwrap_or(""), c["polars"].as_str().or(c["dtype"].as_str()).unwrap_or(""));
+            for (key, said) in [("logic", "= "), ("expr", "= "), ("format", "format "), ("about", "about: ")] {
+                if let Some(v) = c[key].as_str() {
+                    line.push_str(&format!("  {said}{v}"));
+                }
+            }
+            for key in ["check", "rules", "via"] {
+                if !c[key].is_null() {
+                    line.push_str(&format!("  {key} {}", c[key]));
+                }
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+        for key in ["key", "relations", "measures"] {
+            if !t[key].is_null() && t[key].as_array().is_none_or(|a| !a.is_empty()) {
+                out.push_str(&format!("  {key}: {}\n", t[key]));
+            }
+        }
+        if t["derived"].is_object() {
+            out.push_str(&format!("  made by: {}\n", t["derived"]));
+        }
+    }
+    Ok(out)
+}
+
 fn describe(cfg: &Config, dir: &Path, region: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
+    // A folder of data without a workbook: its tables.
+    if !dir.join("model.json").exists() && dir.is_dir() {
+        return describe_data(cfg, dir, region);
+    }
     let model = store::read_model(dir)?;
     let regions = model["regions"].as_array().cloned().unwrap_or_default();
     let head = |r: &J| format!("{} ({} {}!{})", r["name"].as_str().unwrap_or(""), r["kind"].as_str().unwrap_or(""), r["sheet"].as_str().unwrap_or(""), r["ref"].as_str().unwrap_or(""));
@@ -284,6 +331,11 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
             let opened = crate::api::call(cfg, "open", &json!({ "file": arg, "by": args["by"].as_str().unwrap_or("Agent") }))?;
             let dir = cfg.place(opened["store"].as_str().unwrap_or_default())?;
             describe(cfg, &dir, None, 0, 0)
+        }
+        // A folder: a database of Parquet files (the files without notes are taken in).
+        "open_workbook" if text_arg(args, "path").and_then(|p| cfg.place(p)).is_ok_and(|p| p.is_dir()) => {
+            let dir = cfg.place(text_arg(args, "path")?)?;
+            describe_data(cfg, &dir, None)
         }
         "open_workbook" => {
             let arg = text_arg(args, "path")?;

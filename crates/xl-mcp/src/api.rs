@@ -777,7 +777,14 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let (from, dir) = (cfg.place(file)?, cfg.place(&format!("{file}.store"))?);
             let by = args["by"].as_str().map_or_else(store::user, str::to_string);
             let taken = store::opened(&dir, &by, &format!("open {file}"), |d| {
-                std::fs::copy(&from, d.join(file)).map_err(|e| format!("cannot read {file}: {e}"))?;
+                // (By its name alone: a path joined whole would be the file itself, and a copy
+                // onto itself empties it.)
+                let name = from.file_name().ok_or_else(|| format!("{file} names no file"))?;
+                let to = d.join(name);
+                if to == from {
+                    return Err(format!("{file} lies in its own store"));
+                }
+                std::fs::copy(&from, &to).map_err(|e| format!("cannot read {file}: {e}"))?;
                 tables::adopt(d)
             })?;
             store::note_source(&dir, None, &from);
