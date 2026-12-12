@@ -54,8 +54,8 @@ pub(crate) fn tools(remote: bool) -> J {
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string" }, "at": { "type": "integer" } }, "required": ["store", "region", "name", "at"] } },
         { "name": "rename_table", "description": "Another name for a table of data without a workbook; its file has it, and every formula that names the table is written with it.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "to": { "type": "string" } }, "required": ["store", "region", "to"] } },
-        { "name": "derive_table", "description": "A table made from other tables that follows them (an analysis), in a store with its workbook (beside its tables, not in the workbook) or in data without one: the rows of `source`; with `join`, beside each the columns of the first row of another table with the same values in the columns of `on`; of these the rows for which `filter` holds (a Polars expression, pl.col(\"qty\") > 2); with `group`, one row for each combination of values of those columns, with `values` of its rows (`how`: sum, mean, median, min, max, count, n_unique, first, last; or `expr`, a Polars expression); `values` without `group` give one row, of all rows; a date column named in `every` is grouped by its month or year; in the order of `sort`; `chart` is how the app draws it (kind bar, line or spread; x and y columns). It is made anew whenever its sources change; its rows cannot be changed themselves, but it can have calculated columns of its own (add_column with logic) and other formulas can read it. Calling it again with the same name changes how the table is made.",
-          "inputSchema": { "type": "object Or `spec` is {steps: [...]}, as Power Query's applied steps: the first {op: source, table}; then any of {op: join, table, on: [[own, theirs]], how: left|inner}, {op: filter, when: <Polars expression>}, {op: add, name, expr}, {op: select|drop, columns}, {op: rename, columns: {old: new}}, {op: cast, column, dtype}, {op: group, by, values, every} (a PivotTable), {op: unnest|nest|explode|implode|split|unpivot|pivot, …} (as reshape_table), {op: sort, by: [{column, desc}]}, {op: unique, columns}, {op: head, n}, {op: concat, tables} (rows of other tables below, columns by name).", "properties": { "store": store, "name": { "type": "string" }, "spec": { "type": "object", "properties": {
+        { "name": "derive_table", "description": "A table made from other tables that follows them (an analysis), in a store with its workbook (beside its tables, not in the workbook) or in data without one: the rows of `source`; with `join`, beside each the columns of the first row of another table with the same values in the columns of `on`; of these the rows for which `filter` holds (a Polars expression, pl.col(\"qty\") > 2); with `group`, one row for each combination of values of those columns, with `values` of its rows (`how`: sum, mean, median, min, max, count, n_unique, first, last; or `expr`, a Polars expression); `values` without `group` give one row, of all rows; a date column named in `every` is grouped by its month or year; in the order of `sort`; `chart` is how the app draws it (kind bar, line or spread; x and y columns). It is made anew whenever its sources change; its rows cannot be changed themselves, but it can have calculated columns of its own (add_column with logic) and other formulas can read it. Calling it again with the same name changes how the table is made. Or `spec` is {steps: [...]}, as Power Query's applied steps: the first {op: source, table}; then any of {op: join, table, on: [[own, theirs]], how: left|inner}, {op: filter, when: <Polars expression>}, {op: add, name, expr}, {op: select|drop, columns}, {op: rename, columns: {old: new}}, {op: cast, column, dtype}, {op: group, by, values, every} (a PivotTable), {op: unnest|nest|explode|implode|split|unpivot|pivot, …} (as reshape_table), {op: sort, by: [{column, desc}]}, {op: unique, columns}, {op: head, n}, {op: concat, tables} (rows of other tables below, columns by name).",
+          "inputSchema": { "type": "object", "properties": { "store": store, "name": { "type": "string" }, "spec": { "type": "object", "properties": {
               "source": { "type": "string" },
               "join": { "type": "object", "properties": { "table": { "type": "string" }, "on": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "Pairs [column of source, column of the other table]." } } },
               "filter": { "type": "string" },
@@ -670,4 +670,44 @@ pub(crate) fn port_folder(dir: &Path) -> PathBuf {
     let stem = dir.file_name().map(|n| n.to_string_lossy().trim_end_matches(".store").to_string()).unwrap_or_default();
     let stem = stem.rsplit_once('.').map_or(stem.as_str(), |x| x.0).to_string();
     dir.with_file_name(format!("{stem}-port"))
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use serde_json::Value as J;
+
+    /// Every `type` in a schema is one JSON Schema knows: a client drops all tools when
+    /// one schema is not valid (as Claude Code did on 2026-12-12).
+    fn types_valid(v: &J, at: &str) {
+        match v {
+            J::Object(o) => {
+                if let Some(t) = o.get("type") {
+                    let ok = |x: &J| matches!(x.as_str(), Some("object" | "array" | "string" | "integer" | "number" | "boolean" | "null"));
+                    assert!(ok(t) || t.as_array().is_some_and(|a| a.iter().all(ok)), "{at}: type {t}");
+                }
+                for (k, x) in o {
+                    if k != "description" && k != "enum" {
+                        types_valid(x, &format!("{at}.{k}"));
+                    }
+                }
+            }
+            J::Array(a) => a.iter().for_each(|x| types_valid(x, at)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_tool_has_a_valid_schema() {
+        for remote in [false, true] {
+            for t in super::tools(remote).as_array().into_iter().flatten() {
+                let name = t["name"].as_str().unwrap_or_default();
+                assert_eq!(t["inputSchema"]["type"], "object", "{name}");
+                types_valid(&t["inputSchema"], name);
+                let props = &t["inputSchema"]["properties"];
+                for r in t["inputSchema"]["required"].as_array().into_iter().flatten() {
+                    assert!(props.get(r.as_str().unwrap_or_default()).is_some(), "{name}: required {r} is no property");
+                }
+            }
+        }
+    }
 }
