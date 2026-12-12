@@ -502,7 +502,32 @@ pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recal
     note["seen"] = json!(seen_sources(&read_all(b, &files)?, spec));
     note.as_object_mut().map(|o| o.remove("failed"));
     b.derive(&backend_spec(&files, spec)?, &source_files(&files, spec)?, &path, &note.to_string())?;
+    measure_formats(b, dir, name)?;
     settle(b, dir)
+}
+
+/// A value of a group that is a measure has the number format of the measure, where the
+/// column has none of its own yet.
+fn measure_formats(b: &dyn Backend, dir: &Path, name: &str) -> Result<(), String> {
+    let mut files = store::noted_files(b, dir)?;
+    let Some(k) = files.iter().position(|(_, n)| n["region"] == name) else { return Ok(()) };
+    let steps = crate::query::steps_of(&files[k].1["derived"]);
+    let source = steps.first().and_then(|s| s["table"].as_str()).unwrap_or_default().to_string();
+    let measures = files.iter().find(|(_, n)| n["region"] == source.as_str()).map(|(_, n)| n["measures"].clone()).unwrap_or(J::Null);
+    let mut changed = false;
+    for v in steps.iter().filter(|s| s["op"] == "group").flat_map(|s| s["values"].as_array().cloned().unwrap_or_default()) {
+        let Some(m) = v["measure"].as_str() else { continue };
+        let Some(format) = measures.as_array().into_iter().flatten().find(|x| x["name"] == m).and_then(|x| x["format"].as_str()) else { continue };
+        let column = v["name"].as_str().unwrap_or(m);
+        if let Some(entry) = files[k].1["columns"].as_array_mut().into_iter().flatten().find(|c| c["name"] == column && c["format"].is_null()) {
+            entry["format"] = json!(format);
+            changed = true;
+        }
+    }
+    if changed {
+        store::write_parquet(b, &files[k].0, &store::read_parquet(b, &files[k].0)?, Some(&files[k].1))?;
+    }
+    Ok(())
 }
 
 /// The tables made from `table` (from its `column`, if one is named).

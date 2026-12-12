@@ -62,10 +62,10 @@ pub(crate) fn tools(remote: bool) -> J {
               "group": { "type": "array", "items": { "type": "string" } },
               "every": { "type": "object", "additionalProperties": { "type": "string", "enum": ["month", "year"] }, "description": "Columns of dates of `group` grouped by month or year: {\"date\": \"month\"}." },
               "chart": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["bar", "line", "spread"] }, "x": { "type": "string" }, "y": { "type": "string" } }, "description": "How the app draws the table: bars or a line of y over x, or the spread of the values of y." },
-              "values": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "column": { "type": "string" }, "how": { "type": "string" }, "expr": { "type": "string" } } } },
+              "values": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "column": { "type": "string" }, "how": { "type": "string" }, "expr": { "type": "string" }, "measure": { "type": "string", "description": "a measure of the source (set_measure), worked out for each group" } } } },
               "sort": { "type": "array", "items": { "type": "object", "properties": { "column": { "type": "string" }, "desc": { "type": "boolean" } } } },
               "steps": { "type": "array", "items": { "type": "object" }, "description": "The steps the table is made by, in place of the fields above." } } } }, "required": ["store", "name", "spec"] } },
-        { "name": "reshape_table", "description": "Build a table of data without a workbook anew from itself (as Power Query's transforms): `spec` is {op: unnest, column} (a struct column into a column per field, in its place), {op: nest, columns, into} (columns into one struct column), {op: explode, column} (a row for each element of a list column), {op: implode, by} (a row per combination of the columns `by`, every other column a list of its values), {op: split, column, sep, into: list|columns} (a text at each sep: a list, or columns <column>_1, _2 …), {op: unpivot, on, variable, value} (the columns `on` into rows: their name in `variable`, their value in `value`), {op: pivot, on, values} (a column for each value of `on` with the first value of `values`). Refused while a column it takes away is calculated, read by a formula or made into another table. undo takes it back.",
+        { "name": "reshape_table", "description": "Build a table of data without a workbook anew from itself (as Power Query's transforms): `spec` is {op: unnest, column} (a struct column into a column per field, in its place), {op: nest, columns, into} (columns into one struct column), {op: explode, column} (a row for each element of a list column; a list of structs: explode, then unnest), {op: implode, by} (a row per combination of the columns `by`, every other column a list of its values), {op: split, column, sep, into: list|columns} (a text at each sep: a list, or columns <column>_1, _2 …), {op: unpivot, on, variable, value} (the columns `on` into rows: their name in `variable`, their value in `value`), {op: pivot, on, values} (a column for each value of `on` with the first value of `values`). Refused while a column it takes away is calculated, read by a formula or made into another table. undo takes it back.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "spec": { "type": "object" } }, "required": ["store", "region", "spec"] } },
         { "name": "set_relation", "description": "Keys and relations of tables of data without a workbook (the data model): with `key` (columns) the columns whose values say which row it is; with `relation` ({name, columns, table, to}) the values of `columns` here are those of `to` (default: its key) in `table` (a join by its name in derive_table: {op: join, relation: name}; rows whose values are in no row there are listed as broken); with `drop` (a name) a relation goes.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "key": { "type": "array", "items": { "type": "string" } }, "relation": { "type": "object" }, "drop": { "type": "string" } }, "required": ["store", "region"] } },
@@ -74,7 +74,10 @@ pub(crate) fn tools(remote: bool) -> J {
         { "name": "lookup_column", "description": "A column of the table at the other end of a relation beside the rows of this table: a formula that looks it up (INDEX/MATCH), which goes to Excel as it is.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "relation": { "type": "string" }, "column": { "type": "string" }, "name": { "type": "string" } }, "required": ["store", "region", "relation", "column"] } },
         { "name": "set_column", "description": "What a column says beside its data: `set` is an object of `about` (what it holds, in words), `align` (left, center, right), `wrap` (true/false), `check` (what its values must be), `rules` (how its cells are marked); null takes one away. The data stays as it is.",
-          "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string" }, "set": { "type": "object" } }, "required": ["store", "region", "name", "set"] } },
+          "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "name": { "type": "string" }, "set": { "type": "object", "properties": {
+              "about": { "type": "string" }, "align": { "type": "string", "enum": ["left", "center", "right"] }, "wrap": { "type": "boolean" },
+              "check": { "type": "object", "properties": { "required": { "type": "boolean" }, "unique": { "type": "boolean" }, "min": { "description": "a number, or a date 2026-01-31" }, "max": { "description": "a number, or a date 2026-01-31" }, "among": { "type": "array", "description": "the values allowed" }, "when": { "type": "string", "description": "a formula of the row, TRUE where the row is right: =menge<=bestand" } } },
+              "rules": { "type": "array", "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["bar", "scale", "when", "top", "duplicate"] }, "when": { "type": "string" }, "colors": { "type": "array", "items": { "type": "string" } }, "n": { "type": "integer" }, "bottom": { "type": "boolean" }, "fill": { "type": "string", "description": "#rrggbb" }, "color": { "type": "string", "description": "#rrggbb" }, "bold": { "type": "boolean" } } } } } } }, "required": ["store", "region", "name", "set"] } },
         { "name": "set_table", "description": "What a table says beside its data: `set` is an object of `about`, `style` ({header, banded}), `row_rules`; null takes one away.",
           "inputSchema": { "type": "object", "properties": { "store": store, "region": region, "set": { "type": "object" } }, "required": ["store", "region", "set"] } },
         { "name": "drop_column", "description": "Take a column out of a table of data without a workbook. Refused while a formula names it (the answer says which).",
@@ -605,8 +608,22 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
             };
             if let Some(which) = which {
                 let (bytes, values) = crate::engine::excel::workbook(&dir()?, which)?;
+                // What the file holds, sheet by sheet, as Excel will show it.
+                let inside = xl_cells::read_bytes(bytes.clone()).map(|wb| {
+                    wb.sheets
+                        .iter()
+                        .enumerate()
+                        .map(|(k, sh)| {
+                            let cells: Vec<usize> = (0..wb.cells.len()).filter(|&i| wb.cells.sheet[i] == k as u32).collect();
+                            let formulas = cells.iter().filter(|&&i| wb.cells.formula[i].is_some()).count();
+                            let rows = cells.iter().map(|&i| wb.cells.row[i]).max().unwrap_or(0);
+                            format!("\nsheet {}: {rows} rows; {formulas} formula cells; {} rules of conditional formatting; {} data validations; {} comments", sh.name, sh.cond_formats.iter().map(|c| c.rules.len()).sum::<usize>(), sh.validations.len(), sh.comments.len())
+                        })
+                        .collect::<String>()
+                });
                 std::fs::write(&path, bytes).map_err(|e| format!("cannot write {arg}: {e}"))?;
                 let mut out = format!("written: {arg}{}: a sheet with an Excel table for each table, single values as rows of name and value, formulas where Excel can have them", if replaced { " (the file of that name was replaced)" } else { "" });
+                out.push_str(&inside.unwrap_or_default());
                 for (t, c, why) in values.iter().take(20) {
                     out.push_str(&format!("\n{t}[{c}]: values ({why})"));
                 }

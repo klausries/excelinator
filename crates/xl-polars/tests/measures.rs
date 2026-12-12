@@ -27,6 +27,8 @@ fn a_measure_is_worked_out_everywhere_it_is_named() {
     // In each group of a PivotTable.
     tables::derive(&b, &d, "P", &json!({ "steps": [{"op": "source", "table": "T"}, {"op": "group", "by": ["region"], "values": [{"measure": "Umsatz"}]}] })).unwrap();
     assert_eq!(rows(&d, "P"), json!([{"region": "Nord", "Umsatz": 7.0}, {"region": "Süd", "Umsatz": 6.0}]));
+    let p = xl_polars::store::tables(&d).unwrap().into_iter().find(|t| t["name"] == "P").unwrap();
+    assert_eq!(p["columns"].as_array().unwrap().iter().find(|c| c["name"] == "Umsatz").unwrap()["format"], "#,##0.00", "the measure's format");
 
     // In a formula of the table by its name; it follows the measure.
     tables::set_formula(&b, &d, "T", "anteil", Some("=menge*preis/Umsatz")).unwrap();
