@@ -121,7 +121,9 @@ pub fn lookup_column(b: &dyn Backend, dir: &Path, table: &str, relation: &str, c
     let (Some(m), Some(t), 1) = (mine.first(), to.first(), mine.len()) else {
         return Err(format!("the relation {relation} has a key of several columns: a column is brought over one column"));
     };
-    let name = name.map_or_else(|| format!("{column}_{other}"), str::to_string);
+    // Its own name where the table has no column of it yet, else the other table's behind it.
+    let taken = files[k].1["columns"].as_array().into_iter().flatten().any(|c| c["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(column)));
+    let name = name.map_or_else(|| if taken { format!("{column}_{other}") } else { column.to_string() }, str::to_string);
     let formula = format!("INDEX({other}[{column}],MATCH([@{m}],{other}[{t}],0))");
     let done = crate::tables::set_formula(b, dir, table, &name, Some(&formula))?;
     let mut files = store::noted_files(b, dir)?;

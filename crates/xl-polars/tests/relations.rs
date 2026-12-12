@@ -55,8 +55,8 @@ fn a_relation_checks_brings_over_and_joins() {
 
     // A column of the customer by a click: a formula that looks it up.
     relations::lookup_column(&b, &d, "Bestellungen", "kunde", "name", None).unwrap();
-    assert_eq!(rows(&d, "Bestellungen").as_array().unwrap().iter().map(|r| r["name_Kunden"].clone()).collect::<Vec<_>>(), [json!("Ada"), J::Null, json!("Kim")]);
-    let entry = note(&d, "Bestellungen")["columns"].as_array().unwrap().iter().find(|c| c["name"] == "name_Kunden").unwrap().clone();
+    assert_eq!(rows(&d, "Bestellungen").as_array().unwrap().iter().map(|r| r["name"].clone()).collect::<Vec<_>>(), [json!("Ada"), J::Null, json!("Kim")]);
+    let entry = note(&d, "Bestellungen")["columns"].as_array().unwrap().iter().find(|c| c["name"] == "name").unwrap().clone();
     assert_eq!(entry["via"], "kunde");
 
     // A join by the relation's name.

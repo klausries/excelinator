@@ -669,7 +669,7 @@ void main() {
     // A column of the customer beside the order, by a click.
     await after(() => pick(pick(grid().ofColumn('kunde', W.lookupColumn).menu, 'Kunden').menu, 'name').run!());
     expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
-    expect(grid().column('name_Kunden'), ['Kim']);
+    expect(grid().column('name'), ['Kim']);
     // A query joins by the relation's name.
     await after(() => app.screen.act('query.new').run!());
     await after(() => pick(app.screen.act('query.add').menu, '${W.joinBy} kunden').run!());

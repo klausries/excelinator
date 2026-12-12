@@ -387,7 +387,7 @@ def test_relations_between_tables(tmp_path):
     store.set_key("Kunden", ["id"])
     store.set_relation("Bestellungen", "kunde", "Kunden", name="kunde")
     store.lookup_column("Bestellungen", "kunde", "name")
-    assert store.read("Bestellungen")["name_Kunden"].to_list() == ["Ada", "Kim"]
+    assert store.read("Bestellungen")["name"].to_list() == ["Ada", "Kim"]
     store.derive("Q", steps=[{"op": "source", "table": "Bestellungen"}, {"op": "join", "relation": "kunde"}, {"op": "select", "columns": ["nr", "name"]}])
     assert store.read("Q").to_dicts() == [{"nr": 1, "name": "Ada"}, {"nr": 2, "name": "Kim"}]
     with pytest.raises(ValueError, match="not alike"):
