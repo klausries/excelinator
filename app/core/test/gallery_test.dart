@@ -20,6 +20,7 @@ void main() {
         DataGrid() => 'DataGrid',
         SheetGrid() => 'SheetGrid',
         Chart() => 'Chart',
+        Diagram() => 'Diagram',
         Ribbon() => 'Ribbon',
       });
       switch (p) {

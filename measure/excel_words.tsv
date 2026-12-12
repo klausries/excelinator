@@ -132,6 +132,19 @@ group.share	Spaltenkopf	Berechnung je Gruppe	Anteil an der Gruppe …	own
 group.rank	Spaltenkopf	Berechnung je Gruppe	Rang	own
 group.cumsum	Spaltenkopf	Berechnung je Gruppe	Laufende Summe	own
 group.diff	Spaltenkopf	Berechnung je Gruppe	Differenz zur Zeile davor	own
+relations	Daten	Datentools	Beziehungen	excel
+relation.drop	Seite	Beziehungen	✕ (Beziehung löschen)	own
+relation.new	Seite	Beziehungen	Neu …	excel
+relation.take	Seite	Beziehungen	Vorschlag übernehmen	own
+lookup	Spaltenkopf	Beziehungen	Spalte aus verbundener Tabelle	own
+lookup.relation	Spaltenkopf	Beziehungen	verbundene Tabelle	own
+lookup.column	Spaltenkopf	Beziehungen	Spalte	own
+query.join.relation	Seite	Abfrage	Zusammenführen über Beziehung	own
+measure	Seite	Kennzahlen	Kennzahl	own
+measure.new	Seite	Kennzahlen	+ Kennzahl …	own
+field.measure	PivotTable	Felder	Measure	own
+database.map	Ansicht	Arbeitsmappenansichten	Datenbank (Diagrammansicht)	own
+map.table	Seite	Datenbank	Tabelle	own
 data.check	Spaltenkopf	Datenüberprüfung	Datenüberprüfung	excel
 check.required	Spaltenkopf	Datenüberprüfung	Pflichtfeld	own
 check.unique	Spaltenkopf	Datenüberprüfung	Eindeutig	own

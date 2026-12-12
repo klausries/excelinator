@@ -400,6 +400,15 @@ pub(crate) fn hash_data(h: &mut impl std::hash::Hasher, data: &Data) {
     }
 }
 
+/// How a table is made, as the backends take it: its steps, each join by a relation
+/// written as the join it is.
+fn backend_spec(files: &[(PathBuf, J)], spec: &J) -> Result<String, String> {
+    let mut out = crate::query::normalized(spec);
+    let steps = crate::measures::resolved(files, &crate::relations::joins_resolved(files, &crate::query::steps_of(spec))?)?;
+    out["steps"] = J::Array(steps);
+    Ok(out.to_string())
+}
+
 /// The tables a table is made from, as its note says (none: it is a table of data).
 fn sources_of(spec: &J) -> Vec<String> {
     crate::query::sources(&crate::query::steps_of(spec))
@@ -455,6 +464,12 @@ fn source_files(files: &[(PathBuf, J)], spec: &J) -> Result<Vec<(String, PathBuf
 /// its own ([`set_formula`]).
 pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recalculation, String> {
     let files = store::noted_files(b, dir)?;
+    // A join by a relation keeps its name and says the table and columns it is now.
+    let mut spec = spec.clone();
+    if spec["steps"].is_array() {
+        spec["steps"] = J::Array(crate::relations::joins_resolved(&files, &crate::query::steps_of(&spec))?);
+    }
+    let spec = &spec;
     let sources = sources_of(spec);
     if spec["source"].as_str().is_none() && !spec["steps"].is_array() {
         return Err("a table made from another needs `source`: the table it is made from (or `steps`, the first a source)".into());
@@ -486,7 +501,7 @@ pub fn derive(b: &dyn Backend, dir: &Path, name: &str, spec: &J) -> Result<Recal
     note["derived"] = spec.clone();
     note["seen"] = json!(seen_sources(&read_all(b, &files)?, spec));
     note.as_object_mut().map(|o| o.remove("failed"));
-    b.derive(&crate::query::normalized(spec).to_string(), &source_files(&files, spec)?, &path, &note.to_string())?;
+    b.derive(&backend_spec(&files, spec)?, &source_files(&files, spec)?, &path, &note.to_string())?;
     settle(b, dir)
 }
 
@@ -525,7 +540,10 @@ fn not_derived(note: &J, table: &str, column: Option<&str>) -> Result<(), String
 /// The entry of a calculated column in the note of its table, and its plan. A plan made
 /// from a few rows runs on all of them, unless it holds values of the data (a table it
 /// looks up in): then it is made from all rows.
-fn planned(b: &dyn Backend, items: &[(J, Frame)], table: &str, column: &str, formula: &str) -> Result<(J, J), String> {
+fn planned(b: &dyn Backend, items: &[(J, Frame)], table: &str, column: &str, written: &str) -> Result<(J, J), String> {
+    // A measure named in it is its formula over the whole columns (crate::measures).
+    let note = items.iter().find(|(n, _)| n["region"] == table).map_or(J::Null, |(n, _)| n.clone());
+    let formula = &crate::measures::in_formula(&note, table, written)?;
     let mut new = translated(b, items, false, table, column, formula, None)?;
     if new["baked"] == true {
         new = translated(b, items, true, table, column, formula, None)?;
@@ -539,7 +557,10 @@ fn planned(b: &dyn Backend, items: &[(J, Frame)], table: &str, column: &str, for
     // The formula as written is the formula of the column: there is no other form of it.
     let plan = new["plan"].take();
     new["name"] = json!(column);
-    new["formula"] = json!(formula);
+    new["formula"] = json!(written);
+    if written != formula {
+        new["logic"] = json!(written.trim().trim_start_matches('=').trim());
+    }
     Ok((new, plan))
 }
 
@@ -664,7 +685,7 @@ fn recalculating(b: &dyn Backend, dir: &Path, derived_only: bool) -> Result<Reca
             }
             files[k].1["seen"] = json!(now);
             files[k].1.as_object_mut().map(|o| o.remove("failed"));
-            let made = source_files(&files, &spec).and_then(|sources| b.derive(&crate::query::normalized(&spec).to_string(), &sources, &files[k].0, &files[k].1.to_string()));
+            let made = source_files(&files, &spec).and_then(|sources| b.derive(&backend_spec(&files, &spec)?, &sources, &files[k].0, &files[k].1.to_string()));
             match made {
                 Ok((_, noted)) => files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?,
                 // It keeps the rows it has and says why; the rest is calculated on.
@@ -1164,6 +1185,12 @@ pub fn drop_column(b: &dyn Backend, dir: &Path, table: &str, column: &str) -> Re
 
 /// Give a column another name. The formulas that name it are written with the new one.
 pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to: &str) -> Result<Recalculation, String> {
+    // (Keys and relations first: what is made anew by a relation finds it as it is named.)
+    crate::relations::renamed(b, dir, table, Some(column), column, to)?;
+    rename_column_only(b, dir, table, column, to)
+}
+
+fn rename_column_only(b: &dyn Backend, dir: &Path, table: &str, column: &str, to: &str) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
     changeable(dir, &files[at].1)?;
@@ -1210,8 +1237,7 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
                 spec["steps"] = J::Array(steps);
                 files[k].1["derived"] = spec.clone();
                 files[k].1["seen"] = J::Null;
-                let normal = crate::query::normalized(&spec);
-                let (_, noted) = b.derive(&normal.to_string(), &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
+                let (_, noted) = b.derive(&backend_spec(&files, &spec)?, &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
                 files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?;
                 continue;
             }
@@ -1250,7 +1276,7 @@ pub fn rename_column(b: &dyn Backend, dir: &Path, table: &str, column: &str, to:
             }
             files[k].1["derived"] = spec.clone();
             files[k].1["seen"] = J::Null;
-            let (_, noted) = b.derive(&crate::query::normalized(&spec).to_string(), &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
+            let (_, noted) = b.derive(&backend_spec(&files, &spec)?, &source_files(&files, &spec)?, &files[k].0, &files[k].1.to_string())?;
             files[k].1 = serde_json::from_str(&noted).map_err(|e| format!("the note is not JSON: {e}"))?;
         }
     }
@@ -1319,6 +1345,11 @@ fn renamed_table(formula: &str, old: &str, new: &str) -> Option<String> {
 /// Give a table another name: its file has it, and the formulas that name the table are
 /// written with it.
 pub fn rename_table(b: &dyn Backend, dir: &Path, table: &str, to: &str) -> Result<Recalculation, String> {
+    crate::relations::renamed(b, dir, table, None, table, to)?;
+    rename_table_only(b, dir, table, to)
+}
+
+fn rename_table_only(b: &dyn Backend, dir: &Path, table: &str, to: &str) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
     changeable(dir, &files[at].1)?;
@@ -1687,6 +1718,11 @@ pub fn call(b: &dyn Backend, dir: &Path, op: &str, a: &J) -> Result<Recalculatio
         "set_type" => set_type(b, dir, text("table")?, text("column")?, text("dtype")?),
         "set_format" => nothing(set_format(b, dir, text("table")?, text("column")?, a["format"].as_str())),
         "reshape" => reshape(b, dir, text("table")?, &a["spec"]),
+        "set_measure" => nothing(crate::measures::set(b, dir, text("table")?, text("name")?, a["formula"].as_str(), a["format"].as_str())),
+        "set_key" => nothing(crate::relations::set_key(b, dir, text("table")?, &a["columns"].as_array().into_iter().flatten().filter_map(J::as_str).map(str::to_string).collect::<Vec<_>>())),
+        "set_relation" => nothing(crate::relations::set_relation(b, dir, text("table")?, &a["relation"])),
+        "drop_relation" => nothing(crate::relations::drop_relation(b, dir, text("table")?, text("name")?)),
+        "lookup_column" => crate::relations::lookup_column(b, dir, text("table")?, text("relation")?, text("column")?, a["name"].as_str()),
         "set_column" => nothing(set_column_props(b, dir, text("table")?, text("column")?, &a["set"])),
         "set_table" => nothing(set_table_props(b, dir, text("table")?, &a["set"])),
         "adopt" => nothing(adopt(b, dir).map(|_| ())),

@@ -381,6 +381,60 @@ class Store:
         calculated or read by a formula. Returns what ``recalculate`` returns."""
         return self._tables("reshape", table=table, spec={"op": op, **spec})
 
+    def set_measure(self, table, name, formula=None, format=None):
+        """A measure of a table: a value of all its rows, named (``=SUMME(menge*preis)``,
+        ``=AVERAGE(preis)`` or a Polars expression that gives one value). A group of a
+        query takes it as a value (``{"measure": name}``), a formula of the table by its
+        name. Without ``formula`` it goes."""
+        return self._tables("set_measure", table=table, name=name, formula=formula, format=format)
+
+    def set_key(self, table, columns):
+        """The key of a table: its columns whose values say which row it is (``[]``: none)."""
+        return self._tables("set_key", table=table, columns=list(columns))
+
+    def set_relation(self, table, columns, other, to=None, name=None):
+        """A relation of ``table`` to ``other``: the values of ``columns`` here are those of
+        ``to`` there (its key where ``to`` is not given). A query joins by it by name
+        (``{"op": "join", "relation": name}``); rows whose values are nowhere there are
+        said as broken."""
+        relation = {"columns": [columns] if isinstance(columns, str) else list(columns), "table": other}
+        if to is not None:
+            relation["to"] = [to] if isinstance(to, str) else list(to)
+        if name is not None:
+            relation["name"] = name
+        return self._tables("set_relation", table=table, relation=relation)
+
+    def drop_relation(self, table, name):
+        """Takes a relation of a table away."""
+        return self._tables("drop_relation", table=table, name=name)
+
+    def lookup_column(self, table, relation, column, name=None):
+        """A column of the table at the other end of a relation beside the rows: a formula
+        that looks it up (INDEX/MATCH)."""
+        return self._tables("lookup_column", table=table, relation=relation, column=column, name=name)
+
+    def relations_proposed(self, table):
+        """Relations that could be: a column whose values are all in the key (or in a
+        column of unique values) of another table, of the same type."""
+        tables = self.tables
+        mine = self.read(table)
+        had = {c for r in tables[table].get("relations") or [] for c in r["columns"]}
+        out = []
+        for other, t in tables.items():
+            if other == table or t.get("kind") in ("cells", "derived") or t.get("derived"):
+                continue
+            theirs = self.read(other)
+            keys = t.get("key") if len(t.get("key") or []) == 1 else [c for c in theirs.columns if theirs[c].null_count() == 0 and theirs[c].n_unique() == theirs.height]
+            for key in keys:
+                values = set(theirs[key].drop_nulls().to_list())
+                for c in mine.columns:
+                    present = mine[c].drop_nulls()
+                    if c in had or mine[c].dtype != theirs[key].dtype or mine[c].dtype.is_float() or present.len() == 0:
+                        continue
+                    if set(present.to_list()) <= values and not (c == key and tables[table].get("key") == [key]):
+                        out.append({"name": other.lower(), "columns": [c], "table": other, "to": [key]})
+        return out
+
     def set_column(self, table, column, **props):
         """What a column says beside its data: ``about`` (what it holds, in words),
         ``align`` (``left``, ``center``, ``right``), ``wrap``, ``check`` (what its values

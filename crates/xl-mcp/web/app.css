@@ -151,6 +151,14 @@ footer#status .error { color: var(--errorText); }
 .chip.table { color: var(--table); } .chip.cells { color: var(--cells); } .chip.block { color: var(--block); }
 a.chip:hover { text-decoration: none; background: var(--panel); }
 table.plain { border-collapse: collapse; margin: 6px 0 14px; }
+/* The map of a database: boxes over the lines that join them. */
+.diagram { position: relative; margin: 8px 12px; color: var(--soft); }
+.diagram svg { position: absolute; left: 0; top: 0; }
+.diagram .box { position: absolute; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 6px 8px; color: var(--text); font-size: 12px; overflow: hidden; }
+.diagram .box.table { border-left: 4px solid var(--table); }
+.diagram .box.block { border-left: 4px solid var(--block); }
+.diagram .box .line { color: var(--soft); }
+.diagram .box .warn { color: var(--error); }
 figure.chart { margin: 4px 12px 10px; display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
 figure.chart svg { max-width: 100%; height: auto; border: 1px solid var(--line); }
 table.plain th { background: var(--head); font-weight: 600; border-bottom: 1px solid var(--line); }

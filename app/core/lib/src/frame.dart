@@ -131,6 +131,9 @@ extension _Frame on App {
             else
               Act(W.refresh, null, id: 'refresh', tip: 'Im Ordner liegt keine Datei, aus der neue Daten kämen'),
           ]),
+          RibbonGroup('Datentools', [
+            if (place.level == Level.data && table?['kind'] == 'table' && table?['derived'] == null) Act(W.relations, id: 'relations', () => _beside('relations'), on: beside == 'relations', tip: 'Schlüssel und Beziehungen zwischen Tabellen, wie im Datenmodell von Excel'),
+          ]),
           RibbonGroup('Sortieren und Filtern', [at('filter.values', W.filterValues), ?there('greater.than'), ?there('less.than'), ?there('between')]),
           RibbonGroup('Datentools', [at('type', W.type), ?there('fields.as.columns'), ?there('count.as.column')]),
         ]),
@@ -174,6 +177,7 @@ extension _Frame on App {
           ], context: true, tip: 'Die PivotTable, die gezeigt wird'),
         RibbonTab(W.tabView, [
           RibbonGroup('Arbeitsmappenansichten', [
+            if (place.store != null) Act(W.databaseMap, id: 'database.map', _showMap, on: mapPage, tip: 'Alle Tabellen der Datenbank auf einen Blick: wie sie zusammenhängen und was aus ihnen gemacht ist'),
             Act(W.data, id: 'data', () => go(Place(place.store, Level.data, place.level == Level.model ? place.item : null)), on: place.level == Level.data, tip: hasBook ? 'Die Tabellen der Mappe mit ihren Formeln: hier wird gearbeitet' : 'Die Tabellen'),
             if (hasBook) Act(W.book, id: 'book', () => go(Place(place.store, Level.book)), on: place.level == Level.book, tip: 'Die Blätter, wie Excel sie zeigt, mit den Tabellen darin'),
           ]),
@@ -423,6 +427,7 @@ extension _Frame on App {
       if (beside == 'history') ..._historySide(),
       if (beside == 'inspect') ..._inspectSide(),
       if (beside == 'query') ..._querySide(),
+      if (beside == 'relations') ..._relationsSide(),
       if (beside == 'legend') ..._legendSide(),
       if (views.isNotEmpty) const Words('Ansichten', Tone.heading),
       for (final v in views.entries) Act('${v.key}', () => _do(() => _useView((v.value as Map).cast())), link: true, note: '${(v.value as Map)['region']}'),

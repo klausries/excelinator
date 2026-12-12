@@ -99,6 +99,7 @@ pub fn valid(steps: &[J]) -> Result<(), String> {
         match op {
             "source" if k > 0 => return Err(format!("step {}: only the first step is a source", k + 1)),
             "source" => need("table")?,
+            "join" if s["relation"].is_string() => {}
             "join" => {
                 need("table")?;
                 need("on")?;

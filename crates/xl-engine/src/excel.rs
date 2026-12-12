@@ -357,7 +357,10 @@ pub fn built(b: &dyn Backend, dir: &Path, which: Which) -> Result<(Workbook, Val
             }
             match (values_only(note, c, view.is_some()), logic) {
                 (Some(why), _) => values.push((name.clone(), column.to_string(), why.to_string())),
-                (None, Some(logic)) => own.push((column.to_string(), logic.to_string())),
+                (None, Some(logic)) => match crate::measures::in_formula(note, &table_name(&name), logic) {
+                    Ok(f) => own.push((column.to_string(), f)),
+                    Err(why) => values.push((name.clone(), column.to_string(), why)),
+                },
                 (None, None) => {}
             }
         }

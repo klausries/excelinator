@@ -143,6 +143,9 @@ extension _Query on App {
         final pairs = [for (final p in some(on ?? '')) p.contains('=') ? [p.split('=').first.trim(), p.split('=').last.trim()] : [p, p]];
         if (pairs.isNotEmpty) await add({'op': 'join', 'table': other, 'on': pairs}, 'Verbunden mit $other.');
       })),
+      // A join by a relation of the source: by its name.
+      for (final r in list(tables.where((x) => x['name'] == steps.firstOrNull?['table']).firstOrNull?['relations']))
+        Act('${W.joinBy} ${r['name']} (${r['table']})', id: 'query.join.relation', () => _do(() => add({'op': 'join', 'relation': r['name']}, 'Verbunden mit ${r['table']} über ${r['name']}.'))),
       Act(W.stepConcat, id: 'query.concat', () => _do(() async {
         final got = await ask('Zeilen welcher Tabellen anfügen? (mit Komma getrennt)');
         if (got != null) await add({'op': 'concat', 'tables': some(got)}, 'Angefügt: $got.');

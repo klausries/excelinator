@@ -106,6 +106,7 @@ Iterable<Part> every(Iterable<Part> parts) sync* {
     if (p is Act) yield* every(p.menu);
     if (p is Parts) yield* every(p.kids);
     if (p is Listing) yield* every(p.rows.expand((r) => r.cells));
+    if (p is Diagram) yield* every(p.boxes.map((b) => b.act));
   }
 }
 

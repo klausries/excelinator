@@ -801,6 +801,40 @@ Ins Programm selbst kommt kein SQL; wer SQL will, nimmt DuckDB. Geprüft: `uv ru
 tools/duckdb_check.py docs/demo/sales-plan.xlsx` liest jede Tabelle des Beispiels (mit einer Auswertung) mit denselben
 Zeilen und Summen wie Polars. Power BI wird erst genannt, wenn eine Prüfung von Hand unter Windows festgehalten ist.
 
+### Der Editor der Polars-Datenbank
+
+Ohne Mappe ist der Ordner eine Datenbank, und die App ist ihr Editor. Was sie über Werte hinaus kann, steht in der
+Notiz der Dateien (`docs/FORMAT.md`) und reist mit den Daten; der Rückweg nach Excel bleibt.
+
+| Was | Wo in der App | In Excel | Python (`Store`) / MCP |
+|---|---|---|---|
+| Werte in Listen und Strukturen in jeder Tiefe ändern | Ansicht › Zelle (Inspektor); Spaltenmenü › Felder aufklappen | – | `patch(set=[{"row", "column", "path", "value"}])`, `cell`; `change_rows` mit `path` |
+| Entwurf: je Spalte Name, Typ, Formel, Format, Regel, Beschreibung | Tabellenentwurf › Entwurfsansicht | – | `set_column`, `set_type(force=)` |
+| Typ ändern: zuerst gesagt, was nicht passt | Spaltenmenü › Typ | – | `set_type(…, force=True)` |
+| Umformen: Struktur in Spalten, Liste in Zeilen, Text teilen, entpivotieren, pivotieren | Spaltenmenü › Umformen | – | `reshape`; `reshape_table` |
+| Datenüberprüfung: Pflichtfeld, eindeutig, Bereich, Liste, Formel | Spaltenmenü › Datenüberprüfung | Datenüberprüfung | `set_column(check=…)` |
+| Ausrichtung, bedingte Formatierung, gebänderte Zeilen | Start › Ausrichtung, Formatvorlagen; Tabellenentwurf | Zellformat, bedingte Formatierung, Tabellenformat | `set_column(align=, rules=)`, `set_table(style=, row_rules=)` |
+| Abfragen als angewendete Schritte | Tabellenentwurf › Abfrage aus Tabelle; Ansicht › Angewendete Schritte | Werte (eine Abfrage hat in Excel keine Formel) | `derive(name, steps=[…])`; `derive_table` mit `steps` |
+| Polars-Ausdruck als Excel-Formel; Berechnung je Gruppe | Formelzeile › Als Excel-Formel; Spaltenmenü › Berechnung je Gruppe | die Formel (`SUMIFS` für `.over`) | – |
+| Schlüssel und Beziehungen; Spalte aus verbundener Tabelle | Daten › Beziehungen; Spaltenmenü › Spalte aus verbundener Tabelle | `INDEX`/`MATCH` | `set_key`, `set_relation`, `lookup_column`; `set_relation`, `lookup_column` |
+| Kennzahlen | Zeile »Kennzahlen« über den Zeilen; Felder der PivotTable | Formel über ganze Spalten (`SUMPRODUCT`) | `set_measure`; `set_measure` |
+| Übersicht der Datenbank | Ansicht › Datenbank | – | `describe` |
+
+**Regeln, die gelten.** Format hängt an der Spalte, nie an der einzelnen Zelle. Prüfregeln sind hart bei der Eingabe
+(eine Änderung, die eine Regel bricht, wird mit Grund abgelehnt, nichts wird geschrieben) und weich für Vorhandenes
+und Eingelesenes (es bleibt und wird rot umrandet; »Nur diese Zeilen zeigen«). Eine Zeile, deren Wert in keiner Zeile
+der verbundenen Tabelle steht, gilt als Verstoß der Beziehung. Umformen lehnt ab, wo eine Formel eine Spalte liest,
+die wegfiele, oder wo Zeilen eigene Werte haben und sich die Zeilen ändern. Eine Abfrage ist eine Folge von Schritten
+(`docs/FORMAT.md`); die PivotTable ist eine Abfrage aus Quelle, Verbinden, Filter, Gruppieren und Sortieren, deren
+Felder über der Tabelle stehen. Dieselben Schritte geben in Polars in Rust, in Python und im Browser dieselbe Tabelle
+(`crates/xl-polars/tests/data/steps`).
+
+**Nach Excel und zurück.** Die Excel-Datei einer Datenbank hat Ausrichtung, bedingte Formatierung,
+Datenüberprüfung, die Beschreibung als Kommentar am Spaltenkopf, Nachschlage-Spalten als `INDEX`/`MATCH`,
+Polars-Ausdrücke als Formel, wo Excel eine hat, und Kennzahlen in den Formeln, die sie nennen. Was nicht geht, wird
+genannt und als Wert geschrieben. Wird eine Mappe von ihren Daten gelöst, werden bedingte Formate und Prüfungen, die
+eine ganze Spalte einer Tabelle decken, zu Regeln dieser Spalte.
+
 ### Rückgängig
 
 Jede Änderung eines Speichers geht durch eine Tür im Rechenkern, gleich wer sie macht (die App, ein Agent über MCP,

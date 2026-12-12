@@ -60,6 +60,16 @@ of its own, "files from outside").
 | `order` | of a table made from others: the order its columns were put in |
 | `columns[].derived`, `cast` | a column a table is made of, and the type it was given (it is cast to it each time) |
 | `plans` | the plans the columns name |
+| `derived.steps` | a table made from others as a list of steps (`source`, `join`, `filter`, `add`, `select`, `drop`, `rename`, `cast`, `group`, `unnest`, `nest`, `explode`, `implode`, `split`, `unpivot`, `pivot`, `sort`, `unique`, `head`, `concat`); the older keys of `derived` are the same steps in that order. A `join` may name a `relation` |
+| `columns[].about` | what the column holds, in words |
+| `columns[].align`, `wrap` | how its values stand (`left`, `center`, `right`) and whether they wrap |
+| `columns[].check` | what its values must be: `required`, `unique`, `min`, `max` (numbers or dates), `among` (a list), `when` (a formula of the row that is TRUE where it is right) |
+| `columns[].rules` | how its cells are marked: `{"kind": "bar" \| "scale" \| "when" \| "top" \| "duplicate", "fill", "color", "bold", …}` |
+| `columns[].via` | a column brought over by the relation of that name (its formula looks it up) |
+| `about`, `style`, `row_rules` | of the table: what it holds, its look (`banded`), rules that mark whole rows |
+| `key` | the columns whose values say which row it is |
+| `relations` | `{"name", "columns", "table", "to"}`: the values of `columns` here are those of `to` in `table` |
+| `measures` | `{"name", "formula", "format"}`: values of all rows, named (`=SUMME(menge*preis)` or a Polars expression) |
 
 Keys a reader does not know are to be left alone: later versions only add keys
 (`docs/FORMAT.md` says which), and never change what a key means.

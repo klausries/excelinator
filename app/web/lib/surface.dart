@@ -370,12 +370,37 @@ Component draw(Part p) => switch (p) {
   ),
   DataGrid() => Grid(p),
   SheetGrid() => _sheet(p),
+  // The map of a database: the lines drawn underneath, the boxes (their names to press) over them.
+  Diagram() => h('div.diagram', {'style': 'width:${p.width}px;height:${p.height}px'}, [
+    RawText(_diagramSvg(p)),
+    for (final b in p.boxes)
+      h('div.box ${b.tone.name}', {'style': 'left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px'}, [
+        draw(b.act),
+        for (final l in b.lines) h('div.line', {}, [l]),
+        if (b.warn != null) h('div.warn', {}, [b.warn!]),
+      ]),
+  ]),
   // The picture in the page (its words are text of it), and to keep as an image.
   Chart() => h('figure.chart', {}, [
     RawText(chartSvg(p, theme: 'vars')),
     h('button.save', {'data-id': 'chart.save', 'title': 'Als PNG-Bild in hellen Farben'}, [W.saveChart], click(() => _savePicture(p))),
   ]),
 };
+
+/// The lines of a diagram as SVG: each with an arrow at its end and its words at its middle.
+String _diagramSvg(Diagram d) {
+  String esc(String t) => t.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  final out = StringBuffer('<svg width="${d.width}" height="${d.height}" xmlns="http://www.w3.org/2000/svg"><defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>');
+  for (final l in d.links) {
+    final pts = l.points.map((p) => '${p.$1},${p.$2}').join(' ');
+    final mid = l.points[l.points.length ~/ 2 - (l.points.length.isEven ? 1 : 0)];
+    final end = l.points.last;
+    out.write('<polyline points="$pts" fill="none" stroke="currentColor" stroke-width="1.4"${l.dashed ? ' stroke-dasharray="5 4"' : ''} marker-end="url(#arrow)"/>');
+    out.write('<text x="${(mid.$1 + end.$1) / 2}" y="${(mid.$2 + end.$2) / 2 - 4}" font-size="11" text-anchor="middle" fill="currentColor">${esc(l.label)}</text>');
+  }
+  out.write('</svg>');
+  return '$out';
+}
 
 /// A chart as a PNG image, downloaded: drawn from its SVG at twice its size.
 void _savePicture(Chart c) {

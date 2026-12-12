@@ -374,3 +374,36 @@ def test_steps_give_the_same_tables(tmp_path, case):
     else:
         store.derive("Q", steps=spec["steps"])
     assert store.read("Q").to_dicts() == spec["expect"]
+
+
+def test_relations_between_tables(tmp_path):
+    folder = tmp_path / "rel"
+    folder.mkdir()
+    pl.DataFrame({"id": [10, 11], "name": ["Ada", "Kim"]}).write_parquet(folder / "Kunden.parquet")
+    pl.DataFrame({"nr": [1, 2], "kunde": [10, 11]}).write_parquet(folder / "Bestellungen.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+    assert {"name": "kunden", "columns": ["kunde"], "table": "Kunden", "to": ["id"]} in store.relations_proposed("Bestellungen")
+    store.set_key("Kunden", ["id"])
+    store.set_relation("Bestellungen", "kunde", "Kunden", name="kunde")
+    store.lookup_column("Bestellungen", "kunde", "name")
+    assert store.read("Bestellungen")["name_Kunden"].to_list() == ["Ada", "Kim"]
+    store.derive("Q", steps=[{"op": "source", "table": "Bestellungen"}, {"op": "join", "relation": "kunde"}, {"op": "select", "columns": ["nr", "name"]}])
+    assert store.read("Q").to_dicts() == [{"nr": 1, "name": "Ada"}, {"nr": 2, "name": "Kim"}]
+    with pytest.raises(ValueError, match="not alike"):
+        store.set_relation("Bestellungen", "nr", "Kunden", to="name")
+
+
+def test_a_measure_in_a_group_and_in_a_formula(tmp_path):
+    folder = tmp_path / "measures"
+    folder.mkdir()
+    pl.DataFrame({"region": ["Nord", "Süd", "Nord"], "menge": [2, 3, 1], "preis": [1.5, 2.0, 4.0]}).write_parquet(folder / "T.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+    store.set_measure("T", "Umsatz", "=SUMME(menge*preis)")
+    store.derive("P", steps=[{"op": "source", "table": "T"}, {"op": "group", "by": ["region"], "values": [{"measure": "Umsatz"}]}])
+    assert store.read("P").to_dicts() == [{"region": "Nord", "Umsatz": 7.0}, {"region": "Süd", "Umsatz": 6.0}]
+    store.set_formula("T", "anteil", "=menge*preis/Umsatz")
+    assert [round(x * 13) for x in store.read("T")["anteil"].to_list()] == [3, 6, 4]
+    with pytest.raises(ValueError, match="gives no value"):
+        store.set_measure("T", "X", "=SUM(region)")

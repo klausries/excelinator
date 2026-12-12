@@ -7,7 +7,7 @@ library;
 import 'parts.dart';
 
 /// The kinds of [Part] a surface must draw: what [gallery] shows of each, by name.
-const partKinds = ['Parts', 'Words', 'Landing', 'Gap', 'Act', 'Entry', 'Pick', 'Listing', 'DataGrid', 'SheetGrid', 'Chart', 'Ribbon'];
+const partKinds = ['Parts', 'Words', 'Landing', 'Gap', 'Act', 'Entry', 'Pick', 'Listing', 'DataGrid', 'SheetGrid', 'Chart', 'Diagram', 'Ribbon'];
 
 /// The words every surface must show of the gallery (one of each kind and way).
 List<String> galleryWords() => [
@@ -85,6 +85,15 @@ Screen gallery({void Function(String what)? did}) {
       ),
       Landing('Hier etwas einfügen', paste: (text) => done('paste')),
       const Chart(ChartKind.bar, 'Diagramm eins', [('Nord', 15, '15'), ('Ost', 7, '7'), ('Süd', 23, '23')]),
+      Diagram(
+        [
+          DiagramBox(20, 20, 210, 72, Act('Kunden', () {}), const ['Tabelle · 2 Zeilen', 'Schlüssel: id'], tone: Tone.table),
+          DiagramBox(320, 20, 210, 72, Act('Bestellungen', () {}), const ['Tabelle · 3 Zeilen'], tone: Tone.table, warn: '1 Zeile verstößt gegen Regeln'),
+        ],
+        const [DiagramLink([(320, 56), (230, 56)], 'kunde: kunde_id → id'), DiagramLink([(230, 70), (320, 70)], 'liest', dashed: true)],
+        560,
+        120,
+      ),
     ],
     foot: [Act('Blatt eins', () => done('tab'), on: true), Act('Blatt zwei', () => done('tab2'))],
     messages: [Message('Eine Meldung'), Message('Ein Fehler', error: true)],

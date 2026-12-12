@@ -639,6 +639,103 @@ void main() {
     expect(grid().column('betrag_laufend'), ['3', '4', '9']);
   });
 
+  test('relations as in Excel\'s data model: a key, a relation proposed and taken, a column brought over, a join by its name', () async {
+    for (final (name, columns) in [
+      ('Kunden', [('id', 'Int64'), ('name', 'String')]),
+      ('Bestellungen', [('nr', 'Int64'), ('kunde', 'Int64')]),
+    ]) {
+      await app.backend.call('new_table', {
+        'store': 'rel',
+        'name': name,
+        'columns': [for (final (n, t) in columns) {'name': n, 'dtype': t}],
+      });
+    }
+    DataGrid grid() => app.screen.grid;
+    await after(() => app.go(const Place('rel', Level.data, 'Kunden')));
+    await after(() => grid().cell(0, 0).edit!('10'));
+    await after(() => grid().cell(0, 1).edit!('Ada'));
+    await after(() => grid().cell(1, 0).edit!('11'));
+    await after(() => grid().cell(1, 1).edit!('Kim'));
+    await after(() => app.go(const Place('rel', Level.data, 'Bestellungen')));
+    await after(() => grid().cell(0, 0).edit!('1'));
+    await after(() => grid().cell(0, 1).edit!('11'));
+    await after(() => app.screen.act('relations').run!());
+    // A relation that could be is proposed, and taken.
+    final take = every(app.screen.side).whereType<Act>().where((a) => a.id == 'relation.take').toList();
+    expect(take.map((a) => a.label), contains('kunde → Kunden[id] übernehmen'));
+    await after(() => take.firstWhere((a) => a.label.startsWith('kunde → Kunden[id]')).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(app.screen.words, contains('kunden: kunde → Kunden[id]'));
+    // A column of the customer beside the order, by a click.
+    await after(() => pick(pick(grid().ofColumn('kunde', W.lookupColumn).menu, 'Kunden').menu, 'name').run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(grid().column('name_Kunden'), ['Kim']);
+    // A query joins by the relation's name.
+    await after(() => app.screen.act('query.new').run!());
+    await after(() => pick(app.screen.act('query.add').menu, '${W.joinBy} kunden').run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(grid().column('name'), ['Kim']);
+  });
+
+  test('a measure as Power Pivot has it: its value above the rows, a field of a PivotTable worked out for each group, a name in a formula', () async {
+    await app.backend.call('new_table', {
+      'store': 'measures',
+      'name': 'T',
+      'columns': [
+        {'name': 'region', 'dtype': 'String'},
+        {'name': 'menge', 'dtype': 'Int64'},
+        {'name': 'preis', 'dtype': 'Float64'},
+      ],
+    });
+    await after(() => app.go(const Place('measures', Level.data, 'T')));
+    DataGrid grid() => app.screen.grid;
+    for (final (r, region, menge, preis) in [(0, 'Nord', '2', '1,5'), (1, 'Süd', '3', '2'), (2, 'Nord', '1', '4')]) {
+      await after(() => grid().cell(r, 0).edit!(region));
+      await after(() => grid().cell(r, 1).edit!(menge));
+      await after(() => grid().cell(r, 2).edit!(preis));
+    }
+    host.answers.add('Umsatz = SUMME(menge*preis)');
+    await after(() => app.screen.act('measure.new').run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(app.screen.act('measure').label, 'Umsatz = 13');
+    // By its name in a formula of the table.
+    await after(() => grid().cell(0, 3).edit!('= menge*preis/Umsatz'));
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    // A field of a PivotTable, worked out for each group.
+    await app.backend.call('derive', {'store': 'measures', 'name': 'P', 'spec': {'source': 'T', 'group': ['region']}});
+    await after(() => app.go(const Place('measures', Level.data, 'P')));
+    await after(() => app.screen.act('field.measure').run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(grid().column('Umsatz'), ['7', '6']);
+  });
+
+  test('the map of the database: each table a box with its kind and rows, lines for relations and for what a query reads; a box opens its table', () async {
+    for (final (name, columns) in [
+      ('Kunden', [('id', 'Int64'), ('name', 'String')]),
+      ('Bestellungen', [('nr', 'Int64'), ('kunde', 'Int64')]),
+    ]) {
+      await app.backend.call('new_table', {
+        'store': 'map',
+        'name': name,
+        'columns': [for (final (n, t) in columns) {'name': n, 'dtype': t}],
+      });
+    }
+    await app.backend.call('patch', {'store': 'map', 'region': 'Kunden', 'patch': {'set': [{'row': 0, 'column': 'id', 'value': 10}]}});
+    await app.backend.call('patch', {'store': 'map', 'region': 'Bestellungen', 'patch': {'set': [{'row': 0, 'column': 'kunde', 'value': 10}]}});
+    await app.backend.call('set_relation', {'store': 'map', 'region': 'Bestellungen', 'relation': {'name': 'kunde', 'columns': ['kunde'], 'table': 'Kunden', 'to': ['id']}});
+    await app.backend.call('derive', {'store': 'map', 'name': 'Je_Kunde', 'spec': {'source': 'Bestellungen', 'group': ['kunde']}});
+    await after(() => app.go(const Place('map', Level.data, 'Kunden')));
+    await after(() => app.screen.act('database.map').run!());
+    final d = every(app.screen.main).whereType<Diagram>().single;
+    expect([for (final b in d.boxes) b.act.label], containsAll(['Kunden', 'Bestellungen', 'Je_Kunde']));
+    expect(d.boxes.firstWhere((b) => b.act.label == 'Je_Kunde').lines.first, 'PivotTable · 1 Zeile');
+    // The PivotTable stands right of what it is made from.
+    expect(d.boxes.firstWhere((b) => b.act.label == 'Je_Kunde').x, greaterThan(d.boxes.firstWhere((b) => b.act.label == 'Bestellungen').x));
+    expect([for (final l in d.links) (l.label, l.dashed)], containsAll([('kunde: kunde → id', false), ('liest', true)]));
+    await after(() => d.boxes.firstWhere((b) => b.act.label == 'Bestellungen').act.run!());
+    expect((app.mapPage, app.place.item), (false, 'Bestellungen'));
+  });
+
   test('values are filled down, replaced, and columns get a width and stay in sight', () async {
     await open();
     final nav = app.screen.grid.nav!;
@@ -1200,7 +1297,7 @@ void main() {
     // Where one is stands in the ribbon as Excel has it: »Ansicht« › the data worked on,
     // or the workbook it came from.
     List<Part> of(String tab, String group) => app.screen.ribbon!.tabs.firstWhere((t) => t.name == tab).groups.firstWhere((g) => g.name == group).parts;
-    List<(String, bool)> where() => [for (final a in of('Ansicht', 'Arbeitsmappenansichten').whereType<Act>()) (a.label, a.on)];
+    List<(String, bool)> where() => [for (final a in of('Ansicht', 'Arbeitsmappenansichten').whereType<Act>()) if (a.id != 'database.map') (a.label, a.on)];
     expect(where(), [('Daten', true), ('Mappe', false)]);
     await after(() => app.screen.act(W.formulas).run!());
     expect((app.place.level, app.place.item), (Level.model, 'Sales'));

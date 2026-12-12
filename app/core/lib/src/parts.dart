@@ -126,6 +126,37 @@ class Chart extends Part {
   final List<ChartPoint> points;
 }
 
+/// A map of boxes joined by lines (the tables of a database and how they hang together):
+/// the core lays them out, a surface draws them.
+class Diagram extends Part {
+  const Diagram(this.boxes, this.links, this.width, this.height);
+  final List<DiagramBox> boxes;
+  final List<DiagramLink> links;
+  final double width, height;
+}
+
+/// A box of a [Diagram]: where it stands, its title (pressed: [act]), lines of words under it.
+class DiagramBox {
+  const DiagramBox(this.x, this.y, this.w, this.h, this.act, this.lines, {this.tone = Tone.plain, this.warn});
+  final double x, y, w, h;
+  final Act act;
+  final List<String> lines;
+  final Tone tone;
+
+  /// Something to heed, said at its foot (rows that break a check).
+  final String? warn;
+}
+
+/// A line of a [Diagram] through its points, with an arrow at its end, and a few words.
+class DiagramLink {
+  const DiagramLink(this.points, this.label, {this.dashed = false});
+  final List<(double, double)> points;
+  final String label;
+
+  /// Made from (a query reads it), not related (a relation).
+  final bool dashed;
+}
+
 /// Something to press: a button, or a link ([link]) to a place of the app ([href], for
 /// surfaces that have addresses). Without [run] it cannot be pressed.
 class Act extends Part {

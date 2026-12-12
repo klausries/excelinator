@@ -129,6 +129,12 @@ abstract final class W {
   static const openFields = 'Felder aufklappen';
   static const designView = 'Entwurfsansicht';
   static const reshape = 'Umformen';
+  static const relations = 'Beziehungen';
+  static const databaseMap = 'Datenbank';
+  static const newMeasure = '+ Kennzahl …';
+  static const joinBy = 'Zusammenführen über';
+  static const newRelation = '+ Beziehung …';
+  static const lookupColumn = 'Spalte aus verbundener Tabelle';
   static const asExcel = 'Als Excel-Formel';
   static const perGroup = 'Berechnung je Gruppe';
   static const groupSum = 'Summe je Gruppe …';

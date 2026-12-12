@@ -103,6 +103,13 @@ pub(crate) const OPS: &[(&str, Class, &str, &str)] = &[
     ("set_column", Class::Change, "set_column", "set_column"),
     ("query_preview", Class::Alone, "app_call", "- derive on a copy"),
     ("reshape", Class::Change, "reshape_table", "reshape"),
+    ("set_key", Class::Change, "set_relation", "set_key"),
+    ("set_relation", Class::Change, "set_relation", "set_relation"),
+    ("drop_relation", Class::Change, "set_relation", "drop_relation"),
+    ("lookup_column", Class::Change, "lookup_column", "lookup_column"),
+    ("set_measure", Class::Change, "set_measure", "set_measure"),
+    ("relations_proposed", Class::Read, "app_call", "relations_proposed"),
+    ("database", Class::Read, "describe", "tables"),
     ("set_table", Class::Change, "set_table", "set_table"),
     ("rename_column", Class::Change, "rename_column", "rename_column"),
     ("drop_column", Class::Change, "drop_column", "drop_column"),
@@ -341,6 +348,12 @@ pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
         }
     }
     let mut out = json!({ "total": keep.len(), "all": df.height, "offset": offset, "index": page, "rows": rows });
+    // The measures of the table, of all its rows.
+    if let Ok(m) = xl_engine::measures::values(&*crate::engine::backend(), dir, text_arg(args, "region")?) {
+        if !m.is_empty() {
+            out["measures"] = J::Array(m.into_iter().map(|(name, value, format)| json!({ "name": name, "value": value, "format": format })).collect());
+        }
+    }
     // How the cells shown are marked by rules (crate::marks): `marks` by row of the table.
     if !crate::engine::long::is_long(&df) {
         let b = crate::engine::backend();
@@ -1078,6 +1091,40 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         }
         // What a column or a table says beside its data (its description, alignment,
         // checks, rules): `set` holds the keys to change, `null` takes one away.
+        // Keys and relations between tables (xl_engine::relations).
+        "set_key" | "set_relation" | "drop_relation" | "lookup_column" | "set_measure" => {
+            let (dir, region) = (dir()?, text_arg(args, "region")?);
+            let mut a = args.clone();
+            a["table"] = json!(region);
+            change(&dir, &format!("{op} of {region}"), || Ok(json!({ "recalculate": recalculated(&xl_engine::tables::call(&*crate::engine::backend(), &dir, op, &a)?) })))
+        }
+        // The database as a whole, for its map: each table with its kind, rows, key,
+        // relations, the tables it is made from, its measures and how many rows break a
+        // check.
+        "database" => {
+            let dir = dir()?;
+            let b = crate::engine::backend();
+            let files = xl_engine::store::noted_files(&*b, &dir)?;
+            let tables: Vec<J> = files
+                .iter()
+                .map(|(path, note)| {
+                    let name = note["region"].as_str().unwrap_or_default();
+                    let rows = b.read_parquet(path).map_or(0, |f| f.height);
+                    let kind = match (note["derived"].is_object(), note["kind"].as_str()) {
+                        (true, _) if xl_engine::query::steps_of(&note["derived"]).iter().any(|s| s["op"] == "group") => "pivot",
+                        (true, _) => "query",
+                        (false, Some("cells")) => "cells",
+                        _ => "table",
+                    };
+                    let sources = if note["derived"].is_object() { xl_engine::query::sources(&xl_engine::query::steps_of(&note["derived"])) } else { Vec::new() };
+                    let broken = xl_engine::checks::of_table(&*b, &dir, name).map_or(0, |v| v.iter().map(|x| x.row).collect::<std::collections::BTreeSet<_>>().len());
+                    json!({ "name": name, "kind": kind, "rows": rows, "key": note["key"], "relations": note["relations"], "sources": sources,
+                            "measures": note["measures"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str()).collect::<Vec<_>>(), "broken": broken })
+                })
+                .collect();
+            Ok(json!({ "tables": tables }))
+        }
+        "relations_proposed" => Ok(json!({ "proposed": xl_engine::relations::proposed(&*crate::engine::backend(), &dir()?, text_arg(args, "region")?)? })),
         // A table built anew from itself (see `xl_engine::tables::reshape`): `spec` says how.
         "reshape" => {
             let (dir, region) = (dir()?, text_arg(args, "region")?);

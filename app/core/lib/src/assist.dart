@@ -240,6 +240,7 @@ extension Assist on App {
   Future<void> _loadCard() async {
     await _loadInspect();
     await _loadQuery();
+    await _loadRelations();
     final name = pickedName, t = table;
     if (beside != 'card' || name == null || t == null || t['kind'] == 'cells' || !list(t['columns']).any((c) => c['name'] == name)) {
       card = null;

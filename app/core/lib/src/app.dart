@@ -22,6 +22,8 @@ part 'create.dart';
 part 'file.dart';
 part 'inspect.dart';
 part 'query.dart';
+part 'relations.dart';
+part 'map.dart';
 part 'frame.dart';
 part 'model.dart';
 part 'program.dart';
@@ -68,6 +70,10 @@ class App {
 
   /// Whether the page »Datei« is shown (Excel's Backstage view, see `file.dart`).
   bool filePage = false;
+
+  /// Whether the map of the database is shown (Ansicht › Datenbank), and its tables.
+  bool mapPage = false;
+  List<Json> database = const [];
 
   /// The table being made in the dialog »Tabelle erstellen« (see `create.dart`).
   ({String sheet, String range, bool header, String name})? creating;
@@ -155,6 +161,12 @@ class App {
   /// The steps of a query shown beside the data (`query`): which is picked (null: the
   /// last), and what the steps give up to it.
   int? queryAt;
+
+  /// Relations that could be, of the table shown (beside the data: `relations`).
+  List<Json> proposedRelations = const [];
+
+  /// The measures of the table shown with their values (»Kennzahlen«).
+  List<Json> measureValues = const [];
   Json? queryShown;
 
   /// The cells of the rows read that break a check of their column (by the row's number
@@ -402,6 +414,7 @@ class App {
   void go(Place to) => _do(() => _go(to));
 
   Future<void> _go(Place to) {
+    if (to.store != place.store) mapPage = false;
     place = to;
     home = to.store == null && home;
     filePage = false;
@@ -562,6 +575,8 @@ class App {
         ? (ws == null ? const <Part>[] : _startPage())
         : filePage
         ? _filePage()
+        : mapPage
+        ? _mapPage()
         : creating != null
         ? _creatingPage()
         : switch (place.level) {
@@ -573,7 +588,7 @@ class App {
     return Screen(
       head: _head(),
       ribbon: _ribbon(),
-      side: info == null || filePage || place.level != Level.data ? const [] : _side(),
+      side: info == null || filePage || mapPage || place.level != Level.data ? const [] : _side(),
       main: main,
       foot: info == null ? const [] : switch (place.level) {
         Level.book => _sheetTabs(),

@@ -13,6 +13,7 @@ extension _Data on App {
     marks.clear();
     _broke(r);
     brokenRows = (r['broken_rows'] as num?)?.toInt() ?? 0;
+    measureValues = list(r['measures']);
     _pages[0] = (list(r['rows']), (r['index'] as List).cast<int>());
     await _loadCard();
     total = r['total'] as int;
@@ -189,6 +190,26 @@ extension _Data on App {
       })),
       if (now.isNotEmpty) Act(W.clearRules, id: 'rule.clear', () => _do(() => _change('set_column', {'region': place.item, 'name': name, 'set': {'rules': null}}, (_) => 'Spalte $name: keine Regeln mehr.'))),
     ];
+  }
+
+  /// The measures of the table shown with their values, each to change or take away, and
+  /// one to add (»Kennzahlen«).
+  Part _measuresLine() {
+    final region = place.item;
+    Future<void> ask([Json? now]) async {
+      final got = (await host.ask('Kennzahl: Name = Formel über die Spalten (z. B. Umsatz = SUMME(menge*preis)); leer nach = entfernt sie:', initial: now == null ? '' : '${now['name']} = ${de('${list(table?['measures']).where((m) => m['name'] == now['name']).firstOrNull?['formula'] ?? ''}'.replaceFirst('=', ''))}'))?.trim();
+      final eq = got?.indexOf('=') ?? -1;
+      if (got == null || eq <= 0) return;
+      final name = got.substring(0, eq).trim(), formula = got.substring(eq + 1).trim();
+      await _change('set_measure', {'region': region, 'name': name, if (formula.isNotEmpty) 'formula': '=${en(formula)}'}, (_) => formula.isEmpty ? 'Kennzahl $name entfernt.' : 'Kennzahl $name angelegt.');
+    }
+
+    return Parts(Lay.bar, [
+      if (measureValues.isNotEmpty) const Words('Kennzahlen:', Tone.soft),
+      for (final m in measureValues)
+        Act('${m['name']} = ${formatted(m['value'], m['format']) ?? shown(m['value'])}', id: 'measure', () => _do(() => ask(m)), tip: 'Ändern oder entfernen', link: true),
+      Act(W.newMeasure, id: 'measure.new', () => _do(ask), tip: 'Ein Wert aller Zeilen mit Namen, wie die Measures in Power Pivot: in PivotTables je Gruppe, in Formeln mit seinem Namen'),
+    ]);
   }
 
   /// What the values of a column must be (Excel's »Datenüberprüfung«): each check of
@@ -557,7 +578,7 @@ extension _Data on App {
     });
 
     // (A value with a name of its own says it: »umsatz: Summe von amount«.)
-    String how(Json v) => v['expr'] != null || v['how'] == 'count'
+    String how(Json v) => v['expr'] != null || v['how'] == 'count' || v['measure'] != null
         ? '${v['name']}'
         : v['name'] == valueName('${v['how']}', v['column'])
         ? '${v['name']}'
@@ -640,6 +661,20 @@ extension _Data on App {
               on: on,
               drag: name,
               tip: on ? 'Haken weg: aus »Zeilen« und »Werte« nehmen' : number ? 'Anhaken: in »Werte«, als Summe. Oder in »Zeilen« ziehen.' : 'Anhaken: in »Zeilen«, eine Zeile je Wert. Oder in »Werte« ziehen.',
+            );
+          }(),
+        // The measures of the source, as fields of their own (worked out for each group).
+        for (final m in list(tables.where((x) => x['name'] == spec['source']).firstOrNull?['measures']))
+          () {
+            final on = values.any((v) => v['measure'] == m['name']);
+            return Act(
+              '${on ? '☑' : '☐'} ∑ ${m['name']}',
+              id: 'field.measure',
+              () => set({
+                'values': on ? [for (final v in values) if (v['measure'] != m['name']) v] : [...values, {'measure': m['name'], 'name': m['name']}],
+              }),
+              on: on,
+              tip: 'Kennzahl ${m['name']} = ${de('${m['formula']}'.replaceFirst('=', ''))}: je Gruppe gerechnet',
             );
           }(),
         Parts(Lay.well, [
@@ -1131,6 +1166,7 @@ extension _Data on App {
                 Act(W.listSum, id: 'list.sum', () => _do(() => _addColumn('${name}_summe = pl.col("$name").list.sum()')), tip: 'Eine berechnete Spalte ${name}_summe: die Summe der Elemente jeder Zeile'),
                 Act(W.listFirst, id: 'list.first', () => _do(() => _addColumn('${name}_erstes = pl.col("$name").list.first()')), tip: 'Eine berechnete Spalte ${name}_erstes: das erste Element jeder Zeile'),
               ],
+            if (!made && list(t['relations']).isNotEmpty) Act(W.lookupColumn, id: 'lookup', null, menu: _broughtOver(), tip: 'Eine Spalte der verbundenen Tabelle neben diese Zeilen holen (über die Beziehung)'),
             if (!made && const ['Int64', 'Float64'].contains(c['dtype']))
               Act(W.perGroup, id: 'per.group', null, menu: [
                 Act(W.groupSum, id: 'group.sum', () => _do(() async {
@@ -1322,6 +1358,7 @@ extension _Data on App {
           Parts(Lay.bar, [Words('$name, Zeile ${r + 1}: ${counted(inner.length, 'Zeile', 'Zeilen')}', Tone.strong), if (inner.length > 50) const Words('die ersten 50', Tone.soft), if (beside != 'inspect') Act(W.edit, id: 'inspect.open', _inspect, tip: 'Die Zeilen dieser Zelle neben den Daten ändern')]),
           Listing(names, [for (final row in inner.take(50)) ListRow([for (final x in row) Words(x)])]),
         ],
+      if (built && !cells && !made) _measuresLine(),
       if (brokenRows > 0 && !cells)
         Parts(Lay.bar, [
           Words('${counted(brokenRows, 'Zeile verstößt', 'Zeilen verstoßen')} gegen eine Regel einer Spalte (rot umrandet).', Tone.warn),
