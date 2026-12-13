@@ -315,6 +315,21 @@ def test_a_table_is_built_anew(tmp_path):
         store.reshape("N", "explode", column="name_1")
 
 
+def test_a_list_of_structs_opens_into_rows_and_columns_in_one_step(tmp_path):
+    """As crates/xl-polars/tests/reshape.rs, with the same values."""
+    folder = tmp_path / "posten"
+    folder.mkdir()
+    posten = pl.List(pl.Struct({"artikel": pl.String, "menge": pl.Int64}))
+    pl.DataFrame({"nr": [1, 2], "posten": pl.Series([[{"artikel": "A", "menge": 2}, {"artikel": "B", "menge": 1}], []], dtype=posten)}).write_parquet(folder / "T.parquet")
+    pl.DataFrame({"tags": [["a"]]}).write_parquet(folder / "L.parquet")
+    store = xo.open_store(folder)
+    store.adopt()
+    with pytest.raises(ValueError, match="not of structs"):
+        store.reshape("L", "explode", column="tags", unnest=True)
+    store.reshape("T", "explode", column="posten", unnest=True)
+    assert store.read("T").to_dicts() == [{"nr": 1, "artikel": "A", "menge": 2}, {"nr": 1, "artikel": "B", "menge": 1}, {"nr": 2, "artikel": None, "menge": None}]
+
+
 def test_a_check_of_a_column_refuses_what_is_typed_in_and_keeps_what_is_there(tmp_path):
     folder = tmp_path / "checks"
     folder.mkdir()

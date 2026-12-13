@@ -390,13 +390,13 @@ extension _Frame on App {
   String _asValues(List<Json> values) {
     if (values.isEmpty) return '';
     String why(Object? w) => switch ('$w') {
-      'a table made from others' => 'Auswertung',
+      final t when t.startsWith('a table made from others') => 'Auswertung',
       'an expression of Polars' => 'Polars-Ausdruck',
       'rows with formulas or values of their own' => 'Zeilen mit eigener Formel',
       'the rows of a view' => 'Zeilen einer Ansicht',
       _ => 'Formel, die Excel so nicht hat',
     };
-    final shown = [for (final v in values.take(4)) '${v['table']}[${v['column']}] (${why(v['why'])})'];
+    final shown = [for (final v in values.take(4)) '${v['table']}${v['column'] == '*' ? '' : '[${v['column']}]'} (${why(v['why'])})'];
     return ' Als Werte statt als Formel: ${shown.join(', ')}${values.length > 4 ? ' und ${values.length - 4} weitere' : ''}.';
   }
 

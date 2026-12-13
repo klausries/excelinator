@@ -250,8 +250,13 @@ Datei mit (`<Name>.Auswertungen.xlsx`); die Mappe selbst bleibt gebaut, wie sie 
 derselbe Knopf als neue Excel-Datei: je Tabelle ein Blatt mit einer Excel-Tabelle (Name wie die Tabelle, Kopf
 fixiert), Einzelwerte als Zeilen aus Name und Wert, Datumswerte im kurzen Datum des Ortes. Berechnete Spalten werden
 Formeln, wo Excel sie haben kann (so übersetzt wie beim Rechnen der Mappe: Spalten der eigenen Zeile, andere Tabellen
-als `Tabelle[Spalte]`, Einzelwerte über ihre Zelle); als Werte kommen Auswertungen, Polars-Ausdrücke, Spalten mit
-Zeilen eigener Formel und Formeln, die etwas nennen, das nicht in der Datei ist; die Meldung nennt sie. Ein
+als `Tabelle[Spalte]`, Einzelwerte über ihre Zelle). Eine Auswertung, die eine Tabelle der Datei gruppiert (eine
+PivotTable, auch mit Kennzahlen), bekommt ihre Werte als Formeln über diese Tabelle: SUMMEWENNS, ZÄHLENWENNS,
+MITTELWERTWENNS, MINWENNS, MAXWENNS, für eine Kennzahl aus einer Rechnung SUMMENPRODUKT. Ändert jemand in Excel die
+Daten, rechnet die Auswertung mit; ihre Zeilen sind die Gruppen beim Speichern, und Zeilen, die unten an die
+Quelltabelle angehängt werden, kommen in den Bereichen der Formeln nicht vor. Als Werte kommen andere Auswertungen
+(mit Verbindung, Filter, Gruppen nach Monat …), Median und Polars-Ausdrücke, Spalten mit Zeilen eigener Formel und
+Formeln, die etwas nennen, das nicht in der Datei ist; die Meldung nennt sie. Ein
 Rücklesetest öffnet die Datei wieder und vergleicht Tabellen, Formeln und Werte. Ein leerer Ordner zeigt beim ersten Start
 drei Sätze und »Beispielmappe öffnen«.
 
@@ -811,10 +816,10 @@ Notiz der Dateien (`docs/FORMAT.md`) und reist mit den Daten; der Rückweg nach 
 | Werte in Listen und Strukturen in jeder Tiefe ändern | Ansicht › Zelle (Inspektor); Spaltenmenü › Felder aufklappen | – | `patch(set=[{"row", "column", "path", "value"}])`, `cell`; `change_rows` mit `path` |
 | Entwurf: je Spalte Name, Typ, Formel, Format, Regel, Beschreibung | Tabellenentwurf › Entwurfsansicht | – | `set_column`, `set_type(force=)` |
 | Typ ändern: zuerst gesagt, was nicht passt | Spaltenmenü › Typ | – | `set_type(…, force=True)` |
-| Umformen: Struktur in Spalten, Liste in Zeilen, Text teilen, entpivotieren, pivotieren | Spaltenmenü › Umformen | – | `reshape`; `reshape_table` |
+| Umformen: Struktur in Spalten, Liste in Zeilen (eine Liste von Structs auch in Zeilen und Spalten in einem Schritt), Text teilen, entpivotieren, pivotieren | Spaltenmenü › Umformen | – | `reshape`; `reshape_table` |
 | Datenüberprüfung: Pflichtfeld, eindeutig, Bereich, Liste, Formel | Spaltenmenü › Datenüberprüfung | Datenüberprüfung | `set_column(check=…)` |
 | Ausrichtung, bedingte Formatierung, gebänderte Zeilen | Start › Ausrichtung, Formatvorlagen; Tabellenentwurf | Zellformat, bedingte Formatierung, Tabellenformat | `set_column(align=, rules=)`, `set_table(style=, row_rules=)` |
-| Abfragen als angewendete Schritte | Tabellenentwurf › Abfrage aus Tabelle; Ansicht › Angewendete Schritte | Werte (eine Abfrage hat in Excel keine Formel) | `derive(name, steps=[…])`; `derive_table` mit `steps` |
+| Abfragen als angewendete Schritte | Tabellenentwurf › Abfrage aus Tabelle; Ansicht › Angewendete Schritte | Werte (eine Abfrage hat in Excel keine Formel); eine PivotTable einer Tabelle der Datei als Formeln (`SUMIFS`, `SUMPRODUCT`) | `derive(name, steps=[…])`; `derive_table` mit `steps` |
 | Polars-Ausdruck als Excel-Formel; Berechnung je Gruppe | Formelzeile › Als Excel-Formel; Spaltenmenü › Berechnung je Gruppe | die Formel (`SUMIFS` für `.over`) | – |
 | Schlüssel und Beziehungen; Spalte aus verbundener Tabelle | Daten › Beziehungen; Spaltenmenü › Spalte aus verbundener Tabelle | `INDEX`/`MATCH` | `set_key`, `set_relation`, `lookup_column`; `set_relation`, `lookup_column` |
 | Kennzahlen | Zeile »Kennzahlen« über den Zeilen; Felder der PivotTable | Formel über ganze Spalten (`SUMPRODUCT`) | `set_measure`; `set_measure` |
@@ -827,7 +832,14 @@ der verbundenen Tabelle steht, gilt als Verstoß der Beziehung. Umformen lehnt a
 die wegfiele, oder wo Zeilen eigene Werte haben und sich die Zeilen ändern. Eine Abfrage ist eine Folge von Schritten
 (`docs/FORMAT.md`); die PivotTable ist eine Abfrage aus Quelle, Verbinden, Filter, Gruppieren und Sortieren, deren
 Felder über der Tabelle stehen. Dieselben Schritte geben in Polars in Rust, in Python und im Browser dieselbe Tabelle
-(`crates/xl-polars/tests/data/steps`).
+(`crates/xl-polars/tests/data/steps`). Die Vorschau eines Schritts rechnet wie in Power Query auf den ersten 1.000
+Zeilen der Quelle und sagt es dazu.
+
+**Groß bleibt schnell.** Was eine Seite über alle Zeilen braucht (Prüfregeln, Kennzahlen, die Formeln der Regeln),
+rechnet die erste Seite nach einer Änderung einmal; die Seiten danach nehmen es, bis sich eine Datei ändert. Gemessen
+mit 1 Mio. Zeilen (`tools/measure.sh editor`, `measure/editor_time-*.tsv`): eine Seite mit Format, Regeln und
+Prüfregeln 0,02 s, die erste nach einer Änderung 0,4 s (mit aufgeklapptem Struct 0,7 s), die Vorschau einer Abfrage
+0,5 s.
 
 **Nach Excel und zurück.** Die Excel-Datei einer Datenbank hat Ausrichtung, bedingte Formatierung,
 Datenüberprüfung, die Beschreibung als Kommentar am Spaltenkopf, Nachschlage-Spalten als `INDEX`/`MATCH`,

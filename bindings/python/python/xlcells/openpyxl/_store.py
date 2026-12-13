@@ -258,8 +258,10 @@ class Store:
         (all of them; `table`: one): a sheet with an Excel table for each table, single
         values as rows of name and value, formulas where Excel can have them. Returns
         where the file has values for formulas of the store: ``[(table, column, why)]``
-        (a column written in Polars, a table made from others, rows of their own). A
-        store with its workbook gives that back with ``save``."""
+        (a column written in Polars, a table made otherwise from others, rows of their
+        own; ``"*"`` for a whole table). A PivotTable of a table in the file has its values
+        as formulas over that table (SUMIFS, COUNTIFS, SUMPRODUCT for a measure), so they
+        follow its data in Excel. A store with its workbook gives that back with ``save``."""
         data, values = engine("A store").store_to_excel(self.path, table)
         with open(path, "wb") as f:
             f.write(bytes(data))
@@ -374,7 +376,8 @@ class Store:
         """Build a table of data anew from itself (as Power Query's transforms do):
         ``reshape("T", "unnest", column="adresse")`` (a struct into a column per field),
         ``"nest", columns=[...], into="adresse"``, ``"explode", column="posten"`` (a row
-        per element of a list), ``"implode", by=["nr"]`` (every other column a list per
+        per element of a list; with ``unnest=True`` a list of structs also into a column
+        per field, in one step), ``"implode", by=["nr"]`` (every other column a list per
         key), ``"split", column="tags", sep=",", into="list"`` or ``into="columns"``,
         ``"unpivot", on=[...], variable="monat", value="wert"``,
         ``"pivot", on="monat", values="wert"``. Refused while a column it takes away is

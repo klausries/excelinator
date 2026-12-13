@@ -154,11 +154,32 @@ pub fn of_table(b: &dyn Backend, dir: &Path, table: &str) -> Result<Vec<Violatio
     }
     let frame = crate::store::read_parquet(b, path)?;
     let when = |f: &str| crate::tables::evaluate(b, dir, table, f);
-    let mut out = violations(&frame, note, None, Some(&when))?;
+    of_rows(b, &files, note, &frame, &when)
+}
+
+/// What breaks the checks and relations of a table whose rows (`frame`) and note are
+/// given, with `when` giving the values of a formula (as [`of_table`]).
+pub fn of_rows(b: &dyn Backend, files: &[(std::path::PathBuf, J)], note: &J, frame: &Frame, when: &dyn Fn(&str) -> Result<Data, String>) -> Result<Vec<Violation>, String> {
+    let mut out = violations(frame, note, None, Some(when))?;
     for r in note["relations"].as_array().into_iter().flatten() {
-        out.extend(orphans(b, &files, &frame, r)?);
+        out.extend(orphans(b, files, frame, r)?);
     }
     Ok(out)
+}
+
+/// The formulas a page of a table works out over all its rows: of its checks and of the
+/// rules that mark its cells and rows.
+pub fn formulas_of(note: &J) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let columns = note["columns"].as_array().into_iter().flatten();
+    let checks = columns.clone().filter_map(|c| c["check"]["when"].as_str());
+    let rules = columns.flat_map(|c| c["rules"].as_array().into_iter().flatten()).chain(note["row_rules"].as_array().into_iter().flatten()).filter_map(|r| r["when"].as_str());
+    for f in checks.chain(rules) {
+        if !out.iter().any(|o| o == f) {
+            out.push(f.to_string());
+        }
+    }
+    out
 }
 
 /// The rows whose key (the columns of a relation) is in no row of the other table.

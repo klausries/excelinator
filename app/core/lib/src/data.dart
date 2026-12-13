@@ -1015,6 +1015,8 @@ extension _Data on App {
       return [
         if (kind == 'Struct') Act(W.unnest, id: 'reshape.unnest', () => _do(() => _reshape({'op': 'unnest', 'column': name}, 'Die Felder von $name sind jetzt Spalten'))),
         if (kind == 'List' || kind == 'Array') Act(W.explode, id: 'reshape.explode', () => _do(() => _reshape({'op': 'explode', 'column': name}, 'Je Element von $name eine Zeile'))),
+        if ((kind == 'List' || kind == 'Array') && fieldsOf(typeParts(typeOf(c)).$2.firstOrNull) != null)
+          Act(W.explodeFields, id: 'reshape.explode.fields', () => _do(() => _reshape({'op': 'explode', 'column': name, 'unnest': true}, 'Je Element von $name eine Zeile, seine Felder als Spalten')), tip: 'Je Element eine Zeile und je Feld eine Spalte, in einem Schritt'),
         if (c['dtype'] == 'String') ...[
           Act(W.splitColumns, id: 'reshape.split.columns', () => _do(() async {
             final sep = await host.ask('Spalte $name teilen an:', initial: ',');

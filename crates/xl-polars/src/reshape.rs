@@ -11,6 +11,7 @@
 //! {"op": "unnest",  "column": "adresse"}
 //! {"op": "nest",    "columns": ["ort", "plz"], "into": "adresse"}
 //! {"op": "explode", "column": "posten"}
+//! {"op": "explode", "column": "posten", "unnest": true}
 //! {"op": "implode", "by": ["nr"]}
 //! {"op": "split",   "column": "tags", "sep": ",", "into": "list" | "columns"}
 //! {"op": "unpivot", "on": ["jan", "feb"], "variable": "monat", "value": "wert"}
@@ -21,7 +22,8 @@
 //!   column is `<struct>_<field>`.
 //! - `nest`: the columns become one struct where the first of them was.
 //! - `explode`: a row for each element of the list; an empty list or none gives one row
-//!   without a value.
+//!   without a value. With `unnest`, a list of structs: the fields take its place as
+//!   `unnest` says, in the same step.
 //! - `implode`: a row for each combination of the values of `by`, in the order they come
 //!   first; every other column a list of its values there. The columns stay in their order.
 //! - `split`: the text at each `sep` (exactly, no space taken away); as a list of texts in
@@ -99,10 +101,16 @@ pub fn reshape(df: DataFrame, spec: &J) -> Result<DataFrame, String> {
         }
         "explode" => {
             let c = name(spec, "column")?;
-            if !matches!(column(&df, &c)?.dtype(), DataType::List(_) | DataType::Array(..)) {
-                return Err(format!("{c:?} is no list: only a list is opened into rows"));
+            let inner = match column(&df, &c)?.dtype() {
+                DataType::List(t) | DataType::Array(t, _) => t.as_ref().clone(),
+                _ => return Err(format!("{c:?} is no list: only a list is opened into rows")),
+            };
+            let opened = spec["unnest"] == true;
+            if opened && !matches!(inner, DataType::Struct(_)) {
+                return Err(format!("{c:?} is a list of {inner}, not of structs: there are no fields to open into columns"));
             }
-            df.explode([c.as_str()], ExplodeOptions { empty_as_null: true, keep_nulls: true }).map_err(e)
+            let rows = df.explode([c.as_str()], ExplodeOptions { empty_as_null: true, keep_nulls: true }).map_err(e)?;
+            if opened { reshape(rows, &serde_json::json!({ "op": "unnest", "column": c })) } else { Ok(rows) }
         }
         "implode" => {
             let by = names(spec, "by")?;

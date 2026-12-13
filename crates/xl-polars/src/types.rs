@@ -178,6 +178,30 @@ fn json_of(av: &AnyValue) -> J {
     }
 }
 
+/// The values of a column as JSON, a column at a time where it can (a struct by its
+/// fields): the same as [`json_of`] of each, without going through each value's parts.
+fn json_column(s: &Series) -> Result<Vec<J>, String> {
+    let fail = |e: PolarsError| e.to_string();
+    Ok(match s.dtype() {
+        DataType::Struct(_) => {
+            let fields = s.struct_().map_err(fail)?.fields_as_series();
+            let parts: Vec<(String, Vec<J>)> = fields.iter().map(|f| Ok((f.name().to_string(), json_column(f)?))).collect::<Result<_, String>>()?;
+            let missing = s.is_null();
+            missing
+                .iter()
+                .enumerate()
+                .map(|(k, null)| if null == Some(true) { J::Null } else { J::Object(parts.iter().map(|(n, v)| (n.clone(), v.get(k).cloned().unwrap_or(J::Null))).collect()) })
+                .collect()
+        }
+        DataType::Boolean => s.bool().map_err(fail)?.iter().map(|v| v.map_or(J::Null, J::from)).collect(),
+        DataType::String => s.str().map_err(fail)?.iter().map(|v| v.map_or(J::Null, J::from)).collect(),
+        DataType::Float32 | DataType::Float64 => s.cast(&DataType::Float64).map_err(fail)?.f64().map_err(fail)?.iter().map(|v| v.map_or(J::Null, |x| json!(x))).collect(),
+        d if d.is_signed_integer() => s.cast(&DataType::Int64).map_err(fail)?.i64().map_err(fail)?.iter().map(|v| v.map_or(J::Null, J::from)).collect(),
+        d if d.is_unsigned_integer() => s.cast(&DataType::UInt64).map_err(fail)?.u64().map_err(fail)?.iter().map(|v| v.map_or(J::Null, J::from)).collect(),
+        _ => s.iter().map(|v| json_of(&v)).collect(),
+    })
+}
+
 /// A JSON value as a value of a type inside a list, an array or a struct.
 fn any_of(v: &J, d: &DataType) -> Result<AnyValue<'static>, String> {
     let no = || format!("{v} is no {}", type_text(d));
@@ -254,7 +278,8 @@ pub fn data_of(s: &Series) -> Result<Data, String> {
         DataType::Float32 | DataType::Float64 => Data::Float64(s.cast(&DataType::Float64).map_err(fail)?.f64().map_err(fail)?.iter().collect()),
         d if kind_of(d) == "Int64" => Data::Int64(ints(s)?),
         DataType::Binary | DataType::BinaryOffset => Data::String(s.cast(&DataType::Binary).map_err(fail)?.binary().map_err(fail)?.iter().map(|v| v.map(hex)).collect()),
-        DataType::List(_) | DataType::Array(_, _) | DataType::Struct(_) => Data::String(s.iter().map(|v| (!v.is_null()).then(|| json_of(&v).to_string())).collect()),
+        DataType::Struct(_) => Data::String(json_column(s)?.into_iter().map(|v| (!v.is_null()).then(|| v.to_string())).collect()),
+        DataType::List(_) | DataType::Array(_, _) => Data::String(s.iter().map(|v| (!v.is_null()).then(|| json_of(&v).to_string())).collect()),
         // Decimals, categories, whole numbers beyond 64 bits: as Polars writes them.
         _ => Data::String(text_of(s)?),
     })

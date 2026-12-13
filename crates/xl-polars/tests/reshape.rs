@@ -99,3 +99,17 @@ fn what_would_lose_a_formula_or_a_row_of_its_own_is_refused() {
     assert!(reshape(&dir, "T", json!({"op": "rotate"})).unwrap_err().contains("unnest"));
     assert!(reshape(&dir, "T", json!({"op": "explode", "column": "tags"})).unwrap_err().contains("no list"));
 }
+
+#[test]
+fn a_list_of_structs_opens_into_rows_and_columns_in_one_step() {
+    let dir = dir("posten");
+    table(&dir, "T", &[("nr", "Int64"), ("posten", "List(Struct(artikel: String, menge: Int64))")], json!([{"nr": 1, "posten": "[{\"artikel\": \"A\", \"menge\": 2}, {\"artikel\": \"B\", \"menge\": 1}]"}, {"nr": 2, "posten": "[]"}]));
+    // Only a list of structs has fields to open.
+    let tags = dir.join("tags");
+    std::fs::create_dir_all(&tags).unwrap();
+    table(&tags, "L", &[("tags", "List(String)")], json!([{"tags": "[\"a\"]"}]));
+    assert!(reshape(&tags, "L", json!({"op": "explode", "column": "tags", "unnest": true})).unwrap_err().contains("not of structs"));
+    reshape(&dir, "T", json!({"op": "explode", "column": "posten", "unnest": true})).unwrap();
+    assert_eq!(columns(&dir, "T"), [("nr".into(), "Int64".into()), ("artikel".into(), "String".into()), ("menge".into(), "Int64".into())]);
+    assert_eq!(rows(&dir, "T"), json!([{"nr": 1, "artikel": "A", "menge": 2}, {"nr": 1, "artikel": "B", "menge": 1}, {"nr": 2, "artikel": null, "menge": null}]));
+}

@@ -67,6 +67,7 @@ extension _Query on App {
       if (each.elementAtOrNull(at) case final Json e when e['error'] != null) Words('Schritt ${at + 1}: ${e['error']}', Tone.warn),
       if (each.elementAtOrNull(at) case final Json e when e['rows'] != null) ...[
         Words('Nach Schritt ${at + 1}: ${counted(e['rows'] as num, 'Zeile', 'Zeilen')}', Tone.strong),
+        if (shown?['sample'] case final num n) Words('Vorschau auf den ersten ${counted(n, 'Zeile', 'Zeilen')} der Quelle', Tone.hint),
         if (list(shown?['rows']) case final rows when rows.isNotEmpty)
           Listing([for (final c in list(e['columns'])) '${c['name']}'], [
             for (final r in rows) ListRow([for (final c in list(e['columns'])) Words(shownAs(r[c['name']], c['dtype']))]),
@@ -222,7 +223,7 @@ String stepWords(Json s) {
     'group' => some(s['by']).isEmpty ? 'Zusammengefasst' : 'Gruppiert nach ${some(s['by'])}',
     'unnest' => 'Struktur ${s['column']} aufgelöst',
     'nest' => 'Struktur ${s['into']} gebildet',
-    'explode' => 'Liste ${s['column']} in Zeilen',
+    'explode' => s['unnest'] == true ? 'Liste ${s['column']} in Zeilen und Spalten' : 'Liste ${s['column']} in Zeilen',
     'implode' => 'Zu Listen je ${some(s['by'])}',
     'split' => 'Spalte ${s['column']} geteilt',
     'unpivot' => 'Entpivotiert: ${some(s['on'])}',

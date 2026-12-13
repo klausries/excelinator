@@ -3,10 +3,12 @@
 //! Every table is a sheet with an Excel table (a list object, named as the table); single
 //! values are rows of name and value. A calculated column gets its formula where it can be
 //! written as one (the formula of the store, translated as `run` translates it: names of
-//! the own row, other tables by `Table[column]`, single values by name); what cannot keeps
-//! its values, and the file says which (a column written in Polars, a table made from
-//! others, a column with rows of their own, a formula that names what is not in the
-//! file). The values are those of the store: Excel shows what the app shows.
+//! the own row, other tables by `Table[column]`, single values by name); a PivotTable of a
+//! table in the file has its values as formulas over that table
+//! ([`crate::pivot_excel`]). What cannot keeps its values, and the file says which (a
+//! column written in Polars, a table made otherwise from others, a column with rows of
+//! their own, a formula that names what is not in the file). The values are those of the
+//! store: Excel shows what the app shows.
 use crate::data::Frame;
 use crate::regions::RegionKind;
 use crate::store::{self, Backend};
@@ -119,8 +121,6 @@ fn format_of<'a>(note: &'a J, name: &str) -> Option<&'a str> {
 fn values_only(note: &J, column: &J, view: bool) -> Option<&'static str> {
     if view {
         Some("the rows of a view")
-    } else if note["derived"].is_object() {
-        Some("a table made from others")
     } else if column["expr"].as_str().is_some_and(|e| crate::pl_excel::formula(e, &table_name(note["region"].as_str().unwrap_or_default())).is_err()) {
         Some("an expression of Polars that Excel has no formula for")
     } else if column["exceptions"].as_array().is_some_and(|e| !e.is_empty()) {
@@ -362,6 +362,26 @@ pub fn built(b: &dyn Backend, dir: &Path, which: Which) -> Result<(Workbook, Val
                     Err(why) => values.push((name.clone(), column.to_string(), why)),
                 },
                 (None, None) => {}
+            }
+        }
+        // A PivotTable of a table in the file: its values as formulas over that table.
+        if let (Some(spec), None) = (note["derived"].as_object(), &view) {
+            let steps = crate::query::steps_of(&J::Object(spec.clone()));
+            let source = steps.first().and_then(|x| x["table"].as_str()).unwrap_or_default();
+            let made = match chosen.iter().find(|(_, n)| n["region"] == source) {
+                Some((_, of)) => crate::pivot_excel::formulas(&steps, of, &table_name(source)),
+                None => Err(format!("made from {source}, which is not in the file")),
+            };
+            match made {
+                Ok(each) => {
+                    for (column, formula) in each {
+                        match formula {
+                            Ok(f) => own.push((column, f)),
+                            Err(why) => values.push((name.clone(), column, why)),
+                        }
+                    }
+                }
+                Err(why) => values.push((name.clone(), "*".into(), format!("a table made from others: {why}"))),
             }
         }
         formulas.push((name, s, own));

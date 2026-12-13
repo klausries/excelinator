@@ -471,6 +471,23 @@ void main() {
     await after(() => pick(grid().ofColumn('region', W.reshape).menu, W.splitColumns).run!());
     expect(grid().names, ['region_1', 'region_2', 'Attribut', 'Wert']);
     expect(grid().column('region_1'), ['No', 'No']);
+    // A list of structs into rows and columns in one step.
+    await app.backend.call('new_table', {
+      'store': 'reshape',
+      'name': 'B',
+      'columns': [
+        {'name': 'nr', 'dtype': 'Int64'},
+        {'name': 'posten', 'dtype': 'List(Struct(artikel: String, menge: Int64))'},
+      ],
+    });
+    await after(() => app.go(const Place('reshape', Level.data, 'B')));
+    await after(() => grid().cell(0, 0).edit!('1'));
+    await after(() => grid().cell(0, 1).edit!('[{"artikel": "A", "menge": 2}, {"artikel": "B", "menge": 1}]'));
+    expect([for (final a in grid().ofColumn('nr', W.reshape).menu) a.label], isNot(contains(W.explodeFields)));
+    await after(() => pick(grid().ofColumn('posten', W.reshape).menu, W.explodeFields).run!());
+    expect(app.messages.last.error, isFalse, reason: app.messages.last.text);
+    expect(grid().names, ['nr', 'artikel', 'menge']);
+    expect(grid().column('artikel'), ['A', 'B']);
   });
 
   test('checks of a column as Excel\'s »Datenüberprüfung«: what is there is marked, what is typed in that breaks one is refused', () async {

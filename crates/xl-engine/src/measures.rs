@@ -102,6 +102,36 @@ pub fn excel(formula: &str, table: &str, columns: &[String]) -> Result<String, S
     })
 }
 
+/// What a measure is, for a formula of Excel: a function (`sum`, `mean`, `min`, `max`,
+/// `count`, `median`) of a column, or of a calculation of the row (written with `column`
+/// writing each column it names).
+pub enum Shape {
+    Column(&'static str, String),
+    Calculation(&'static str, String),
+}
+
+/// The shape of a measure (see [`Shape`]); Err for one written in Polars.
+pub fn shape(formula: &str, column: &dyn Fn(&str) -> Result<String, String>) -> Result<Shape, String> {
+    let f = formula.trim();
+    if f.starts_with("pl.") || f.starts_with("(pl.") {
+        return Err("a measure written in Polars has no formula in Excel".into());
+    }
+    let (func, arg) = parts(f)?;
+    let how = match func {
+        "SUM" => "sum",
+        "AVERAGE" => "mean",
+        "MIN" => "min",
+        "MAX" => "max",
+        "COUNT" => "count",
+        _ => "median",
+    };
+    if matches!(arg, Expr::Name { .. } | Expr::Structured { .. } | Expr::Ref { .. }) {
+        Ok(Shape::Column(how, inner(&arg, &|n: &str| Ok(n.to_string()))?))
+    } else {
+        Ok(Shape::Calculation(how, inner(&arg, column)?))
+    }
+}
+
 fn columns_of(note: &J) -> Vec<String> {
     note["columns"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str().map(str::to_string)).collect()
 }

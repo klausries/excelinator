@@ -28,6 +28,7 @@ pub mod pivots;
 pub mod long;
 pub mod marks;
 pub mod measures;
+pub mod pivot_excel;
 pub mod path;
 pub mod plans;
 pub mod refresh;

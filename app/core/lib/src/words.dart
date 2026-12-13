@@ -186,6 +186,7 @@ abstract final class W {
   static const allRows = 'Alle Zeilen zeigen';
   static const unnest = 'Struktur in Spalten auflösen';
   static const explode = 'Liste in Zeilen auflösen';
+  static const explodeFields = 'Liste in Zeilen und Spalten auflösen';
   static const implode = 'Zeilen zu Listen zusammenfassen';
   static const splitColumns = 'Spalte teilen …';
   static const splitList = 'Text in Liste teilen …';

@@ -310,20 +310,102 @@ fn cells_of(long: &crate::engine::data::Frame) -> Result<J, String> {
 /// Rows of a region, or of a view of it: `view` filters and sorts (see
 /// `xl_engine::view::rows`), `offset` and `limit` page, `columns` picks. `index` gives
 /// the number of each row in the region (what `patch` takes).
+/// What a page of a table needs of all its rows (the table, what breaks its checks, its
+/// measures, the values of the formulas of its rules), worked out once for each state of
+/// its store: paging through a large table then costs the page alone (gate P6 of the
+/// editor's plan). The state is the size and time of each file of the store's folder; a
+/// host without times keeps nothing.
+#[derive(Clone)]
+struct Whole {
+    frame: Arc<xl_engine::data::Frame>,
+    broken: Arc<Vec<xl_engine::checks::Violation>>,
+    measures: Option<J>,
+    whens: Arc<Mutex<std::collections::HashMap<String, xl_engine::data::Data>>>,
+}
+
+type Stamp = Vec<(std::ffi::OsString, u64, std::time::SystemTime)>;
+
+static WHOLE: Mutex<Vec<(PathBuf, String, Stamp, Whole)>> = Mutex::new(Vec::new());
+
+fn stamp(dir: &Path) -> Option<Stamp> {
+    // (The folders of the store's own keeping, as its undo, start with a dot: not its data.)
+    fn walk(dir: &Path, at: &std::ffi::OsStr, out: &mut Stamp) -> Option<()> {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let (m, name) = (e.metadata().ok()?, e.file_name());
+            let mut here = at.to_os_string();
+            here.push("/");
+            here.push(&name);
+            if m.is_file() {
+                out.push((here, m.len(), m.modified().ok()?));
+            } else if m.is_dir() && !name.to_string_lossy().starts_with('.') {
+                walk(&e.path(), &here, out)?;
+            }
+        }
+        Some(())
+    }
+    let mut out = Vec::new();
+    walk(dir, std::ffi::OsStr::new(""), &mut out)?;
+    out.sort();
+    Some(out)
+}
+
+fn whole(dir: &Path, region: &str) -> Result<Whole, String> {
+    let now = stamp(dir);
+    if let (Some(now), Ok(kept)) = (&now, WHOLE.lock())
+        && let Some((.., w)) = kept.iter().find(|(d, r, s, _)| d == dir && r == region && s == now)
+    {
+        return Ok(w.clone());
+    }
+    let frame = store::read_region(dir, region)?;
+    let b = crate::engine::backend();
+    let whens: Arc<Mutex<std::collections::HashMap<String, xl_engine::data::Data>>> = Arc::default();
+    // What breaks a check of a column, or a relation (soft: it stays and is said); the
+    // formulas of checks and rules worked out together, once.
+    let files = xl_engine::store::noted_files(&*b, dir).unwrap_or_default();
+    let broken = match files.iter().find(|(_, n)| n["region"] == region) {
+        Some((_, note)) if !crate::engine::long::is_long(&frame) => {
+            let formulas = xl_engine::checks::formulas_of(note);
+            let asked: Vec<&str> = formulas.iter().map(String::as_str).collect();
+            if let (false, Ok(values), Ok(mut m)) = (asked.is_empty(), xl_engine::tables::evaluate_all(&*b, dir, region, &asked, Some(&frame)), whens.lock()) {
+                m.extend(formulas.iter().cloned().zip(values));
+            }
+            let when = |f: &str| match whens.lock().ok().and_then(|m| m.get(f).cloned()) {
+                Some(d) => Ok(d),
+                None => xl_engine::tables::evaluate(&*b, dir, region, f),
+            };
+            xl_engine::checks::of_rows(&*b, &files, note, &frame, &when).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    let measures = match xl_engine::measures::values(&*b, dir, region) {
+        Ok(m) if !m.is_empty() => Some(J::Array(m.into_iter().map(|(name, value, format)| json!({ "name": name, "value": value, "format": format })).collect())),
+        _ => None,
+    };
+    let w = Whole { frame: Arc::new(frame), broken: Arc::new(broken), measures, whens };
+    if let (Some(now), Ok(mut kept)) = (now, WHOLE.lock()) {
+        kept.retain(|(d, r, ..)| !(d == dir && r == region));
+        kept.push((dir.to_path_buf(), region.to_string(), now, w.clone()));
+        while kept.len() > 4 {
+            kept.remove(0);
+        }
+    }
+    Ok(w)
+}
+
 pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
-    let df = store::read_region(dir, text_arg(args, "region")?)?;
-    let mut keep = view::rows(&df, &args["view"])?;
-    // What breaks a check of a column, or a relation (soft: it stays and is said); with
-    // the view's `invalid`, only those rows.
-    let broken = if crate::engine::long::is_long(&df) { Vec::new() } else { xl_engine::checks::of_table(&*crate::engine::backend(), dir, text_arg(args, "region")?).unwrap_or_default() };
+    let whole = whole(dir, text_arg(args, "region")?)?;
+    let df: &xl_engine::data::Frame = &whole.frame;
+    let mut keep = view::rows(df, &args["view"])?;
+    // With the view's `invalid`, only the rows that break a check.
+    let broken: &[xl_engine::checks::Violation] = &whole.broken;
     if args["view"]["invalid"] == true {
         let rows: std::collections::HashSet<usize> = broken.iter().map(|v| v.row).collect();
         keep.retain(|k| rows.contains(k));
     }
     let (offset, limit) = (args["offset"].as_u64().unwrap_or(0) as usize, args["limit"].as_u64().unwrap_or(200) as usize);
     let page: Vec<usize> = keep.iter().skip(offset).take(limit).copied().collect();
-    let mut part = view::taken(&df, &page);
-    let rows = if crate::engine::long::is_long(&df) {
+    let mut part = view::taken(df, &page);
+    let rows = if crate::engine::long::is_long(df) {
         cells_of(&part)?
     } else {
         if let Some(names) = args["columns"].as_array() {
@@ -349,20 +431,27 @@ pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
     }
     let mut out = json!({ "total": keep.len(), "all": df.height, "offset": offset, "index": page, "rows": rows });
     // The measures of the table, of all its rows.
-    if let Ok(m) = xl_engine::measures::values(&*crate::engine::backend(), dir, text_arg(args, "region")?) {
-        if !m.is_empty() {
-            out["measures"] = J::Array(m.into_iter().map(|(name, value, format)| json!({ "name": name, "value": value, "format": format })).collect());
-        }
+    if let Some(m) = &whole.measures {
+        out["measures"] = m.clone();
     }
     // How the cells shown are marked by rules (crate::marks): `marks` by row of the table.
-    if !crate::engine::long::is_long(&df) {
+    if !crate::engine::long::is_long(df) {
         let b = crate::engine::backend();
         let region = text_arg(args, "region")?;
         if let Some((_, note)) = xl_engine::store::noted_files(&*b, dir).unwrap_or_default().into_iter().find(|(_, n)| n["region"] == region) {
             let ruled = note["row_rules"].as_array().is_some_and(|r| !r.is_empty()) || note["columns"].as_array().into_iter().flatten().any(|c| c["rules"].as_array().is_some_and(|r| !r.is_empty()));
             if ruled {
-                let when = |f: &str| xl_engine::tables::evaluate(&*b, dir, region, f);
-                out["marks"] = xl_engine::marks::marks(&df, &note, &page, &when)?;
+                let when = |f: &str| -> Result<xl_engine::data::Data, String> {
+                    if let Some(d) = whole.whens.lock().ok().and_then(|m| m.get(f).cloned()) {
+                        return Ok(d);
+                    }
+                    let d = xl_engine::tables::evaluate(&*b, dir, region, f)?;
+                    if let Ok(mut m) = whole.whens.lock() {
+                        m.insert(f.to_string(), d.clone());
+                    }
+                    Ok(d)
+                };
+                out["marks"] = xl_engine::marks::marks(df, &note, &page, &when)?;
             }
         }
     }
@@ -383,7 +472,7 @@ pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
         out["short"] = J::Object(short);
     }
     if args["summary"] == true {
-        out["summary"] = view::summary(&df, &keep);
+        out["summary"] = view::summary(df, &keep);
     }
     Ok(out)
 }
@@ -1051,7 +1140,21 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let (dir, name) = (dir()?, text_arg(args, "name")?);
             let steps = xl_engine::query::steps_of(&args["spec"]);
             let upto = args["upto"].as_u64().map_or(steps.len(), |n| n as usize).min(steps.len());
+            // On the first rows of its source (as Power Query previews the top 1 000 rows):
+            // `sample` (0: all of them).
+            let sample = args["sample"].as_u64().map_or(1000, |n| n as usize);
             store::tried(&dir, |copy| {
+                let mut sampled = J::Null;
+                if let (Some(source), true) = (steps.first().and_then(|x| x["table"].as_str()), sample > 0) {
+                    let b = crate::engine::backend();
+                    if let Some((path, note)) = store::noted_files(&*b, copy)?.into_iter().find(|(_, n)| n["region"] == source) {
+                        let frame = b.read_parquet(&path)?;
+                        if frame.height > sample {
+                            b.write_parquet(&path, &frame.slice(0, sample), Some(&note.to_string()))?;
+                            sampled = json!(sample);
+                        }
+                    }
+                }
                 let mut each = Vec::new();
                 let mut rows = J::Null;
                 for k in 1..=upto {
@@ -1071,7 +1174,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                         }
                     }
                 }
-                Ok(json!({ "steps": each, "rows": rows }))
+                Ok(json!({ "steps": each, "rows": rows, "sample": sampled }))
             })
         }
         "derive" => {

@@ -477,7 +477,12 @@ def _reshaped(df, spec):
         has(c)
         if not isinstance(df.schema[c], (pl.List, pl.Array)):
             raise ValueError("{0!r} is no list: only a list is opened into rows".format(c))
+        inner = df.schema[c].inner
+        if spec.get("unnest") is True and not isinstance(inner, pl.Struct):
+            raise ValueError("{0!r} is a list of {1}, not of structs: there are no fields to open into columns".format(c, inner))
         df = df.explode(c, empty_as_null=True, keep_nulls=True)
+        if spec.get("unnest") is True:
+            return _reshaped(df, {"op": "unnest", "column": c})
     elif op == "implode":
         by = need("by")
         for c in by:

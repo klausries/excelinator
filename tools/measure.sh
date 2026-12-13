@@ -4,7 +4,7 @@
 # figures are kept (big_time is per machine: measure/big_time-<machine>.tsv).
 #
 #   tools/measure.sh            all
-#   tools/measure.sh notes      only one: notes, shape, golden, big
+#   tools/measure.sh notes      only one: notes, shape, golden, big, editor
 #   NO_CORPUS=1                 measure without the corpus (only tests/m365); otherwise a
 #                               missing corpus is an error, not a silent skip
 #
@@ -15,6 +15,8 @@
 #   T4   big_time: not more than 10 % slower than before, values the same; run 500 000
 #        rows <= 50 s, 100 000 <= 9 s, server <= 5 GB (since stage 20)
 #   T6   shape_check: no more "NOT"/"OTHER" lines than before
+#   P6   editor_time (editor's plan): 1 000 000 rows, a page with format, rules and
+#        checks at most 0.1 s over a plain one, the preview of a query under 0.5 s
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p measure out/measure
@@ -66,5 +68,10 @@ if [ "$what" = all ] || [ "$what" = big ]; then
   # 500 000 rows at most 50 s, of 100 000 at most 9 s; the server at most 5 GB.
   awk -F'\t' '($1=="500000" && $2=="run_s" && $3>50) || ($1=="100000" && $2=="run_s" && $3>9) || ($1=="500000" && $2=="server_peak_mb" && $3>5000) {print "T4: " $1 " rows " $2 " " $3 " over its limit"; bad=1} END {exit bad}' out/measure/big.tsv >&2 || status=1
   compare out/measure/big.tsv "measure/big_time-$machine.tsv"
+fi
+if [ "$what" = all ] || [ "$what" = editor ]; then
+  cargo build --profile quick -p xl-mcp --bin xl-mcp --example editor_time || exit 1
+  ./target/quick/examples/editor_time 1000000 --tsv out/measure/editor.tsv 2>out/measure/editor.txt || { echo "P6: over its limits (out/measure/editor.txt)" >&2; status=1; }
+  compare out/measure/editor.tsv "measure/editor_time-$machine.tsv"
 fi
 exit $status

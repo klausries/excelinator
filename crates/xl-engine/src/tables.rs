@@ -950,20 +950,38 @@ pub fn set_format(b: &dyn Backend, dir: &Path, table: &str, column: &str, format
 /// (what a check or a rule with `when` asks): translated and run as a calculated column
 /// would be, on the data as it is.
 pub fn evaluate(b: &dyn Backend, dir: &Path, table: &str, formula: &str) -> Result<Data, String> {
-    const TRIAL: &str = "__wenn";
+    evaluate_all(b, dir, table, &[formula], None)?.into_iter().next().ok_or_else(|| format!("the formula {formula} gives no values"))
+}
+
+/// The values of several formulas over the rows of `table` (as [`evaluate`]), with one
+/// reading of the tables and one calculation; `own`: the rows of `table`, read already.
+pub fn evaluate_all(b: &dyn Backend, dir: &Path, table: &str, formulas: &[&str], own: Option<&Frame>) -> Result<Vec<Data>, String> {
     let files = store::noted_files(b, dir)?;
     let at = table_at(&files, table)?;
-    let items = read_all(b, &files)?;
-    let (entry, plan) = planned(b, &items, table, TRIAL, formula.trim().trim_start_matches('=').trim())?;
+    let items: Vec<(J, Frame)> = files
+        .iter()
+        .enumerate()
+        .map(|(k, (p, n))| match (k == at, own) {
+            (true, Some(f)) => Ok((n.clone(), f.clone())),
+            _ => Ok((n.clone(), store::read_parquet(b, p)?)),
+        })
+        .collect::<Result<_, String>>()?;
     let mut notes: Vec<J> = files.iter().map(|(_, n)| n.clone()).collect();
-    if let Some(note) = notes.get_mut(at) {
-        noted(note, entry, Some(plan));
+    let names: Vec<String> = (0..formulas.len()).map(|k| format!("__wenn{k}")).collect();
+    for (name, formula) in names.iter().zip(formulas) {
+        let (entry, plan) = planned(b, &items, table, name, formula.trim().trim_start_matches('=').trim())?;
+        if let Some(note) = notes.get_mut(at) {
+            noted(note, entry, Some(plan));
+        }
     }
     let mut frames: Vec<Frame> = items.into_iter().zip(&files).map(|((_, f), (_, n))| if n["kind"] == "cells" { store::wide(f) } else { Ok(f) }).collect::<Result<_, _>>()?;
     let frame = frames.get_mut(at).ok_or("no such table")?;
-    frame.columns.push(Column::new(TRIAL, Data::Null(frame.height)));
+    for name in &names {
+        frame.columns.push(Column::new(name, Data::Null(frame.height)));
+    }
     crate::plans::recalculate(b.executor(), &notes, &mut frames)?;
-    frames.get(at).and_then(|f| f.column(TRIAL)).map(|c| c.data.clone()).ok_or_else(|| format!("the formula {formula} gives no values"))
+    let frame = frames.get(at).ok_or("no such table")?;
+    names.iter().zip(formulas).map(|(name, formula)| frame.column(name).map(|c| c.data.clone()).ok_or_else(|| format!("the formula {formula} gives no values"))).collect()
 }
 
 /// What a column says beside its data, set in its note (`null` takes one away): `about`

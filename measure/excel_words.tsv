@@ -157,6 +157,7 @@ only.broken	Seite	Regeln	Nur diese Zeilen zeigen	own
 reshape	Spaltenkopf	Umformen	Umformen	own
 reshape.unnest	Spaltenkopf	Umformen	Struktur in Spalten auflösen	own
 reshape.explode	Spaltenkopf	Umformen	Auf neue Zeilen erweitern (Liste in Zeilen auflösen)	excel
+reshape.explode.fields	Spaltenkopf	Umformen	Liste in Zeilen und Spalten auflösen	own
 reshape.split.columns	Spaltenkopf	Umformen	Spalte teilen	excel
 reshape.split.list	Spaltenkopf	Umformen	Text in Liste teilen	own
 reshape.implode	Spaltenkopf	Umformen	Zeilen zu Listen zusammenfassen	own
