@@ -1,0 +1,155 @@
+# xlframes: excelinator in pure Python on Polars. Its own uv project, so that its
+# environment holds nothing native but Polars: `uv run --project bindings/python-pure …`
+# from the root of the repository. The comparison with the Rust engine (tests/against_rust)
+# runs in the root environment, where xlcells is installed too.
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "xlframes"
+version = "0.1.0"
+description = "Excel workbooks as lazy Polars frames that keep their formats, in pure Python"
+readme = "README.md"
+license = { text = "MIT OR Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = ["polars>=2,<3", "openpyxl>=3.1,<4", "pydantic>=2.9,<3"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Office/Business :: Financial :: Spreadsheet",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "hypothesis>=6.100",
+    "mypy>=1.13",
+    "pyright>=1.1.390",
+    "ruff>=0.8",
+    "beartype>=0.19",
+    "import-linter>=2.1",
+    "vulture>=2.13",
+    "pip-audit>=2.7",
+    "crosshair-tool>=0.0.80",
+    "icontract>=2.7",
+    "mutmut>=3.2",
+    "types-openpyxl>=3.1",
+    "numpy>=2",  # only so that the type checkers know the types Polars names in its signatures
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/xlframes"]
+
+[tool.hatch.build.targets.sdist]
+include = ["python/xlframes", "README.md", "docs"]
+
+# --- checks -------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["python", "tests"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D203",    # one blank line before class docstring: contradicts D211
+    "D213",    # summary on the second line: contradicts D212
+    "COM812",  # trailing comma: conflicts with the formatter
+    "ISC001",  # implicit string concatenation: conflicts with the formatter
+    "PLR2004", # magic values: the file format is made of them (ids, limits of the grid)
+    "C901",    # complexity: the parser and reader follow the Rust code they reproduce
+    "PLR0911", # many returns: same
+    "PLR0912", # many branches: same
+    "PLR0915", # many statements: same
+    "TRY003",  # long messages in exceptions: messages say what is wrong with the input
+    "EM101",   # literal in exception: same
+    "EM102",   # f-string in exception: same
+    "TC001",   # imports for annotations stay at run time: beartype and pydantic read them
+    "TC002",   # same
+    "TC003",   # same
+]
+
+[tool.ruff.lint.flake8-copyright]
+notice-rgx = "SPDX-License-Identifier: MIT OR Apache-2\\.0"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "D", "PLR2004", "ANN401", "DTZ001"]  # Excel's dates have no time zone
+"tests_rust/**" = ["T201", "S112", "BLE001", "D103"]
+# The engine is a port of the Rust engine, function for function: signatures and branches
+# stay as there (PLR0913/PLR0917/SIM108); the executor's table of functions builds only the
+# one asked for, so its lambdas are no detour (PLW0108).
+"python/xlframes/engine/**" = ["PLR0913", "PLR0917", "SIM108", "PLW0108"]
+# The writer of the compatibility layer has the methods of the Rust extension `_xlcells.Writer`,
+# positional flags included, so that the openpyxl facade of xlcells can call it unchanged.
+"python/xlframes/xlsx/compat.py" = ["FBT001", "FBT002", "PLR0913", "PLR0917"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+mypy_path = "python"
+plugins = ["pydantic.mypy"]
+disallow_any_explicit = true
+disallow_any_unimported = true
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined", "explicit-override"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pyright]
+include = ["python", "tests"]
+exclude = ["tests_rust"]
+typeCheckingMode = "strict"
+pythonVersion = "3.11"
+reportMissingTypeStubs = false
+reportUnnecessaryTypeIgnoreComment = "error"
+
+[tool.importlinter]
+root_packages = ["xlframes"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "openpyxl stays in the xlsx layer"
+type = "forbidden"
+source_modules = ["xlframes.formula", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.model"]
+forbidden_modules = ["openpyxl"]
+
+[[tool.importlinter.contracts]]
+name = "never the Rust engine"
+type = "forbidden"
+source_modules = ["xlframes"]
+forbidden_modules = ["xlcells", "xlcells_engine", "xlcells_engine_bundled"]
+
+[[tool.importlinter.contracts]]
+name = "layers"
+type = "layers"
+layers = ["xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.xlsx", "xlframes.formula", "xlframes.model"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["xlframes"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "raise AssertionError", "@overload"]
+
+[tool.vulture]
+paths = ["python/xlframes"]
+min_confidence = 80
+
+[tool.mutmut]
+paths_to_mutate = ["python/xlframes/formula", "python/xlframes/look"]
+tests_dir = ["tests"]

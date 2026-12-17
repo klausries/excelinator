@@ -7,7 +7,7 @@ name = "excelinator"
 version = "0.1.0"
 description = "Development environment of excelinator: xlcells (bindings/python) and its test dependencies"
 requires-python = ">=3.11"
-dependencies = ["xlcells", "xlcells-engine", "xlcells-engine-bundled"]
+dependencies = ["xlcells", "xlcells-engine", "xlcells-engine-bundled", "xlframes"]
 
 [tool.uv]
 package = false
@@ -16,6 +16,7 @@ package = false
 xlcells = { path = "bindings/python", editable = true }
 xlcells-engine = { path = "bindings/python-engine", editable = true }
 xlcells-engine-bundled = { path = "bindings/python-engine-bundled", editable = true }
+xlframes = { path = "bindings/python-pure", editable = true }
 
 [dependency-groups]
 dev = [
