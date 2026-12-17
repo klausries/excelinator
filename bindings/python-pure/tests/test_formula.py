@@ -20,6 +20,7 @@ from xlframes.formula import (
     relative_form,
     shifted,
     to_text,
+    translate_formula,
 )
 
 ROUND_TRIP = [
@@ -129,3 +130,10 @@ def _formulas(draw: st.DrawFn, depth: int = 3) -> str:
 @given(_formulas())
 def test_printing_gives_back_the_source(text: str) -> None:
     assert to_text(parse(text)) == text
+
+
+def test_translate_formula() -> None:
+    # Expected values: the Rust extension's `_xlcells.translate_formula` (parse, shifted, to_string).
+    assert translate_formula("A1+$B$1", 2, 1) == "B3+$B$1"
+    assert translate_formula("A1", -1, 0) == "#REF!"
+    assert translate_formula("SUM(A1:B2", 0, 0) is None

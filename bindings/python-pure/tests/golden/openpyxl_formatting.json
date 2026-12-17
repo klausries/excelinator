@@ -1,0 +1,349 @@
+[
+[
+[
+[
+[
+"type",
+"colorScale"
+],
+[
+"priority",
+"0"
+]
+],
+"<colorScale><cfvo type=\"min\"/><cfvo type=\"percentile\" val=\"50\"/><cfvo type=\"max\"/><color rgb=\"00FF0000\"/><color rgb=\"00FFFF00\"/><color rgb=\"0000FF00\"/></colorScale>",
+null
+],
+"Rule(type='colorScale', dxfId=None, priority=0, stopIfTrue=None, aboveAverage=None, percent=None, bottom=None, operator=None, text=None, timePeriod=None, rank=None, stdDev=None, equalAverage=None, for",
+true,
+true,
+true
+],
+[
+[
+[
+[
+"type",
+"cellIs"
+],
+[
+"priority",
+"0"
+],
+[
+"operator",
+"greaterThan"
+],
+[
+"stopIfTrue",
+"1"
+]
+],
+"<formula>1</formula>",
+"<font><b/></font><fill><patternFill patternType=\"solid\"><fgColor rgb=\"00FFC7CE\"/></patternFill></fill>"
+],
+"Rule(type='cellIs', dxfId=None, priority=0, stopIfTrue=True, aboveAverage=None, percent=None, bottom=None, operator='greaterThan', text=None, timePeriod=None, rank=None, stdDev=None, equalAverage=None",
+true,
+true,
+true
+],
+[
+[
+[
+[
+"type",
+"expression"
+],
+[
+"priority",
+"0"
+]
+],
+"<formula>A1&gt;2</formula>",
+"<border><left style=\"thin\"/><right/><top/><bottom/><diagonal/></border>"
+],
+"Rule(type='expression', dxfId=None, priority=0, stopIfTrue=None, aboveAverage=None, percent=None, bottom=None, operator=None, text=None, timePeriod=None, rank=None, stdDev=None, equalAverage=None, for",
+true,
+true,
+true
+],
+[
+[
+[
+[
+"type",
+"iconSet"
+],
+[
+"priority",
+"0"
+]
+],
+"<iconSet iconSet=\"3Arrows\" showValue=\"0\" percent=\"1\" reverse=\"1\"><cfvo type=\"percent\" val=\"0\"/><cfvo type=\"percent\" val=\"33\"/><cfvo type=\"percent\" val=\"67\"/></iconSet>",
+null
+],
+"Rule(type='iconSet', dxfId=None, priority=0, stopIfTrue=None, aboveAverage=None, percent=None, bottom=None, operator=None, text=None, timePeriod=None, rank=None, stdDev=None, equalAverage=None, formul",
+true,
+true,
+true
+],
+[
+[
+[
+[
+"type",
+"dataBar"
+],
+[
+"priority",
+"0"
+]
+],
+"<dataBar minLength=\"0\" maxLength=\"100\" showValue=\"1\"><cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"00638EC6\"/></dataBar>",
+null
+],
+"Rule(type='dataBar', dxfId=None, priority=0, stopIfTrue=None, aboveAverage=None, percent=None, bottom=None, operator=None, text=None, timePeriod=None, rank=None, stdDev=None, equalAverage=None, formul",
+true,
+true,
+true
+],
+[
+[
+[
+[
+"type",
+"top10"
+],
+[
+"rank",
+"5"
+],
+[
+"priority",
+"0"
+],
+[
+"percent",
+"1"
+],
+[
+"bottom",
+"0"
+]
+],
+"",
+null
+],
+"Rule(type='top10', dxfId=3, priority=0, stopIfTrue=None, aboveAverage=None, percent=True, bottom=False, operator=None, text=None, timePeriod=None, rank=5, stdDev=None, equalAverage=None, formula=[], c",
+true,
+true,
+false
+],
+[
+[
+[
+[
+"type",
+"cellIs"
+],
+[
+"priority",
+"0"
+],
+[
+"operator",
+"between"
+]
+],
+"<formula>1</formula><formula>$A$1</formula>",
+""
+],
+"Rule(type='cellIs', dxfId=None, priority=0, stopIfTrue=None, aboveAverage=None, percent=None, bottom=None, operator='between', text=None, timePeriod=None, rank=None, stdDev=None, equalAverage=None, fo",
+true,
+true,
+true
+],
+[
+[
+[
+[
+"type",
+"expression"
+],
+[
+"priority",
+"0"
+],
+[
+"equalAverage",
+"1"
+],
+[
+"operator",
+"containsText"
+],
+[
+"stdDev",
+"1"
+],
+[
+"timePeriod",
+"today"
+],
+[
+"text",
+"x"
+]
+],
+"<formula>A1&lt;B1&amp;&quot;x&quot;</formula>",
+null
+],
+"Rule(type='expression', dxfId=None, priority=0, stopIfTrue=None, aboveAverage=None, percent=None, bottom=None, operator='containsText', text='x', timePeriod='today', rank=None, stdDev=1, equalAverage=",
+true,
+true,
+true
+],
+[
+[
+5.0,
+"<cfvo type=\"num\" val=\"5\"/>",
+"FormatObject(type='num', val=5.0, gte=None)"
+],
+[
+"$A$1",
+"<cfvo type=\"num\" val=\"$A$1\"/>",
+"FormatObject(type='num', val='$A$1', gte=None)"
+],
+[
+"A1*2",
+"<cfvo type=\"formula\" val=\"A1*2\"/>",
+"FormatObject(type='formula', val='A1*2', gte=None)"
+],
+[
+50.0,
+"<cfvo type=\"percent\" val=\"50\"/>",
+"FormatObject(type='percent', val=50.0, gte=None)"
+],
+[
+null,
+"<cfvo type=\"min\" gte=\"0\"/>",
+"FormatObject(type='min', val=None, gte=False)"
+]
+],
+[
+[
+[
+[
+"type",
+"expression"
+],
+[
+"priority",
+"2"
+],
+[
+"stopIfTrue",
+"1"
+],
+[
+"custom",
+"z"
+],
+[
+"rank",
+"x"
+]
+],
+"<formula>A1&gt;1</formula><colorScale><cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FFFF0000\"/><color theme=\"4\" tint=\"0.5\"/></colorScale><dataBar minLength=\"x\" showValue=\"0\"><cfvo type=\"num\" val=\"abc\"/><cfvo type=\"formula\" val=\"A1\"/><color rgb=\"FF638EC6\"/></dataBar><iconSet iconSet=\"3Flags\" reverse=\"1\"><cfvo type=\"percent\" val=\"0\" gte=\"0\"/></iconSet><extLst/>",
+"<font><b/></font><fill><patternFill patternType=\"solid\"><bgColor rgb=\"FFFF0000\"/></patternFill></fill>"
+],
+true,
+2,
+null,
+true,
+[
+"A1>1"
+]
+],
+[
+[
+[
+"type",
+"expression"
+],
+[
+"priority",
+"5"
+],
+[
+"stopIfTrue",
+"1"
+],
+[
+"custom",
+"z"
+]
+],
+"<formula>A1&gt;1</formula><colorScale><cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FFFF0000\"/><color theme=\"4\" tint=\"0.5\"/></colorScale><dataBar showValue=\"0\"><cfvo type=\"num\" val=\"abc\"/><cfvo type=\"formula\" val=\"A1\"/><color rgb=\"FF638EC6\"/></dataBar><iconSet iconSet=\"3Flags\" reverse=\"1\"><cfvo type=\"percent\" val=\"0\" gte=\"0\"/></iconSet>",
+"<font><b/></font><fill><patternFill patternType=\"solid\"><bgColor rgb=\"FFFF0000\"/></patternFill></fill>"
+],
+[
+[
+[
+[
+"type",
+"dataBar"
+]
+],
+"<dataBar><cfvo type=\"min\"/></dataBar>",
+null
+],
+null
+],
+[
+3,
+true,
+false,
+[
+[
+"A1:B2",
+"<ConditionalFormatting A1:B2>",
+[
+1,
+2
+],
+"A1:B2"
+],
+[
+"C1 D2",
+"<ConditionalFormatting C1 D2>",
+[
+3
+],
+"C1 D2"
+],
+[
+"E1",
+"<ConditionalFormatting E1>",
+[
+4
+],
+"E1"
+]
+],
+[
+1,
+2
+]
+],
+[
+true,
+false,
+true,
+false,
+true,
+1
+],
+2,
+"Only instances of openpyxl.formatting.rule.Rule may be added"
+]

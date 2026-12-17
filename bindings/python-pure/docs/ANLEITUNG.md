@@ -10,7 +10,7 @@ xlframes ist reines Python. Es braucht nur `polars`, `openpyxl` und `pydantic`.
 ## Installation
 
 ```bash
-pip install xlframes-0.1.0-py3-none-any.whl
+pip install xlframes-0.2.0-py3-none-any.whl
 ```
 
 Python 3.11 oder neuer, Polars 2.x.
@@ -123,9 +123,9 @@ verschiebt xlframes die relativen Bezüge so, wie Excel es beim Ausschneiden und
 Einfügen tut. Aus `B2*C2` in Zeile 2 wird in Zeile 4 also `B4*C4`; feste Bezüge wie
 `$B$2` bleiben.
 
-**Grenze dieser Fassung:** Formeln werden nicht neu berechnet. Der Wert einer
-Formelzelle ist der, den die Datei zuletzt gespeichert hat. Excel rechnet beim Öffnen
-neu.
+Der Wert einer Formelzelle in `scan_xlsx` ist der, den die Datei zuletzt gespeichert hat.
+Neu rechnen lässt sich die Mappe mit `wb.calculate()` in der openpyxl-Fassade (siehe
+unten).
 
 ## Was mit den Formaten mitläuft
 
@@ -175,6 +175,61 @@ Eine Zeile je Zelle, mit diesen Spalten:
 
 Das ist die verlustfreie Sicht auf die Daten.
 
+## Die openpyxl-Fassade
+
+Wer openpyxl kennt, kann mit `xlframes.openpyxl` so weiterarbeiten wie bisher. Die Fassade
+hat dieselbe Oberfläche wie openpyxl und wie `xlcells.openpyxl` aus excelinator:
+
+```python
+import xlframes.openpyxl as xo
+
+wb = xo.load_workbook("plan.xlsx")  # auch read_only=, data_only=, keep_vba=
+ws = wb["Daten"]
+ws["E2"] = "=C2*D2"
+ws["E2"].font = xo.styles.Font(bold=True)
+wb.calculate()  # rechnet alle Formeln (nicht in openpyxl)
+print(ws["E2"].value, ws["E2"].internal_value)
+wb.save("plan_neu.xlsx")
+```
+
+- **Zellen, Stile, Blätter:** wie in openpyxl, einschließlich zusammengeführter Zellen,
+  Zeilen- und Spaltenformaten, Fixierung, Seitenlayout und Schutz.
+- **Objekte:** Kommentare, Hyperlinks, Datenüberprüfung, bedingte Formate, Tabellen,
+  definierte Namen, Bilder und Diagramme.
+- **Speichern:** Was die Fassade nicht kennt, bleibt beim Speichern so in der Datei, wie
+  es war (Pivot-Tabellen, Makros, Steuerelemente …).
+- **`wb.calculate()`:** rechnet die Formeln mit dem Rechenkern von xlframes. Die Antwort
+  sagt, wie viele Formelzellen es gibt, wie viele gerechnet wurden und warum der Rest nicht.
+  Zellen, die der Kern nicht rechnen kann, behalten ihren Wert, und Excel rechnet sie
+  beim Öffnen.
+- **Aussehen:** `ws.looks("A1:C10")` gibt das ganze Aussehen der Zellen wie der `Looker`.
+- **Tabellen:** `ws.to_polars("A1:F40")` gibt einen Bereich als Polars-Tabelle.
+
+## Regionen: Tabellen, Eingaben, Blöcke
+
+`wb.regions` findet, was eine Mappe enthält:
+- **Tabellen** (`table`): Spalten unter einer Überschriftenzeile, ob als Excel-Tabelle
+  angelegt oder nur so aufgebaut;
+- **Gruppen einzelner Zellen** (`cells`): Eingaben und Ergebnisse eines Modells, benannt
+  nach ihrer Beschriftung oder einem definierten Namen;
+- **Blöcke** (`block`): Raster von Werten ohne Überschrift.
+
+```python
+orders = wb.regions["Bestellungen"]
+orders.columns  # Name, Spalte, Typ, Formel je Spalte, Ausnahmezeilen
+df = orders.to_polars()
+orders.write(df.filter(pl.col("menge") > 0))  # die Tabelle wird kürzer, Formeln folgen
+wb.calculate()
+wb.regions["Bestellungen"].verify(df)  # die Zellen, die abweichen
+
+wb.evaluate({"Bestellungen": neue_daten})  # Daten einsetzen, rechnen, alle Regionen als Polars
+```
+
+Eine berechnete Spalte nennt ihre Formel auch mit Spaltennamen (`logic`, z. B.
+`[@menge]*[@preis]`). Zeilen, die anders rechnen als ihre Spalte, stehen in `exceptions`.
+Beim Schreiben behalten berechnete Spalten ihre Formel, eine Tabelle darf länger oder
+kürzer werden, und Formeln, die ganze Spalten lesen, wandern mit.
+
 ## Das ganze Aussehen einer Zelle
 
 ```python
@@ -198,28 +253,37 @@ Der `Looker` setzt die Ebenen so zusammen wie Excel, von unten nach oben:
 5. die bedingten Formate: Regeln über Bereiche, Farbskalen, Datenbalken, Symbolsätze,
    leere Zellen, Fehler und Zeiträume.
 
-Jedes Merkmal sagt, woher es kommt. Regeln mit eigener Formel kann diese Fassung noch
-nicht entscheiden; sie stehen in `look.undecided`, und was sie setzen könnten, ist als
-unsicher markiert (`certain=False`). Bei Pivot-Tabellen ist das Pivot-Format nicht
-ausgerechnet; das ist ebenfalls vermerkt.
+Jedes Merkmal sagt, woher es kommt. Regeln mit eigener Formel entscheidet der Rechenkern
+von xlframes für jede Zelle. Was er nicht rechnen kann, steht in `look.undecided`, und was
+diese Regel setzen könnte, ist als unsicher markiert (`certain=False`). Bei
+Pivot-Tabellen ist das Pivot-Format nicht ausgerechnet; das ist ebenfalls vermerkt.
 
 ## Wie xlframes geprüft ist
 
 xlframes ist der Nachbau eines Rechenkerns in Rust (excelinator) und an ihm gemessen,
-Datei für Datei. Die Prüfmenge sind 3.426 Mappen: Testmappen von Apache POI, calamine
-und rust_xlsxwriter sowie Enron- und Oracle-Mappen, die LibreOffice umgewandelt hat.
+Datei für Datei. Die Prüfmenge sind 3.426 Mappen: 1.483 Testmappen von Apache POI, calamine
+und rust_xlsxwriter (»Quellmappen«) sowie 1.943 Enron- und Oracle-Mappen, die LibreOffice
+umgewandelt hat.
 
 | Teil | Ergebnis |
 |---|---|
 | Formeln zerlegen und verschieben | 1.483.483 verschiedene Formeln, je viermal verschoben, gleich |
 | Zellen, Stile, Zeilen, Spalten, bedingte Formate, Tabellen lesen | alle 3.426 Mappen gleich |
-| Aussehen jeder Zelle | alle 3.426 Mappen gleich (ohne Zellen unter Regeln mit Formel) |
+| Aussehen jeder Zelle, mit Regeln mit Formel | alle Quellmappen gleich |
 | Getypte Tabellen | 1.481 von 1.483 gleich; die 2 übrigen lehnt der Rust-Weg selbst ab |
-| Speichern auf die Originaldatei | 1.483 Mappen: gleiche Dateiteile Zeichen für Zeichen |
+| Formeln rechnen | Quellmappen: 16.553 Formelzellen gleich; LibreOffice-Mappen: 1.783.382 gleich, keine abweichend |
+| Speichern auf die Originaldatei | alle 3.426 Mappen: gleiche Dateiteile |
+| Lesen und Schreiben der openpyxl-Fassade | 3.426 Mappen gelesen gleich; Schreiben in vier Arten von Änderungen über 2.050 Mappen gleich |
+| openpyxl-Fassade als Ganzes | Quellmappen: 1.402 gleich wie xlcells, 103 lehnen beide ab, 1 offen |
+| Regionen finden, lesen, schreiben, prüfen | Quellmappen gleich (Vergleich über die LibreOffice-Mappen läuft noch) |
 
-**Wo xlframes bewusst anders arbeitet:** Mappen, deren Blätter oder Stilliste ihren
-Namensraum mit Präfix schreiben (`x:worksheet`), schreibt der Rust-Kern ganz neu.
-xlframes behält sie und setzt nur die neuen Teile mit eigener Namensraum-Angabe ein.
+**Wo xlframes bewusst anders arbeitet:**
+- Mappen, deren Blätter oder Stilliste ihren Namensraum mit Präfix schreiben
+  (`x:worksheet`), schreibt der Rust-Kern beim Speichern mit `write_xlsx` ganz neu. xlframes
+  behält sie und setzt nur die neuen Teile mit eigener Namensraum-Angabe ein.
+- Das Zip der gespeicherten Datei wird ganz neu gepackt; der Inhalt der Teile ist gleich.
+- Fehlermeldungen sind teils anders formuliert.
+- `.xls`-Dateien (Excel 97–2003) liest xlframes nicht.
 
 Der Code selbst wird so geprüft:
 - `mypy` und `pyright` streng;
@@ -228,20 +292,21 @@ Der Code selbst wird so geprüft:
 - Importgrenzen sind festgelegt;
 - 100 % Zweigabdeckung.
 
-## Stand dieser Fassung (0.1.0)
+## Stand dieser Fassung (0.2.0)
 
 **Enthalten:**
 - Lesen von `.xlsx` (Werte, Formeln, Formate, Themen, Tabellen, bedingte Formate)
-- das Aussehen jeder Zelle
+- das Aussehen jeder Zelle, auch unter Regeln mit Formel
 - die lazy Polars-API mit Formaten und Formeln
+- Formeln neu berechnen (`wb.calculate()`), mit denselben Funktionen wie der Rechenkern von excelinator
+- die openpyxl-Fassade `xlframes.openpyxl`
+- Regionen: Tabellen, Eingaben und Blöcke finden, als Polars lesen, schreiben, prüfen
 - Speichern auf die Originaldatei und in neue Mappen
 - die lange Zelltabelle
 
-**Noch nicht enthalten:**
-- Formeln neu berechnen
-- Regeln mit Formel in bedingten Formaten entscheiden
-- die openpyxl-ähnliche Fassade
-- der Speicher aus Parquet mit Notizen
+**Noch nicht enthalten** (in der Fassade melden diese Aufrufe `NotImplementedError`):
+- der Speicher aus Parquet mit Notizen (`wb.to_store`, `xo.open_store`, `xo.recalculate`)
+- die Mappe als Polars-Programm (`wb.to_polars_code`) und als Python-Projekt
 - `.xls`-Dateien
 
-Diese Teile folgen in den nächsten Fassungen.
+Diese Teile folgen in der nächsten Fassung.

@@ -40,9 +40,23 @@ from ._tree import (
     walk,
 )
 
+
+def translate_formula(formula: str, rows: int, cols: int) -> str | None:
+    """A formula (without '=') moved by `rows` and `cols`: its relative references move along.
+
+    As the Rust extension's `_xlcells.translate_formula`: `None` for text that is no formula; a
+    reference that would leave the sheet becomes `#REF!`.
+    """
+    try:
+        expr = parse(formula)
+    except FormulaError:
+        return None
+    return to_text(shifted(expr, rows, cols))
+
+
 __all__ = [
     "ERRORS", "MAX_COL", "MAX_ROW", "Apply", "Array", "Binary", "BinaryOp", "Bool", "Call", "CellRef", "Error",
     "Expr", "FormulaError", "Missing", "Name", "Number", "Paren", "Postfix", "Ref", "RefKind", "Spaced", "Str",
     "Structured", "Unary", "col_name", "functions", "map_cells", "map_refs", "parse", "parse_cell_ref", "rebuilt",
-    "relative_form", "shift_ref", "shifted", "to_r1c1", "to_text", "unspaced", "walk",
+    "relative_form", "shift_ref", "shifted", "to_r1c1", "to_text", "translate_formula", "unspaced", "walk",
 ]  # fmt: skip

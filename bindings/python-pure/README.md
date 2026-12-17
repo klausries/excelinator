@@ -21,9 +21,15 @@ df.select(xf.col("preis").look.fill_color)  # "DDEBF7" – Themenfarbe aufgelös
 df.select(xf.col("preis").look.source("fill_color"))  # "theme 4 tint 0.7999…"
 df.select(xf.col("summe").formula)  # "B2*C2"
 df.write_xlsx("plan.xlsx")  # zurück in die Mappe
+
+import xlframes.openpyxl as xo  # dieselbe Oberfläche wie openpyxl
+
+wb = xo.load_workbook("plan.xlsx")
+wb.calculate()  # rechnet die Formeln, ohne Excel
+wb.regions["Daten"].to_polars()  # die Tabelle als Polars
 ```
 
-Installation: `pip install xlframes-0.1.0-py3-none-any.whl`. Abhängigkeiten sind nur
+Installation: `pip install xlframes-0.2.0-py3-none-any.whl`. Abhängigkeiten sind nur
 `polars`, `openpyxl` und `pydantic`; es gibt keinen nativen Code außer dem von Polars.
 
 Die ausführliche Anleitung steht in `docs/ANLEITUNG.md` (im Quellpaket und im

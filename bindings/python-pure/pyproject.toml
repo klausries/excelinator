@@ -8,7 +8,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "xlframes"
-version = "0.1.0"
+version = "0.2.0"
 description = "Excel workbooks as lazy Polars frames that keep their formats, in pure Python"
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
@@ -86,6 +86,13 @@ notice-rgx = "SPDX-License-Identifier: MIT OR Apache-2\\.0"
 # The writer of the compatibility layer has the methods of the Rust extension `_xlcells.Writer`,
 # positional flags included, so that the openpyxl facade of xlcells can call it unchanged.
 "python/xlframes/xlsx/compat.py" = ["FBT001", "FBT002", "PLR0913", "PLR0917"]
+# The openpyxl facade copies openpyxl's interface: its camelCase names (N802/N803/N815/N816),
+# its positional flags and long signatures (FBT001/FBT002/PLR0913/PLR0917), its arguments named
+# like builtins (`type`, `id`, `range`) and `open` (A001/A002); its classes share their private
+# state with each other as the facade of xlcells does (SLF001).
+"python/xlframes/openpyxl/**" = ["N802", "N803", "N815", "N816", "FBT001", "FBT002", "PLR0913", "PLR0917", "A001", "A002", "SLF001"]
+# Tests of the facade look at its private state and call its positional flags as openpyxl's users do.
+"tests/test_openpyxl_*.py" = ["SLF001", "FBT003", "N802", "N803", "N815", "N816"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -120,7 +127,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "openpyxl stays in the xlsx layer"
 type = "forbidden"
-source_modules = ["xlframes.formula", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.model"]
+source_modules = ["xlframes.openpyxl", "xlframes.regions", "xlframes.formula", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.model"]
 forbidden_modules = ["openpyxl"]
 
 [[tool.importlinter.contracts]]
@@ -132,7 +139,7 @@ forbidden_modules = ["xlcells", "xlcells_engine", "xlcells_engine_bundled"]
 [[tool.importlinter.contracts]]
 name = "layers"
 type = "layers"
-layers = ["xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.xlsx", "xlframes.formula", "xlframes.model"]
+layers = ["xlframes.openpyxl", "xlframes.regions", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.xlsx", "xlframes.formula", "xlframes.model"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
