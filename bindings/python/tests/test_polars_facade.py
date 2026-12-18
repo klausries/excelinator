@@ -1,6 +1,7 @@
 """xlcells.polars: round trips, and agreement with Polars' own readers."""
 import datetime
 import io
+import warnings
 
 import polars as pl
 import pytest
@@ -72,8 +73,23 @@ def test_polars_own_readers_see_the_same_table(df):
 @given(frames())
 def test_we_read_what_polars_writes(df):
     buf = io.BytesIO()
-    df.write_excel(buf)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        df.write_excel(buf)
+    if len({n.lower() for n in df.columns}) < df.width:
+        # Excel table headers ignore case; xlsxwriter refuses "F" next to "f" and Polars
+        # then writes an empty sheet (its own readers say "empty Excel sheet").
+        assert xp.read_excel(buf.getvalue()).shape == (0, 0)
+        return
     assert_frame_equal(xp.read_excel(buf.getvalue()), df)
+
+
+def test_polars_writes_nothing_for_names_that_differ_only_in_case():
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        pl.DataFrame({"F": [1, 2], "f": [3, 4]}).write_excel(buf)
+    assert xp.read_excel(buf.getvalue()).shape == (0, 0)
 
 
 def test_read_cells_is_the_long_table():
