@@ -427,7 +427,7 @@ class Workbook:
     def close(self) -> None:
         """Nothing to close: the file was read whole."""
 
-    # --- regions, stores, programs (not in openpyxl; stores and programs: xlframes stage 6)
+    # --- regions, stores, programs (not in openpyxl)
     @property
     def regions(self) -> _regions.Regions:
         """What the workbook holds, for moving it elsewhere (not in openpyxl).
@@ -439,7 +439,7 @@ class Workbook:
     def _regions_of(self, sheet: Worksheet) -> _regions.Regions:
         return _regions.regions_of(self, sheet)
 
-    def to_store(self, path: str | os.PathLike[str]) -> object:
+    def to_store(self, path: str | os.PathLike[str]) -> _store.Store:
         """Make a store of the workbook in the directory `path` (not in openpyxl)."""
         return _store.to_store(self, path)
 
@@ -447,7 +447,7 @@ class Workbook:
         """The workbook's regions as Polars DataFrames after calculating (not in openpyxl)."""
         return _regions.evaluate(self, frames)
 
-    def to_polars_code(self, path: str = "workbook.xlsx", accuracy: str = "auto") -> object:
+    def to_polars_code(self, path: str = "workbook.xlsx", accuracy: str = "auto") -> _regions.PolarsCode:
         """The workbook as a Polars program in Python (not in openpyxl)."""
         return _regions.polars_code(self, path, accuracy)
 

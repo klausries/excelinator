@@ -98,7 +98,14 @@ def rust_display(n: float) -> str:
         return "NaN"
     if math.isinf(n):
         return "inf" if n > 0 else "-inf"
-    text = format(Decimal(repr(n)), "f")
+    shortest = Decimal(repr(n))
+    # Of two shortest spellings exactly as far from the number, Python takes the even last
+    # digit, Rust the one further from zero (`0.5 + 2**-17` is `0.5000076293945313` in Rust).
+    step = Decimal(1).scaleb(shortest.as_tuple().exponent)  # type: ignore[arg-type]
+    up = shortest.copy_abs() + step
+    if (Decimal(n).copy_abs() - shortest.copy_abs()) * 2 == step and float(up) == abs(n):
+        shortest = up.copy_sign(shortest)
+    text = format(shortest, "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text

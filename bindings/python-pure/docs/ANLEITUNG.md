@@ -10,7 +10,7 @@ xlframes ist reines Python. Es braucht nur `polars`, `openpyxl` und `pydantic`.
 ## Installation
 
 ```bash
-pip install xlframes-0.2.0-py3-none-any.whl
+pip install xlframes-0.3.0-py3-none-any.whl
 ```
 
 Python 3.11 oder neuer, Polars 2.x.
@@ -230,6 +230,60 @@ Eine berechnete Spalte nennt ihre Formel auch mit Spaltennamen (`logic`, z. B.
 Beim Schreiben behalten berechnete Spalten ihre Formel, eine Tabelle darf länger oder
 kürzer werden, und Formeln, die ganze Spalten lesen, wandern mit.
 
+## Der Speicher: Daten als Parquet, die Formeln reisen mit
+
+`wb.to_store(ordner)` legt die Mappe als Speicher ab:
+- `data/<Region>.parquet`: jede Region als Parquet-Datei;
+- `model.json`: Regionen, Spalten, Typen und Formeln;
+- `workbook.xlsx`: die Mappe als Form, in die die Daten zurückgehen.
+
+Jede Parquet-Datei trägt in ihren Metadaten eine Notiz (Schlüssel `xlcells`). Sie sagt,
+welche Spalten berechnet sind und wie. Ein Speicher von xlframes öffnet sich mit xlcells
+und umgekehrt.
+
+```python
+store = wb.to_store("plan_speicher")  # oder xo.open_store("plan_speicher")
+df = store.read("Bestellungen")  # Polars
+store.write("Bestellungen", df.filter(pl.col("menge") > 0))
+store.set_values("Modell", {"Steuersatz": 0.07})
+store.run()  # Daten in die Mappe, alles rechnen, alles neu schreiben
+store.recalculate()  # nur aus den Parquet-Dateien und ihren Notizen, ohne Mappe
+store.patch("Bestellungen", set=[{"row": 0, "column": "menge", "value": 5}])
+store.undo()  # die letzte Änderung zurück
+store.journal()  # was wann geschah
+wb2 = store.workbook()  # die Mappe mit den neuen Daten
+```
+
+- **Ohne Mappe weiter:** Nach `store.detach()` sind die Parquet-Dateien das Dokument.
+  Dann gibt es:
+  - Formeln mit Spaltennamen: `store.set_formula("Bestellungen", "netto", "menge*preis")`;
+  - Polars-Ausdrücke als Formel: `'pl.col("umsatz").rolling_mean(3)'`;
+  - neue Tabellen und Spalten, Spaltentypen, Zahlenformate, Schlüssel und Beziehungen,
+    Kennzahlen;
+  - Auswertungen aus anderen Tabellen (`store.derive`);
+  - Umbauten (`store.reshape`: unnest, explode, pivot …).
+- **Neue Daten einspielen:** `store.refresh("naechster_monat.xlsx", how="upsert", key="nr")`.
+- **Zurück zu Excel:** `store.to_excel("tabellen.xlsx")` schreibt die Tabellen als eigene
+  Mappe mit Formeln, wo Excel sie haben kann.
+- **Dateien außerhalb eines Speichers:** `xo.recalculate([...])` rechnet Parquet-Dateien
+  neu, solange sie ihre Notiz tragen. `xo.read_note(pfad)` liest die Notiz.
+
+## Die Mappe als Polars-Programm und als Python-Projekt
+
+```python
+code = wb.to_polars_code("plan.xlsx")  # Quelltext; code.summary() sagt je Spalte, wie
+store.to_port("plan_projekt")  # ein ganzes Projekt: Daten, Programm, run.py, check.py, Tests
+```
+
+`to_polars_code` schreibt jede berechnete Spalte und Zelle als Polars:
+- `polars`: lesbar, mit Polars' eigenen Operationen;
+- `plan`: die Übersetzung des Rechenkerns, ausgeschrieben;
+- `engine`: der Wert wird beim Rechenkern erfragt.
+
+Mit `accuracy="auto"` (Vorgabe) wird jede lesbare Form gegen die Mappe geprüft und, wo sie
+abweicht, dem Rechenkern überlassen. Das erzeugte Programm lädt die Mappe mit
+`xlframes.openpyxl`.
+
 ## Das ganze Aussehen einer Zelle
 
 ```python
@@ -275,7 +329,14 @@ umgewandelt hat.
 | Speichern auf die Originaldatei | alle 3.426 Mappen: gleiche Dateiteile |
 | Lesen und Schreiben der openpyxl-Fassade | 3.426 Mappen gelesen gleich; Schreiben in vier Arten von Änderungen über 2.050 Mappen gleich |
 | openpyxl-Fassade als Ganzes | Quellmappen: 1.402 gleich wie xlcells, 103 lehnen beide ab, 1 offen |
-| Regionen finden, lesen, schreiben, prüfen | Quellmappen gleich (Vergleich über die LibreOffice-Mappen läuft noch) |
+| Regionen finden, lesen, schreiben, prüfen | Quellmappen gleich; LibreOffice-Mappen: 1.931 gleich, 2 mit einem Fehler im Rust-Kern (unten), 10 nicht verglichen (über 15 Minuten) |
+| Notizen der Parquet-Dateien, Neuberechnung ohne Mappe | Quellmappen: alle gleich, 2 lehnt der Rust-Weg selbst ab; LibreOffice-Mappen: rund 1.900 verglichen, keine Abweichung durch xlframes |
+| Speicher: anlegen, schreiben, ändern, rechnen, zurücknehmen, umbenennen, auffrischen | je rund 20 Schritte: Testmappen gleich; Stichprobe aus Quell- und LibreOffice-Mappen ohne Abweichung des Speichers (Lauf nicht vollständig) |
+| Tabellen ohne Mappe (Formeln mit Namen, Kennzahlen, Beziehungen, Umbau) | 3.632 Schritte über Szenarien und Mappen: gleich bis auf dieselben 8 Fehlermeldungen in anderer Schreibweise |
+| Polars als Speicher-Backend (Parquet, Typen, Ausdrücke, Umbau) | 482 Fälle, 12 bekannte Unterschiede zwischen den Polars-Fassungen |
+| Mappe als Polars-Programm | Quellmappen: 1.455 gleich (20.068 Spalten und Zellen), 28 lehnt der Rust-Weg selbst ab |
+| `to_excel` und Python-Projekt | Quellmappen: 949 und 1.453 gleich; den Rest lehnt der Rust-Weg selbst ab |
+| Tests der Speicher-Fassade von xlcells | 47 von 47 bestehen gegen xlframes |
 
 **Wo xlframes bewusst anders arbeitet:**
 - Mappen, deren Blätter oder Stilliste ihren Namensraum mit Präfix schreiben
@@ -284,6 +345,10 @@ umgewandelt hat.
 - Das Zip der gespeicherten Datei wird ganz neu gepackt; der Inhalt der Teile ist gleich.
 - Fehlermeldungen sind teils anders formuliert.
 - `.xls`-Dateien (Excel 97–2003) liest xlframes nicht.
+- Ein Programm aus `to_polars_code` lädt die Mappe mit `xlframes.openpyxl`, nicht mit `xlcells`.
+- Tabellennamen mit vielen Buchstaben vor der Zahl (`Customers2`) hält der Rust-Kern
+  fälschlich für Zellbezüge, weil seine Spaltenzahl überläuft. xlframes schreibt für sie
+  Bezüge wie `Customers2[Spalte]`.
 
 Der Code selbst wird so geprüft:
 - `mypy` und `pyright` streng;
@@ -292,7 +357,7 @@ Der Code selbst wird so geprüft:
 - Importgrenzen sind festgelegt;
 - 100 % Zweigabdeckung.
 
-## Stand dieser Fassung (0.2.0)
+## Stand dieser Fassung (0.3.0)
 
 **Enthalten:**
 - Lesen von `.xlsx` (Werte, Formeln, Formate, Themen, Tabellen, bedingte Formate)
@@ -301,12 +366,9 @@ Der Code selbst wird so geprüft:
 - Formeln neu berechnen (`wb.calculate()`), mit denselben Funktionen wie der Rechenkern von excelinator
 - die openpyxl-Fassade `xlframes.openpyxl`
 - Regionen: Tabellen, Eingaben und Blöcke finden, als Polars lesen, schreiben, prüfen
+- der Speicher aus Parquet mit Notizen, auch ohne Mappe weiterzuführen
+- die Mappe als Polars-Programm und als Python-Projekt
 - Speichern auf die Originaldatei und in neue Mappen
 - die lange Zelltabelle
 
-**Noch nicht enthalten** (in der Fassade melden diese Aufrufe `NotImplementedError`):
-- der Speicher aus Parquet mit Notizen (`wb.to_store`, `xo.open_store`, `xo.recalculate`)
-- die Mappe als Polars-Programm (`wb.to_polars_code`) und als Python-Projekt
-- `.xls`-Dateien
-
-Diese Teile folgen in der nächsten Fassung.
+**Nicht enthalten:** `.xls`-Dateien (Excel 97–2003).

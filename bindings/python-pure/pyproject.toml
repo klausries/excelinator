@@ -8,7 +8,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "xlframes"
-version = "0.2.0"
+version = "0.3.0"
 description = "Excel workbooks as lazy Polars frames that keep their formats, in pure Python"
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
@@ -127,7 +127,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "openpyxl stays in the xlsx layer"
 type = "forbidden"
-source_modules = ["xlframes.openpyxl", "xlframes.regions", "xlframes.formula", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.model"]
+source_modules = ["xlframes.openpyxl", "xlframes.store", "xlframes.regions", "xlframes.formula", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.model"]
 forbidden_modules = ["openpyxl"]
 
 [[tool.importlinter.contracts]]
@@ -139,7 +139,7 @@ forbidden_modules = ["xlcells", "xlcells_engine", "xlcells_engine_bundled"]
 [[tool.importlinter.contracts]]
 name = "layers"
 type = "layers"
-layers = ["xlframes.openpyxl", "xlframes.regions", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.xlsx", "xlframes.formula", "xlframes.model"]
+layers = ["xlframes.openpyxl", "xlframes.store", "xlframes.regions", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.xlsx", "xlframes.formula", "xlframes.model"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

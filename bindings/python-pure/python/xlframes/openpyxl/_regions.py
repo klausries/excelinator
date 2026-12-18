@@ -13,8 +13,8 @@ where a dataframe differs from the workbook::
     wb.calculate()
     wb.regions["Orders"].verify(df)                # the cells that differ
 
-Finding, typing, writing and comparing happen in `xlframes.regions`. `wb.to_polars_code`
-comes with stage 6 of xlframes and raises `NotImplementedError` until then.
+Finding, typing, writing and comparing happen in `xlframes.regions`; `wb.to_polars_code` writes
+the workbook as a Polars program (`xlframes.store`).
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ from xlframes.openpyxl import _backend
 from xlframes.openpyxl.utils import get_column_letter
 from xlframes.regions import ColumnTuple, RegionDict
 
-__all__ = ["Column", "Evaluation", "NamedCell", "Region", "Regions", "RowException", "evaluate", "polars_code",
-           "regions_of"]  # fmt: skip
+__all__ = ["Column", "Evaluation", "NamedCell", "PolarsCode", "Region", "Regions", "RowException", "evaluate",
+           "polars_code", "regions_of"]  # fmt: skip
 
 
 @runtime_checkable
@@ -255,6 +255,88 @@ def evaluate(workbook: Writable, frames: dict[str, pl.DataFrame] | None = None) 
     return out
 
 
-def polars_code(workbook: Writable, path: str = "workbook.xlsx", accuracy: str = "auto") -> object:
-    """The workbook as a Polars program in Python (xlframes stage 6)."""
-    return _backend.Book(workbook.to_bytes()).polars_program(path, accuracy == "exact", [])
+class PolarsCode(str):  # noqa: SLOT000 - a str with its items, as in xlcells
+    """The source of a Polars program for a workbook.
+
+    ``items`` tells for every calculated column and cell how it is written: (region, name,
+    formula, how, reason) with ``how`` being ``polars`` (Polars' own operations), ``plan`` (the
+    formula engine's translation, written out as Polars code) or ``engine`` (its values are asked for).
+    """
+
+    def __init__(self, _source: str) -> None:
+        """The source; `items` are set by `polars_code`."""
+        self.items: list[tuple[str, str, str, str, str | None]] = []
+
+    def summary(self) -> str:
+        """A line for every item: region[name] =formula: how (reason)."""
+        return "\n".join(
+            f"{r}[{n}] ={f}: {how}{'' if why is None else ' (' + why + ')'}" for r, n, f, how, why in self.items
+        )
+
+
+def _source(text: str) -> str:
+    # The program of xlframes loads the workbook with xlframes; the Rust engine writes xlcells.
+    return text.replace("import xlcells.openpyxl as xo", "import xlframes.openpyxl as xo", 1).replace(
+        "(written by xlcells)", "(written by xlframes)", 1
+    )
+
+
+def _code(source: str, items: Iterable[tuple[str, str, str, str, str | None]]) -> PolarsCode:
+    code = PolarsCode(_source(source))
+    code.items = list(items)
+    return code
+
+
+def polars_code(workbook: Writable, path: str = "workbook.xlsx", accuracy: str = "auto") -> PolarsCode:
+    """The workbook as a Polars program in Python (`wb.to_polars_code`).
+
+    `accuracy`: ``auto`` (Polars where it gives the workbook's values, else the engine's
+    translation or values), ``plain`` (Polars wherever a translation exists) or ``exact`` (the
+    engine's translation or values for everything).
+    """
+    if accuracy not in {"auto", "plain", "exact"}:
+        msg = (
+            "accuracy is 'auto' (Polars where it reproduces the workbook, else the engine's translation or values), "
+            "'plain' (Polars wherever a translation exists) or 'exact' (the engine's translation or values for "
+            f"everything), not {accuracy!r}"
+        )
+        raise ValueError(msg)
+    book = _backend.Book(workbook.to_bytes())
+    if accuracy != "auto":
+        source, items, _check_line, _exact = book.polars_program(path, accuracy == "exact", [])
+        return _code(source, [i[:5] for i in items])
+    # Auto: the plain program is run item by item. An item whose statements fail, or whose value
+    # is not the workbook's, takes the engine's value on the spot (so that what reads it goes on
+    # from the right value) and is left to the engine in the program.
+    source, items, check_line, exact_statement = book.polars_program(path, exact=False, engine=[])
+    lines = ["" if line.startswith("wb = xo.load_workbook(") else line for line in _source(source).splitlines()]
+    scope: dict[str, object] = {"wb": workbook, "print": lambda *_a, **_k: None}  # pyright: ignore[reportUnknownLambdaType]
+    engine: list[tuple[str, str]] = []
+    reasons: dict[tuple[str, str], str] = {}
+    starts = [item[5] for item in items] + [check_line]
+    try:
+        exec(compile("\n".join(lines[: starts[0] - 1]), "<xlframes polars code>", "exec"), scope)  # noqa: S102 - the program written above
+    except Exception:  # noqa: BLE001 - the data cannot be loaded as the program wants it: everything exact
+        return polars_code(workbook, path, "exact")
+    for k, (region, name, _formula, how, _why, line, fallback, check) in enumerate(items):
+        block = "\n".join(lines[line - 1 : starts[k + 1] - 1])
+        if how in {"polars", "plan"}:
+            form = "Polars form" if how == "polars" else "translation"
+            why = f"its {form} does not give the workbook's value"
+            try:
+                exec(compile(block, "<xlframes polars code>", "exec"), scope)  # noqa: S102 - the program written above
+                value: object = eval(check, scope)  # noqa: S307 - an expression of the program written above
+                right = isinstance(value, pl.DataFrame) and book.verify(region, value).shape[0] == 0
+            except Exception as error:  # noqa: BLE001 - any failure of the item leaves it to the engine
+                right = False
+                why = f"its {form} fails: {type(error).__name__}: {(str(error).splitlines() or [''])[0][:80]}"
+            if right:
+                continue
+            engine.append((region, name))
+            reasons[region, name] = why
+        if "exact" not in scope:
+            exec(exact_statement, scope)  # noqa: S102 - the program written above
+        exec(fallback, scope)  # noqa: S102 - the program written above
+    source, items, _check_line, _exact = book.polars_program(path, exact=False, engine=engine)
+    return _code(source, [(r, n, f, how, reasons.get((r, n), why) if how == "engine" else why)
+                          for r, n, f, how, why, *_rest in items])  # fmt: skip

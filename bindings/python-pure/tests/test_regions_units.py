@@ -16,6 +16,7 @@ from polars.testing import assert_frame_equal
 from xlframes.formula._refs import col_name
 from xlframes.frame._typed import Area
 from xlframes.model._sheet import Anchor, DefinedName, Drawing, RowInfo
+from xlframes.model._style import rust_display
 from xlframes.regions import (
     Known,
     Member,
@@ -410,6 +411,19 @@ def test_differences_are_listed_by_cell() -> None:
     diff = verify(book, table, other)
     assert diff["cell"].to_list() == ["Sales!A3", "Sales!D4"]
     assert diff["expected"].to_list() == ["item1", "7.5"]
+
+
+def test_differences_spell_numbers_as_rust_does() -> None:
+    # Of two shortest spellings equally near, Rust takes the one further from zero, Python's
+    # `repr` the even one (`0.5000076293945312`); a corpus file differed so.
+    book = apply_sample()
+    table = regions(book)[0]
+    tie = 0.5 + 2**-17
+    diff = verify(book, table, pl.DataFrame({"amount": [2.5, -tie, tie]}))
+    assert diff["actual"].to_list() == ["-0.5000076293945313", "0.5000076293945313"]
+    assert [rust_display(x) for x in (2**-18, 0.1 + 0.2, 9007199254740993.0)] == [
+        "0.000003814697265625", "0.30000000000000004", "9007199254740992"
+    ]  # fmt: skip
 
 
 def test_several_regions_are_written_in_one_pass() -> None:

@@ -16,10 +16,8 @@ tests_rust/facade_tests_vs_xlcells.py`), where xlcells is not installed, a bare 
 package stands in, every annotation of xlframes is checked at run time with beartype, and the
 tests of `xlcells.polars` and `xlcells.pyexcelerator` are left out.
 
-What xlframes does not do (yet) is listed below in `EXCLUDED`, each with its reason; those
-tests are marked, not dropped: one waiting for stage 6 is an expected failure that has to raise
-`NotImplementedError` (so a test that starts to pass, or fails for another reason, shows up),
-the others are skipped with their reason. pytest's summary (`-rxs`) lists them all.
+What xlframes does not do is listed below in `EXCLUDED`, each with its reason; those tests are
+skipped with their reason, not dropped. pytest's summary (`-rxs`) lists them all.
 """
 
 import importlib
@@ -61,18 +59,14 @@ TESTS = ROOT / "bindings" / "python" / "tests"
 DEFAULT = [
     *sorted(str(p) for p in TESTS.glob("test_openpyxl_*.py")),
     str(TESTS / "test_property.py"),
+    str(TESTS / "test_port.py"),
 ]
 
-STAGE_6 = "stage 6 of xlframes (not built yet): "
 XLS = ".xls input: the pure Python reader reads only .xlsx/.xlsm (Excel 97-2003 files need the Rust reader)"
 # Tests left out, by file (`file.py`) or test (`file.py::name`, all its parameters), with the reason.
 EXCLUDED: dict[str, str] = {
     "test_openpyxl_calculate_and_xls.py::test_xls_values_match_xlrd": XLS,
     "test_openpyxl_calculate_and_xls.py::test_xls_formulas_survive_saving_as_xlsx": XLS,
-    "test_openpyxl_notes.py": STAGE_6 + "stores (Parquet files with notes) and regions",
-    "test_openpyxl_polars_code.py": STAGE_6 + "Workbook.polars_program, the workbook as Polars code",
-    "test_openpyxl_store.py": STAGE_6 + "stores and regions",
-    "test_openpyxl_tables.py": STAGE_6 + "stores (tables, versions, journal, relations)",
 }
 # What only the root environment has: the pure one holds Polars, openpyxl and pydantic, no more.
 MISSING = {name: importlib.util.find_spec(name) is None for name in ("lxml", "xlsxwriter", "PIL", "pyarrow")}
@@ -98,17 +92,14 @@ class Exclusions:
         self.left_out = left_out
 
     def pytest_collection_modifyitems(self, items: list[pytest.Item]) -> None:
-        """Mark the tests `EXCLUDED` names: stage 6 as expected failures, the rest as skipped."""
+        """Skip the tests `EXCLUDED` names."""
         for item in items:
             file = pathlib.Path(str(item.fspath)).name
             name = getattr(item, "originalname", item.name)
             reason = EXCLUDED.get(f"{file}::{name}", EXCLUDED.get(file))
             if reason is None:
                 continue
-            if reason.startswith(STAGE_6):
-                item.add_marker(pytest.mark.xfail(raises=NotImplementedError, strict=True, reason=reason))
-            else:
-                item.add_marker(pytest.mark.skip(reason=reason))
+            item.add_marker(pytest.mark.skip(reason=reason))
 
     def pytest_terminal_summary(self, terminalreporter: object) -> None:
         """Say which files were not collected, and why."""

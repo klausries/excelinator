@@ -11,6 +11,6 @@ df.write_xlsx("plan.xlsx")                         # back into the workbook; the
 
 from xlframes.frame import XlExpr, XlFrame, XlLazyFrame, col, from_polars, read_cells, read_excel, scan_xlsx
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = ["XlExpr", "XlFrame", "XlLazyFrame", "__version__", "col", "from_polars", "read_cells", "read_excel",
            "scan_xlsx"]  # fmt: skip

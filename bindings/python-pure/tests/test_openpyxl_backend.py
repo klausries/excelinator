@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import sys
 import types
-from collections.abc import Callable
 
 import polars as pl
 import pytest
@@ -93,42 +92,6 @@ def test_book() -> None:
     assert b.calculate() == (3, 2, [("function CUBEVALUE", 1)])
     again = _backend.Book(b.to_bytes())
     assert again.frame(0).to_dict(as_series=False)["y"] == [3, 8, 10, 0]
-
-
-def test_stage6() -> None:
-    b = _backend.Book(book())
-    frame = pl.DataFrame({"a": [1]})
-    calls: list[Callable[[], object]] = [
-        lambda: b.polars_program("w.xlsx"),
-        lambda: _backend.store_version("d"),
-        lambda: _backend.store_create("d", b"x"),
-        lambda: _backend.store_run("d", None),
-        lambda: _backend.store_read("d", "T"),
-        lambda: _backend.store_read_wide("d", "T"),
-        lambda: _backend.store_write("d", "T", frame, 1),
-        lambda: _backend.store_add_sheet("d", "A", "B", None),
-        lambda: _backend.store_define_table("d", "S", "A1:B2", "T", True, None),
-        lambda: _backend.store_patch("d", "T", "{}", None),
-        lambda: _backend.store_tables("d"),
-        lambda: _backend.store_to_excel("d", None),
-        lambda: _backend.store_rename_region("d", "T", "U", None),
-        lambda: _backend.store_undo("d", None),
-        lambda: _backend.store_refresh("d", "f", "replace", [], False, True, None),
-        lambda: _backend.store_journal("d", 5),
-        lambda: _backend.store_versions("d"),
-        lambda: _backend.store_mark("d", "v1"),
-        lambda: _backend.store_restore("d", "v1", None),
-        lambda: _backend.store_set_cells("d", "[]", None),
-        lambda: _backend.store_set_logic("d", "T", "c", None, None),
-        lambda: _backend.store_recalculate("d", None),
-        lambda: _backend.store_change("d", "op", "{}", None),
-        lambda: _backend.store_port("d", "p", False, False, True),
-        lambda: _backend.recalculate_files(["a.parquet"]),
-        lambda: _backend.read_note("a.parquet"),
-    ]
-    for call in calls:
-        with pytest.raises(NotImplementedError, match=r"\(xlframes stage 6\)$"):
-            call()
 
 
 class FakeBook:

@@ -11,7 +11,6 @@ from __future__ import annotations
 import datetime as dt
 import io
 import pathlib
-from collections.abc import Callable
 
 import pytest
 
@@ -284,21 +283,6 @@ def test_reload_keeps_objects() -> None:
     assert at(kept, "A1").value == 2
     assert at(kept, "A1").parent is kept
     assert loaded["More"].parent is loaded
-
-
-def test_stage6_entry_points(tmp_path: pathlib.Path) -> None:
-    wb = xo.Workbook()
-    calls: list[Callable[[], object]] = [
-        lambda: wb.to_store(tmp_path),
-        wb.to_polars_code,
-        lambda: xo.open_store(str(tmp_path)),
-        lambda: xo.read_note(str(tmp_path / "x.parquet")),
-        lambda: xo.recalculate([str(tmp_path / "x.parquet")]),
-    ]
-    for call in calls:
-        with pytest.raises(NotImplementedError, match="stage 6"):
-            call()
-    assert xo.NOTE_KEY == "xlcells"
 
 
 def test_views_written() -> None:

@@ -27,9 +27,12 @@ import xlframes.openpyxl as xo  # dieselbe Oberfläche wie openpyxl
 wb = xo.load_workbook("plan.xlsx")
 wb.calculate()  # rechnet die Formeln, ohne Excel
 wb.regions["Daten"].to_polars()  # die Tabelle als Polars
+store = wb.to_store("plan_speicher")  # Parquet-Dateien, die ihre Formeln mittragen
+store.recalculate()  # rechnet ohne Mappe
+print(wb.to_polars_code("plan.xlsx"))  # die Mappe als Polars-Programm
 ```
 
-Installation: `pip install xlframes-0.2.0-py3-none-any.whl`. Abhängigkeiten sind nur
+Installation: `pip install xlframes-0.3.0-py3-none-any.whl`. Abhängigkeiten sind nur
 `polars`, `openpyxl` und `pydantic`; es gibt keinen nativen Code außer dem von Polars.
 
 Die ausführliche Anleitung steht in `docs/ANLEITUNG.md` (im Quellpaket und im

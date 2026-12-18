@@ -47,6 +47,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 KNOWN: dict[str, str] = {
     "optimize06.xlsx": "the Rust binding hands frames over Arrow, which refuses a NUL in a column name",
     "shared_strings01.xlsx": "the Rust binding hands frames over Arrow, which refuses a NUL in a column name",
+    # A bug of Rust, not of xlframes: `xl_formula::refs::col_of` adds the letters of a column up in
+    # a u32 without a check, so a table name of many letters ("Customers2", "Gatherco0001") wraps
+    # to a cell reference and its table is not written as structured references.
+    "native_001%2F3.445385.JUGE0W31544XE42445HXDO25OHKYXFFUB.1.xls.xlsx": "Rust's col_of wraps 'Gatherco0001'",
+    "ConditionalFormattingSamples.xls.xlsx": "Rust's col_of wraps 'Customers2' to a cell",
 }
 
 

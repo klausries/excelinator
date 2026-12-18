@@ -19,8 +19,8 @@ Sheets can be added, removed, renamed and reordered; the others keep their conte
 
 Not in openpyxl: `wb.calculate()` (the formula engine of xlframes), `cell.look`,
 `ws.looks(...)` and `wb.looker()` (formats resolved as Excel shows them), `ws.to_polars()`.
-Regions, stores and Polars programs (`wb.regions`, `wb.to_store`, `open_store`, ...) come
-with stage 6 of xlframes and raise `NotImplementedError` until then.
+Also regions, stores and Polars programs (`wb.regions`, `wb.to_store`, `open_store`,
+`wb.to_polars_code`, `Store.to_port`, `recalculate`), worked out by `xlframes.store`.
 
 This is a re-creation of the interface and shares no code with openpyxl.
 """
@@ -104,16 +104,16 @@ NOTE_KEY = "xlcells"
 open = load_workbook
 
 
-def recalculate(paths: list[str]) -> object:
-    """Calculate Parquet files again from the notes they carry (not in openpyxl; xlframes stage 6)."""
+def recalculate(paths: list[str]) -> dict[str, list[tuple[str, ...]]]:
+    """Calculate Parquet files again from the notes they carry (not in openpyxl)."""
     return _recalculate(paths)
 
 
 def read_note(path: str) -> object:
-    """The note a Parquet file of a store carries (not in openpyxl; xlframes stage 6)."""
+    """The note a Parquet file of a store carries (not in openpyxl)."""
     return _read_note(path)
 
 
 def open_store(path: str) -> Store:
-    """A store made by `Workbook.to_store` (not in openpyxl; xlframes stage 6)."""
+    """A store made by `Workbook.to_store` (not in openpyxl)."""
     return Store(path)
