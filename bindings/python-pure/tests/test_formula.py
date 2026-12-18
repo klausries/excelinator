@@ -82,6 +82,9 @@ def test_cell_refs() -> None:
     assert found is not None
     assert (found.col, found.row) == (16_384, 1_048_576)
     assert parse_cell_ref("12") is None
+    # Past XFD, or more than three letters, is a name (a table's, say), not a cell.
+    for name in ("XFE1", "Table1", "Customers2", "Gatherco0001"):
+        assert parse_cell_ref(name) is None
 
 
 def test_filled_down_formulas_share_a_relative_form() -> None:

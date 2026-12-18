@@ -49,12 +49,7 @@ from xlframes.xlsx import WorkbookError, read_book
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 #: Files the two sides take differently on purpose, with the reason.
-KNOWN: dict[str, str] = {
-    "ConditionalFormattingSamples.xls.xlsx": (
-        "the logic of the column Customers2[#] as `xlframes.regions` writes it: whole columns of the table where Rust"
-        " keeps $A$3:$A$20 (the program writes the logic as its comment)"
-    ),
-}
+KNOWN: dict[str, str] = {}
 
 
 def first_diff(a: str, b: str) -> str:

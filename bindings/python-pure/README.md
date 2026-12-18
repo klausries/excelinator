@@ -32,7 +32,7 @@ store.recalculate()  # rechnet ohne Mappe
 print(wb.to_polars_code("plan.xlsx"))  # die Mappe als Polars-Programm
 ```
 
-Installation: `pip install xlframes-0.3.0-py3-none-any.whl`. Abhängigkeiten sind nur
+Installation: `pip install xlframes-0.3.1-py3-none-any.whl`. Abhängigkeiten sind nur
 `polars`, `openpyxl` und `pydantic`; es gibt keinen nativen Code außer dem von Polars.
 
 Die ausführliche Anleitung steht in `docs/ANLEITUNG.md` (im Quellpaket und im

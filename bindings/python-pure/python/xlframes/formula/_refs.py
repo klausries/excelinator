@@ -46,12 +46,13 @@ class CellRef(BaseModel):
 
 
 def _col_of(letters: str) -> int | None:
-    if not letters or not all(c.isascii() and c.isalpha() for c in letters):
+    # A to XFD: more letters, or a column past XFD, is a name (`Table1`, `Customers2`), not a cell.
+    if not letters or len(letters) > 3 or not all(c.isascii() and c.isalpha() for c in letters):
         return None
     n = 0
     for c in ascii_upper(letters):
         n = n * 26 + ord(c) - ord("A") + 1
-    return n
+    return n if n <= MAX_COL else None
 
 
 def _piece(s: str) -> tuple[bool, str]:
@@ -76,7 +77,7 @@ def parse_cell_ref(text: str) -> CellRef | None:
     letters, rest = rest[:split], rest[split:]
     abs_row, digits = _piece(rest)
     col, row = _col_of(letters), _uint(digits)
-    if col is None or row is None or col >= 2**32:
+    if col is None or row is None:
         return None
     return CellRef(col=col, row=row, abs_col=abs_col, abs_row=abs_row)
 

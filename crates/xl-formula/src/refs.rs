@@ -14,11 +14,14 @@ pub struct CellRef {
     pub abs_row: bool,
 }
 
+/// The column of letters (`A` 1 … `XFD` 16384). More letters, or a column past `XFD`, is
+/// no column: Excel reads `Table1` or `Customers2` as a name, not as a cell.
 fn col_of(letters: &str) -> Option<u32> {
-    if letters.is_empty() || !letters.bytes().all(|b| b.is_ascii_alphabetic()) {
+    if letters.is_empty() || letters.len() > 3 || !letters.bytes().all(|b| b.is_ascii_alphabetic()) {
         return None;
     }
-    Some(letters.bytes().fold(0u32, |n, b| n * 26 + (b.to_ascii_uppercase() - b'A' + 1) as u32))
+    let n = letters.bytes().fold(0u32, |n, b| n * 26 + u32::from(b.to_ascii_uppercase() - b'A' + 1));
+    (n <= MAX_COL).then_some(n)
 }
 
 /// Split `$A`, `A`, `$12`, `12` into (absolute, body).
@@ -219,6 +222,12 @@ mod tests {
         assert_eq!(parse_cell_ref("B12"), Some(CellRef { col: 2, row: 12, abs_col: false, abs_row: false }));
         assert_eq!(parse_cell_ref("$AA$1"), Some(CellRef { col: 27, row: 1, abs_col: true, abs_row: true }));
         assert_eq!(parse_cell_ref("XFD1048576").map(|r| (r.col, r.row)), Some((16_384, 1_048_576)));
+        // Past XFD, or more than three letters, is a name (a table's, say), not a cell; the
+        // letters of a long name once overflowed into some column.
+        assert_eq!(parse_cell_ref("XFE1"), None);
+        assert_eq!(parse_cell_ref("Table1"), None);
+        assert_eq!(parse_cell_ref("Customers2"), None);
+        assert_eq!(parse_cell_ref("Gatherco0001"), None);
     }
 
     #[test]

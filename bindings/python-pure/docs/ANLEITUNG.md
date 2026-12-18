@@ -10,7 +10,7 @@ xlframes ist reines Python. Es braucht nur `polars`, `openpyxl` und `pydantic`.
 ## Installation
 
 ```bash
-pip install xlframes-0.3.0-py3-none-any.whl
+pip install xlframes-0.3.1-py3-none-any.whl
 ```
 
 Python 3.11 oder neuer, Polars 2.x.
@@ -329,7 +329,7 @@ umgewandelt hat.
 | Speichern auf die Originaldatei | alle 3.426 Mappen: gleiche Dateiteile |
 | Lesen und Schreiben der openpyxl-Fassade | 3.426 Mappen gelesen gleich; Schreiben in vier Arten von Änderungen über 2.050 Mappen gleich |
 | openpyxl-Fassade als Ganzes | Quellmappen: 1.402 gleich wie xlcells, 103 lehnen beide ab, 1 offen |
-| Regionen finden, lesen, schreiben, prüfen | Quellmappen gleich; LibreOffice-Mappen: 1.931 gleich, 2 mit einem Fehler im Rust-Kern (unten), 10 nicht verglichen (über 15 Minuten) |
+| Regionen finden, lesen, schreiben, prüfen | Quellmappen gleich; LibreOffice-Mappen: 1.933 gleich, 10 nicht verglichen (über 15 Minuten) |
 | Notizen der Parquet-Dateien, Neuberechnung ohne Mappe | Quellmappen: alle gleich, 2 lehnt der Rust-Weg selbst ab; LibreOffice-Mappen: rund 1.900 verglichen, keine Abweichung durch xlframes |
 | Speicher: anlegen, schreiben, ändern, rechnen, zurücknehmen, umbenennen, auffrischen | je rund 20 Schritte: Testmappen gleich; Stichprobe aus Quell- und LibreOffice-Mappen ohne Abweichung des Speichers (Lauf nicht vollständig) |
 | Tabellen ohne Mappe (Formeln mit Namen, Kennzahlen, Beziehungen, Umbau) | 3.632 Schritte über Szenarien und Mappen: gleich bis auf dieselben 8 Fehlermeldungen in anderer Schreibweise |
@@ -346,9 +346,7 @@ umgewandelt hat.
 - Fehlermeldungen sind teils anders formuliert.
 - `.xls`-Dateien (Excel 97–2003) liest xlframes nicht.
 - Ein Programm aus `to_polars_code` lädt die Mappe mit `xlframes.openpyxl`, nicht mit `xlcells`.
-- Tabellennamen mit vielen Buchstaben vor der Zahl (`Customers2`) hält der Rust-Kern
-  fälschlich für Zellbezüge, weil seine Spaltenzahl überläuft. xlframes schreibt für sie
-  Bezüge wie `Customers2[Spalte]`.
+
 
 Der Code selbst wird so geprüft:
 - `mypy` und `pyright` streng;
@@ -357,7 +355,7 @@ Der Code selbst wird so geprüft:
 - Importgrenzen sind festgelegt;
 - 100 % Zweigabdeckung.
 
-## Stand dieser Fassung (0.3.0)
+## Stand dieser Fassung (0.3.1)
 
 **Enthalten:**
 - Lesen von `.xlsx` (Werte, Formeln, Formate, Themen, Tabellen, bedingte Formate)
@@ -372,3 +370,8 @@ Der Code selbst wird so geprüft:
 - die lange Zelltabelle
 
 **Nicht enthalten:** `.xls`-Dateien (Excel 97–2003).
+
+**Neu in 0.3.1:** Spaltenbuchstaben gelten nur bis `XFD` (16.384) als Spalte, wie in Excel.
+Tabellennamen wie `Table1` oder `Customers2` sind damit keine Zellbezüge mehr, und Formeln
+über solche Tabellen bekommen Bezüge wie `Table1[Spalte]`. Der Rust-Kern von excelinator ist
+gleich geändert.
