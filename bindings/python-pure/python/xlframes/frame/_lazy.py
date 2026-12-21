@@ -19,12 +19,26 @@ import datetime as dt
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Protocol, cast, runtime_checkable
 
 import polars as pl
 from typing_extensions import override
 
-from xlframes.formula import FormulaError, parse, shifted, to_text
+from xlframes.formula import (
+    Binary,
+    BinaryOp,
+    FormulaError,
+    Ref,
+    RefKind,
+    col_name,
+    parse,
+    parse_cell_ref,
+    shifted,
+    to_text,
+    unspaced,
+    walk,
+)
 from xlframes.look import Colors, spec_text
 from xlframes.look._parts import Raw, of_style
 from xlframes.model import DateSystem, is_date_format, serial_from_ymd
@@ -77,6 +91,8 @@ class Sheet:
     header_rows: int
     #: The sheet column of each column of the table, by name.
     origin: dict[str, int]
+    #: The name each sheet column had when it was read (a rename leaves it).
+    labels: dict[int, str] = field(default_factory=dict[int, str])
 
 
 @dataclass
@@ -466,16 +482,35 @@ class XlLazyFrame:
         return self._with(self._lf.with_columns(*args, **kw).select([*names, *keep]))  # type: ignore[arg-type]
 
     def with_columns(self, *exprs: object, **named: object) -> XlLazyFrame:
-        """`with_columns`; a new column gets the default format, a format set by `look.set` replaces the old."""
+        """`with_columns`; a new column gets the default format, a format set by `look.set` replaces the old.
+
+        A column given new values loses its formula, so that the values are what is written.
+        """
         args, kw = self._exprs(exprs, named)
         lf = self._lf.with_columns(*args, **kw)  # type: ignore[arg-type]
         have = set(lf.collect_schema().names())
+        replaced = self._replaced(args, kw)
+        stale = [formula_of(n) for n in replaced if not _hidden(n) and formula_of(n) in have
+                 and formula_of(n) not in replaced]  # fmt: skip
         extra = [
             pl.lit(0, dtype=pl.UInt32).alias(style_of(n))
             for n in lf.collect_schema().names()
             if not _hidden(n) and style_of(n) not in have
         ]
+        extra += [pl.lit(None, dtype=pl.String).alias(f) for f in stale]
         return self._with(lf.with_columns(extra) if extra else lf)
+
+    def _replaced(self, args: list[object], kw: Mapping[str, object]) -> set[str]:
+        """The columns `with_columns` gives new values; a bare `pl.col(x)` for `x` itself gives none."""
+        out: set[str] = set()
+        for a in args:
+            if isinstance(a, pl.Expr) and a.meta.is_column():
+                continue
+            out.update(self._lf.select(a).collect_schema().names())  # type: ignore[arg-type]
+        for k, v in kw.items():
+            if not (isinstance(v, pl.Expr) and v.meta.is_column() and v.meta.output_name() == k):
+                out.add(k)
+        return out
 
     def drop(self, *names: str) -> XlLazyFrame:
         """Drop columns with their formats and formulas."""
@@ -495,7 +530,7 @@ class XlLazyFrame:
         sheet = self._sheet
         if sheet is not None:
             origin = {mapping.get(k, k): v for k, v in sheet.origin.items()}
-            sheet = Sheet(sheet.data, sheet.book, sheet.sheet, sheet.area, sheet.header_rows, origin)
+            sheet = Sheet(sheet.data, sheet.book, sheet.sheet, sheet.area, sheet.header_rows, origin, sheet.labels)
         return self._with(self._lf.rename(full), sheet)
 
     def __getattr__(self, name: str) -> _Verb:
@@ -505,11 +540,16 @@ class XlLazyFrame:
 
         def call(*args: object, **kwargs: object) -> XlLazyFrame:
             a, k = self._exprs(args, kwargs)
-            a = [x.plan() if isinstance(x, XlLazyFrame) else x for x in a]
+            a = [_plain_other(x) for x in a]
+            k = {key: _plain_other(v) for key, v in k.items()}
             got = getattr(self._lf, name)(*a, **k)
             if not isinstance(got, pl.LazyFrame):  # pragma: no cover - these verbs give frames
                 raise TypeError(name)
-            return self._with(got)
+            names = got.collect_schema().names()
+            have = set(names)
+            plain = [pl.lit(0, dtype=pl.UInt32).alias(style_of(n)) for n in names
+                     if not _hidden(n) and style_of(n) not in have]  # fmt: skip
+            return self._with(got.with_columns(plain) if plain else got)
 
         return call
 
@@ -517,6 +557,13 @@ class XlLazyFrame:
     def __repr__(self) -> str:
         """The plan, without the hidden columns."""
         return f"<XlLazyFrame {self.columns}>"
+
+
+def _plain_other(x: object) -> object:
+    """The other frame of a `join`: its values only, since its formats and rows belong to another context."""
+    if isinstance(x, XlFrame):
+        x = x.lazy()
+    return x.lazy_polars() if isinstance(x, XlLazyFrame) else x
 
 
 class XlFrame:
@@ -616,7 +663,7 @@ def scan_xlsx(
     else:
         area = used_area(book, s)
     if area is None:
-        return XlLazyFrame(pl.LazyFrame(), ctx, Sheet(data, book, s, Area(s, 0, 0, 0, 0), header_rows, {}))
+        return XlLazyFrame(pl.LazyFrame(), ctx, Sheet(data, book, s, Area(s, 0, 0, 0, 0), header_rows, {}, {}))
     at = cell_index(book)
     values = frame_of(book, area, header_rows, at)
     first = min(area.first_row + header_rows, area.last_row + 1)
@@ -634,7 +681,8 @@ def scan_xlsx(
         hidden[formula_of(name)] = pl.Series(formula_of(name), [None if i is None else c.formula[i] for i in idx],
                                              dtype=pl.String)  # fmt: skip
     df = values.with_columns(list(hidden.values()))
-    return XlLazyFrame(df.lazy(), ctx, Sheet(data, book, s, area, header_rows, origin))
+    labels = {k: n for n, k in origin.items()}
+    return XlLazyFrame(df.lazy(), ctx, Sheet(data, book, s, area, header_rows, origin, labels))
 
 
 def read_excel(
@@ -681,7 +729,7 @@ def _cell(value: object, formula: str | None, style: int, ctx: Context, *, date1
         return _Cell(KIND_BLANK, 0.0, None, formula, style)
     if isinstance(value, bool):
         return _Cell(KIND_BOOL, 1.0 if value else 0.0, None, formula, style)
-    if isinstance(value, int | float):
+    if isinstance(value, int | float | Decimal):
         return _Cell(KIND_NUMBER, float(value), None, formula, style)
     moment = _serial(value, date1904=date1904)
     if moment is not None:
@@ -703,29 +751,133 @@ def _moved(formula: str | None, drow: int, dcol: int) -> str | None:
         return formula
 
 
+Pos = tuple[int, int]
+#: A rectangle of cells (first row, first column, last row, last column), from 0, both ends included.
+_Rect = tuple[int, int, int, int]
+_MAX = 1 << 32
+
+
+def _ref_rect(ref: Ref) -> _Rect:
+    """The cells of a reference: a cell, whole columns (`B:D`) or whole rows (`3:5`)."""
+    a, _, b = ref.text.partition(":")
+    if ref.ref_kind is RefKind.CELL:
+        x, y = parse_cell_ref(a), parse_cell_ref(a)
+    elif ref.ref_kind is RefKind.COLUMNS:
+        x, y = parse_cell_ref(a + "1"), parse_cell_ref(b + "1")
+    else:
+        x, y = parse_cell_ref("A" + a), parse_cell_ref("A" + b)
+    if x is None or y is None:  # pragma: no cover - the parser gives valid references
+        return (-1, -1, -2, -2)
+    columns, rows = ref.ref_kind is RefKind.COLUMNS, ref.ref_kind is RefKind.ROWS
+    return (
+        0 if columns else x.row - 1,
+        0 if rows else x.col - 1,
+        _MAX if columns else y.row - 1,
+        _MAX if rows else y.col - 1,
+    )
+
+
+def _prefix_sheet(prefix: str | None) -> str | None:
+    """The sheet a qualifier such as `Daten!` or `'Mein Blatt'!` names."""
+    if prefix is None:
+        return None
+    name = prefix.removesuffix("!")
+    if name.startswith("'") and name.endswith("'"):
+        name = name[1:-1].replace("''", "'")
+    return name.casefold()
+
+
+def _reads(formula: str) -> list[tuple[str | None, _Rect]]:
+    """The cells a formula reads, with the sheet its qualifier names (lower case) or None for its own."""
+    try:
+        tree = parse(formula)
+    except FormulaError:
+        return []
+    out: list[tuple[str | None, _Rect]] = []
+    for node in walk(tree):
+        if isinstance(node, Ref):
+            out.append((_prefix_sheet(node.prefix), _ref_rect(node)))
+        elif isinstance(node, Binary) and node.op is BinaryOp.RANGE:
+            lhs, rhs = unspaced(node.lhs), unspaced(node.rhs)
+            if isinstance(lhs, Ref) and isinstance(rhs, Ref):
+                a, b = _ref_rect(lhs), _ref_rect(rhs)
+                rect = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                out.append((_prefix_sheet(lhs.prefix), rect))
+    return out
+
+
+def _name(pos: Pos) -> str:
+    return f"{col_name(pos[1] + 1)}{pos[0] + 1}"
+
+
+def _names(cells: Iterable[Pos]) -> str:
+    got = sorted(cells)
+    more = f" and {len(got) - 5} more" if len(got) > 5 else ""
+    return ", ".join(_name(p) for p in got[:5]) + more
+
+
+def _check_room(
+    book: Book, s: int, targets: Iterable[Pos], area_cells: set[Pos], at: Mapping[tuple[int, int, int], int]
+) -> None:
+    """Refuse to write over cells outside the table's area that hold a value or a formula."""
+    c = book.cells
+    taken = [p for p in targets if p not in area_cells and (i := at.get((s, *p))) is not None
+             and (c.kind[i] != KIND_BLANK or c.formula[i] is not None)]  # fmt: skip
+    if taken:
+        raise ValueError(
+            f"the table would grow onto cells outside its area that hold something: {_names(taken)}; "
+            "make room in the workbook or write the frame into a new one (xf.from_polars(df.to_polars()))"
+        )
+
+
+def _check_dropped(book: Book, s: int, gone: set[Pos], formulas: Iterable[tuple[int, Pos, str]]) -> None:
+    """Refuse to clear cells of dropped columns that formulas still read."""
+    if not gone:
+        return
+    own = book.sheets[s].name.casefold()
+    rows = [p[0] for p in gone]
+    cols = [p[1] for p in gone]
+    box = (min(rows), min(cols), max(rows), max(cols))
+    readers: list[str] = []
+    for sheet, pos, formula in formulas:
+        here = book.sheets[sheet].name.casefold()
+        for named, (r1, c1, r2, c2) in _reads(formula):
+            if (named or here) != own or r2 < box[0] or r1 > box[2] or c2 < box[1] or c1 > box[3]:
+                continue
+            if any(r1 <= r <= r2 and c1 <= k <= c2 for r, k in gone):
+                prefix = "" if sheet == s else f"{book.sheets[sheet].name}!"
+                readers.append(f"{prefix}{_name(pos)} (={formula})")
+                break
+    if readers:
+        more = f" and {len(readers) - 5} more" if len(readers) > 5 else ""
+        raise ValueError(
+            f"dropped columns hold cells that formulas still read: {', '.join(readers[:5])}{more}; "
+            "keep the columns in the frame or change those formulas first"
+        )
+
+
 def _written(df: pl.DataFrame, ctx: Context, src: Sheet | None, columns: list[str], sheet_name: str | None) -> bytes:
     if src is None:
         name = sheet_name or "Sheet1"
         data = new_workbook([name])
         book = read_book(data)
-        s, area, origin, header_rows = 0, Area(0, 0, 0, 0, 0), {}, 1
-        old_cells: set[tuple[int, int]] = set()
+        s, area, origin, header_rows, labels = 0, Area(0, 0, 0, 0, 0), dict[str, int](), 1, dict[int, str]()
     else:
-        data, book, s, area, origin, header_rows = (
-            src.data,
-            read_book(src.data),
-            src.sheet,
-            src.area,
-            src.origin,
-            src.header_rows,
-        )
-        old_cells = {
-            (book.cells.row[i], book.cells.col[i])
-            for i in range(len(book.cells.row))
-            if book.cells.sheet[i] == s
-            and area.first_row <= book.cells.row[i] <= area.last_row
-            and area.first_col <= book.cells.col[i] <= area.last_col
+        data, book, s, area, origin, header_rows, labels = (
+            src.data, read_book(src.data), src.sheet, src.area, src.origin, src.header_rows, src.labels
+        )  # fmt: skip
+    c = book.cells
+    area_cells: set[Pos] = (
+        set()
+        if src is None
+        else {
+            (c.row[i], c.col[i])
+            for i in range(len(c.row))
+            if c.sheet[i] == s
+            and area.first_row <= c.row[i] <= area.last_row
+            and area.first_col <= c.col[i] <= area.last_col
         }
+    )
     # Where each column goes: where it was, new ones to the right of the table.
     right = max([area.first_col - 1, *origin.values()], default=area.first_col - 1)
     place: dict[str, int] = {}
@@ -735,22 +887,32 @@ def _written(df: pl.DataFrame, ctx: Context, src: Sheet | None, columns: list[st
         else:
             right += 1
             place[n] = right
-    first_data = area.first_row + (header_rows if src is not None else 1)
+    first_data = area.first_row + header_rows
     at = cell_index(book)
-    out = CellColumns()
-    keep = [i for i in range(len(book.cells.row))
-            if not (book.cells.sheet[i] == s and (book.cells.row[i], book.cells.col[i]) in old_cells)]  # fmt: skip
-    for i in keep:
-        _copy(book.cells, i, out)
-    written: set[tuple[int, int]] = set()
-    # The header row keeps its cells' formats; its text is the column's name.
-    head = area.first_row if src is not None else 0
-    for n in columns:
-        k = place[n]
-        found = at.get((s, head, k))
-        style = book.cells.style[found] if found is not None and (head, k) in old_cells else 0
-        _push(out, s, head, k, _Cell(KIND_TEXT, 0.0, n, None, style))
-        written.add((head, k))
+    targets: dict[Pos, _Cell] = {}
+    kept: set[Pos] = set()
+    if header_rows == 1:
+        # One header row: it keeps its cells' formats; its text is the column's name.
+        head = area.first_row
+        for n in columns:
+            k = place[n]
+            found = at.get((s, head, k))
+            style = c.style[found] if found is not None and (head, k) in area_cells else 0
+            targets[head, k] = _Cell(KIND_TEXT, 0.0, n, None, style)
+    else:
+        # Several header rows (or none) stay as they are; a new column is named in the last of them.
+        for n in columns:
+            if n not in origin:
+                if header_rows:
+                    targets[first_data - 1, place[n]] = _Cell(KIND_TEXT, 0.0, n, None, 0)
+                continue
+            if header_rows and labels.get(origin[n], n) != n:
+                raise ValueError(
+                    f"column {labels[origin[n]]!r} was renamed to {n!r}, but its name comes from "
+                    f"{header_rows} header rows, which are written back unchanged; rename it in the "
+                    "workbook, or read the table with header_rows=1"
+                )
+            kept.update((r, origin[n]) for r in range(area.first_row, first_data))
     rows: list[object] = df.get_column(ROW).to_list() if ROW in df.columns else [None] * df.height
     for j, src_row in enumerate(rows):
         r = first_data + j
@@ -758,15 +920,28 @@ def _written(df: pl.DataFrame, ctx: Context, src: Sheet | None, columns: list[st
             k = place[n]
             value = df.get_column(n)[j]
             style_col, formula_col = style_of(n), formula_of(n)
-            style = int(df.get_column(style_col)[j]) if style_col in df.columns else 0
+            style = df.get_column(style_col)[j] if style_col in df.columns else 0
             formula = df.get_column(formula_col)[j] if formula_col in df.columns else None
             from_row = src_row if isinstance(src_row, int) else r
             formula = _moved(formula if isinstance(formula, str) else None, r - from_row, k - origin.get(n, k))
-            cell = _cell(value, formula, style, ctx, date1904=book.date1904)
+            cell = _cell(value, formula, 0 if style is None else int(style), ctx, date1904=book.date1904)
             if cell.kind == KIND_BLANK and cell.formula is None and cell.style == 0:
                 continue
-            _push(out, s, r, k, cell)
-            written.add((r, k))
+            targets[r, k] = cell
+    _check_room(book, s, targets, area_cells, at)
+    cleared = area_cells - kept
+    keep = [i for i in range(len(c.row)) if c.sheet[i] != s or ((p := (c.row[i], c.col[i])) not in cleared
+            and p not in targets)]  # fmt: skip
+    dropped = set(origin.values()) - set(place.values())
+    gone = {p for p in cleared if p[1] in dropped and p not in targets}
+    formulas = [(c.sheet[i], (c.row[i], c.col[i]), f) for i in keep if (f := c.formula[i]) is not None]
+    formulas += [(s, p, x.formula) for p, x in targets.items() if x.formula is not None]
+    _check_dropped(book, s, gone, formulas)
+    out = CellColumns()
+    for i in keep:
+        _copy(c, i, out)
+    for (r, k), cell in targets.items():
+        _push(out, s, r, k, cell)
     book.cells = out
     book.styles = list(ctx.styles)
     return update_bytes(data, book)

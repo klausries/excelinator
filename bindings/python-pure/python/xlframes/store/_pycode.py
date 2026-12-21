@@ -57,8 +57,18 @@ def plan_python(plan: Plan, df: str, out: str, prefix: str) -> list[str]:
     return lines
 
 
+def _control(c: str) -> bool:
+    """Rust's `char::is_control`: the characters of the category Cc."""
+    n = ord(c)
+    return n < 0x20 or 0x7F <= n <= 0x9F
+
+
 def quote(s: str) -> str:
-    """A Python string literal of `s`, as the Rust side writes it."""
+    """A Python string literal of `s`, as the Rust side writes it.
+
+    Besides the quote and the backslash, every character that would end a line, or that is no
+    character to show, is written as its escape.
+    """
     out = ['"']
     for c in s:
         if c == '"':
@@ -71,12 +81,27 @@ def quote(s: str) -> str:
             out.append("\\r")
         elif c == "\t":
             out.append("\\t")
-        elif ord(c) < 0x20:
+        elif _control(c):
             out.append(f"\\x{ord(c):02x}")
+        elif c in "\u2028\u2029":
+            out.append(f"\\u{ord(c):04x}")
         else:
             out.append(c)
     out.append('"')
     return "".join(out)
+
+
+def comment(s: str) -> str:
+    """A text in a comment of a program, so that a name never becomes code.
+
+    What would end the line (or is no character to show) becomes a space.
+    """
+    return "".join(" " if _control(c) or c in "\u2028\u2029" else c for c in s)
+
+
+def doc(s: str) -> str:
+    """A text in a docstring: as in a comment, and neither a quote nor a backslash (an escape)."""
+    return comment(s).replace('"', "'").replace("\\", "/")
 
 
 def _float(x: float) -> str:

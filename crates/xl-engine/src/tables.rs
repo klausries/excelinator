@@ -1249,14 +1249,14 @@ fn rename_column_only(b: &dyn Backend, dir: &Path, table: &str, column: &str, to
     // Expressions of Polars of this table name it in quotes.
     for c in files[at].1["columns"].as_array_mut().into_iter().flatten() {
         if let Some(e) = c["expr"].as_str() {
-            c["expr"] = json!(e.replace(&format!("\"{column}\""), &format!("\"{to}\"")).replace(&format!("'{column}'"), &format!("'{to}'")));
+            c["expr"] = json!(crate::query::expr_renamed(e, column, to));
         }
     }
     store::write_parquet(b, &files[at].0, &frame, Some(&files[at].1))?;
     // The tables made from this one name the column as it is named now, and are made
     // anew; where the column is one of theirs too, it has the new name there (`passed`),
     // and so on through the tables made from those.
-    let quoted = |text: &str| text.replace(&format!("\"{column}\""), &format!("\"{to}\"")).replace(&format!("'{column}'"), &format!("'{to}'"));
+    let quoted = |text: &str| crate::query::expr_renamed(text, column, to);
     let mut passed = vec![table.to_string()];
     let mut done = std::collections::HashSet::new();
     for _ in 0..files.len() {

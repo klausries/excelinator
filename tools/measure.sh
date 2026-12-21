@@ -4,7 +4,7 @@
 # figures are kept (big_time is per machine: measure/big_time-<machine>.tsv).
 #
 #   tools/measure.sh            all
-#   tools/measure.sh notes      only one: notes, shape, golden, big, editor
+#   tools/measure.sh notes      only one: notes, shape, golden, big, editor, pure
 #   NO_CORPUS=1                 measure without the corpus (only tests/m365); otherwise a
 #                               missing corpus is an error, not a silent skip
 #
@@ -15,6 +15,8 @@
 #   T4   big_time: not more than 10 % slower than before, values the same; run 500 000
 #        rows <= 50 s, 100 000 <= 9 s, server <= 5 GB (since stage 20)
 #   T6   shape_check: no more "NOT"/"OTHER" lines than before
+#   X1   pure (xlframes' plan): xlframes against the Rust engine over the source corpus,
+#        every comparison 0 differ; the time beside xlcells recorded, not gated
 #   P6   editor_time (editor's plan): 1 000 000 rows, a page with format, rules and
 #        checks at most 0.1 s over a plain one, the preview of a query under 0.5 s
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
@@ -73,5 +75,25 @@ if [ "$what" = all ] || [ "$what" = editor ]; then
   cargo build --profile quick -p xl-mcp --bin xl-mcp --example editor_time || exit 1
   ./target/quick/examples/editor_time 1000000 --tsv out/measure/editor.tsv 2>out/measure/editor.txt || { echo "P6: over its limits (out/measure/editor.txt)" >&2; status=1; }
   compare out/measure/editor.tsv "measure/editor_time-$machine.tsv"
+fi
+if [ "$what" = all ] || [ "$what" = pure ]; then
+  # xlframes beside the Rust engine: the same cells, looks, values, regions, notes, programs
+  # and stores over the source corpus (1 483 workbooks), and how long it takes beside xlcells.
+  : >out/measure/pure.tsv
+  for check in cells read looks calc regions notes program store; do
+    limit=100000
+    [ "$check" = store ] && limit=100  # a store per workbook on both sides: the first hundred
+    line=$(uv run python "bindings/python-pure/tests_rust/${check}_vs_rust.py" $limit 'src-*/**/*.xlsx' 2>&1 | grep -E '^[0-9]+ files' | tail -1)
+    # (the seconds at the end of a line are left out: they are not what is compared)
+    printf '%s\t%s\n' "$check" "$(echo "$line" | sed -E 's/[;,]? [0-9.]+ s$//')" >>out/measure/pure.tsv
+  done
+  cat out/measure/pure.tsv
+  if grep -Eq "[1-9][0-9]* differ|BAD [1-9]|'differs'|[1-9][0-9]* failed" out/measure/pure.tsv; then
+    echo "X1: xlframes differs from the Rust engine (out/measure/pure.tsv)" >&2
+    status=1
+  fi
+  compare out/measure/pure.tsv measure/pure.tsv
+  uv run python bindings/python-pure/tests_rust/speed_vs_rust.py 20 'src-*/**/*.xlsx' --tsv out/measure/pure_speed.tsv
+  compare out/measure/pure_speed.tsv "measure/pure_speed-$machine.tsv"
 fi
 exit $status

@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import copy
 
-from xlframes.regions._text import debug, trim
+from xlframes.regions._text import WHITESPACE, debug, is_alphanumeric, trim
 
 from ._backend import StoreError
 from ._json import JsonValue
@@ -41,6 +41,7 @@ __all__ = [
     "array",
     "at",
     "column_renamed",
+    "expr_renamed",
     "names_column",
     "normalized",
     "obj",
@@ -317,9 +318,112 @@ def column_renamed(steps: list[object], table: str, from_: str, to: str) -> list
         for key in ("when", "expr"):
             e = d.get(key)
             if isinstance(e, str):
-                d[key] = e.replace(f'"{from_}"', f'"{to}"').replace(f"'{from_}'", f"'{to}'")
+                d[key] = expr_renamed(e, from_, to)
         # A step that renames it ends what is renamed here.
         renamed = d.get("columns")
         if op == "rename" and isinstance(renamed, dict) and to in renamed:
             own = False
     return out
+
+
+#: The functions of `pl` whose texts given by place are columns (`pl.col("qty")`, `pl.sum("qty")`,
+#: `pl.concat_str("a", "b")`); `.over("region")` is the one method.
+NAMING = (
+    "col", "sum", "mean", "median", "min", "max", "first", "last", "count", "n_unique", "concat_str", "coalesce",
+    "max_horizontal", "min_horizontal", "sum_horizontal", "mean_horizontal", "all_horizontal", "any_horizontal",
+    "struct", "concat_list",
+)  # fmt: skip
+
+#: What a backslash before these stands for in a text.
+_ESCAPED = {"n": "\n", "t": "\t"}
+
+
+def _expr_tokens(c: str) -> list[tuple[int, int, str, str]] | None:
+    """The tokens of an expression: (start, end, kind, what); kind is "name", "sym" or a quote (a text).
+
+    None where a text does not end.
+    """
+    toks: list[tuple[int, int, str, str]] = []
+    i = 0
+    while i < len(c):
+        at, ch = i, c[i]
+        nxt = c[i + 1] if i + 1 < len(c) else ""
+        if ch in WHITESPACE:
+            i += 1
+        elif ch in "rR" and nxt in ('"', "'"):
+            end = c.find(nxt, i + 2)
+            if end < 0:
+                return None
+            toks.append((at, end + 1, nxt, c[i + 2 : end]))
+            i = end + 1
+        elif is_alphanumeric(ch) or ch == "_":
+            while i < len(c) and (is_alphanumeric(c[i]) or c[i] == "_"):
+                i += 1
+            toks.append((at, i, "name", c[at:i]))
+        elif ch in "\"'":
+            s: list[str] = []
+            i += 1
+            while True:
+                if i >= len(c):
+                    return None
+                x = c[i]
+                if x == ch:
+                    break
+                if x == "\\":
+                    i += 1
+                    esc = c[i] if i < len(c) else "\\"
+                    s.append(_ESCAPED.get(esc, esc))
+                else:
+                    s.append(x)
+                i += 1
+            i += 1
+            toks.append((at, i, ch, "".join(s)))
+        else:
+            i += 1
+            toks.append((at, i, "sym", ch))
+    return toks
+
+
+def expr_renamed(e: str, from_: str, to: str) -> str:
+    """A Polars expression (`pl.col("qty") * 2`) with the column `from_` named `to`.
+
+    Only the texts that name a column (by place in `pl.col(…)` and the like, see `NAMING`) are
+    written anew, with `to` quoted as the text was; a text that is a value
+    (`pl.col("kind") == "status"`) stays. What cannot be read stays as it is.
+    """
+    toks = _expr_tokens(e)
+    if toks is None:
+        return e
+
+    def sym(k: int, x: str) -> bool:
+        return 0 <= k < len(toks) and toks[k][2] == "sym" and toks[k][3] == x
+
+    def name(k: int) -> str | None:
+        return toks[k][3] if 0 <= k < len(toks) and toks[k][2] == "name" else None
+
+    # Each bracket open: whether the texts by place in it name columns.
+    open_: list[bool] = []
+    hits: list[tuple[int, int, str]] = []
+    for k, (start, end, kind, what) in enumerate(toks):
+        by_place = sym(k - 1, "(") or sym(k - 1, ",") or sym(k - 1, "[")
+        top = bool(open_) and open_[-1]
+        if kind == "sym" and what == "(":
+            called = name(k - 1)
+            of_pl = name(k - 3) == "pl" and not sym(k - 4, ".")
+            open_.append(sym(k - 2, ".") and called is not None and (called in NAMING if of_pl else called == "over"))
+        elif kind == "sym" and what == "[":
+            open_.append(by_place and top)
+        elif kind == "sym" and what in ")]":
+            del open_[-1:]
+        elif kind not in ("sym", "name") and what == from_ and by_place and top and any(sym(k + 1, x) for x in ")],"):
+            hits.append((start, end, kind))
+    out: list[str] = []
+    i = 0
+    for start, end, q in hits:
+        out.append(e[i:start])
+        escaped = {"\\": "\\\\", "\n": "\\n", "\t": "\\t", q: "\\" + q}
+        body = "".join(escaped.get(x, x) for x in to)
+        out.append(f"{q}{body}{q}")
+        i = end
+    out.append(e[i:])
+    return "".join(out)

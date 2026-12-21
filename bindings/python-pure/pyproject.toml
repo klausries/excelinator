@@ -8,12 +8,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "xlframes"
-version = "0.3.1"
+version = "0.4.0"
 description = "Excel workbooks as lazy Polars frames that keep their formats, in pure Python"
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
 requires-python = ">=3.11"
-dependencies = ["polars>=2,<3", "openpyxl>=3.1,<4", "pydantic>=2.9,<3"]
+dependencies = ["polars>=2,<3", "pydantic>=2.9,<3", "typing-extensions>=4.4"]
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: Implementation :: CPython",
@@ -36,6 +37,7 @@ dev = [
     "crosshair-tool>=0.0.80",
     "icontract>=2.7",
     "mutmut>=3.2",
+    "openpyxl>=3.1,<4",  # only the tests write workbooks with it, to read them as Excel would
     "types-openpyxl>=3.1",
     "numpy>=2",  # only so that the type checkers know the types Polars names in its signatures
 ]
@@ -44,7 +46,7 @@ dev = [
 packages = ["python/xlframes"]
 
 [tool.hatch.build.targets.sdist]
-include = ["python/xlframes", "README.md", "docs"]
+include = ["python/xlframes", "README.md", "docs", "LICENSE-MIT", "LICENSE-APACHE"]
 
 # --- checks -------------------------------------------------------------------------
 
@@ -125,9 +127,9 @@ root_packages = ["xlframes"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "openpyxl stays in the xlsx layer"
+name = "no openpyxl: xlframes reads and writes the files itself"
 type = "forbidden"
-source_modules = ["xlframes.openpyxl", "xlframes.store", "xlframes.regions", "xlframes.formula", "xlframes.frame", "xlframes.look", "xlframes.engine", "xlframes.model"]
+source_modules = ["xlframes"]
 forbidden_modules = ["openpyxl"]
 
 [[tool.importlinter.contracts]]

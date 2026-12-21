@@ -248,6 +248,8 @@ def test_typed_columns() -> None:
     assert number_text(float("inf")) == "inf"
     assert number_text(float("-inf")) == "-inf"
     assert number_text(float("nan")) == "nan"
+    assert number_text(1.5e-7) == "1.5e-07"  # an exponent below zero, as Python writes it
+    assert number_text(0.5 + 2**-17) == "0.5000076293945313"  # of two as near, the one Rust takes
     assert TypedColumn(book, [None]).series("x").dtype == pl.Null
     merged = workbook(
         data('<row r="1"><c r="A1" t="inlineStr"><is><t>Top</t></is></c></row>',

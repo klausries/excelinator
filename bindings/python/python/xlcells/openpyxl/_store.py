@@ -109,12 +109,10 @@ class Store:
             return json.load(f)
 
     def save_model(self, model):
-        """Write a changed model document; ``run`` carries its logic into the workbook.
-        (Written beside, then put in place: the states kept for ``undo`` keep theirs.)"""
-        path = os.path.join(self.path, "model.json")
-        with open(path + ".new~", "w", encoding="utf-8") as f:
-            json.dump(model, f, indent=2, ensure_ascii=False)
-        os.replace(path + ".new~", path)
+        """Write a changed model document as one change of the store (it can be undone);
+        ``run`` carries its logic into the workbook."""
+        engine("A store").store_save_model(self.path, json.dumps(model, ensure_ascii=False), self._seen)
+        self._did()
 
     @property
     def regions(self):

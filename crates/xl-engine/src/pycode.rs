@@ -41,7 +41,9 @@ fn atom(code: &str) -> String {
     code.to_string()
 }
 
-fn quote(s: &str) -> String {
+/// A text as a Python string literal. Besides the quote and the backslash, every character
+/// that would end a line, or that is no character to show, is written as its escape.
+pub(crate) fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for ch in s.chars() {
         match ch {
@@ -50,12 +52,24 @@ fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if c.is_control() => out.push_str(&format!("\\x{:02x}", c as u32)),
+            '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", ch as u32)),
             c => out.push(c),
         }
     }
     out.push('"');
     out
+}
+
+/// A text in a comment of a program: what would end the line (or is no character to show)
+/// becomes a space, so that a name never becomes code.
+pub(crate) fn comment(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
+}
+
+/// A text in a docstring: as in a comment, and neither a quote nor a backslash (an escape).
+pub(crate) fn doc(s: &str) -> String {
+    comment(s).replace('"', "'").replace('\\', "/")
 }
 
 fn float(x: f64) -> String {

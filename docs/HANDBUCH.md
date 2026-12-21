@@ -984,6 +984,24 @@ Im Bericht von `recalculate`:
 | `xo.recalculate([pfad, …])` | rechnet die Dateien aus ihren Notizen neu; alle Dateien angeben, die gelesen werden |
 | `xo.NOTE_KEY` | `"xlcells"` |
 
+### xlframes: dieselbe Schnittstelle in reinem Python
+
+`xlframes` (`bindings/python-pure`) ist excelinator noch einmal, in reinem Python auf Polars. Es braucht keinen
+Rechenkern in Rust und läuft überall, wo Polars läuft. Abhängigkeiten sind nur `polars`, `pydantic` und
+`typing-extensions`. Gedacht ist es für Umgebungen, in die man kein natives Paket bringt, und zum Weitergeben als
+einzelnes Wheel (`xlframes-<version>-py3-none-any.whl`).
+
+| Teil | wie in xlcells |
+|---|---|
+| `xlframes.openpyxl` (`xo`) | dieselbe Fassade: Mappe, Blätter, Zellen, Formate, Regionen, Speicher, `wb.calculate()`, `wb.to_polars_code()`, Portierung |
+| `xlframes.scan_xlsx`, `read_excel`, `col` | eine Mappe als lazy Polars-Rahmen, der Formate und Formeln mitführt und zurückgeschrieben werden kann |
+| Speicher | gleiches Format; ein Speicher von xlcells öffnet sich in xlframes und umgekehrt |
+
+Gleich gehalten wird es durch Vergleiche über den ganzen Quellkorpus (`tools/measure.sh pure`, siehe TECHNIK) und
+durch die Tests der Fassade von xlcells, die auch gegen xlframes laufen (`tools/test_all.sh`, Schritt »python
+pure«). Was es nicht kann und wie viel langsamer es ist, steht in `bindings/python-pure/docs/ANLEITUNG.md` unter
+»Stand dieser Fassung«. `.xls`-Dateien liest nur xlcells.
+
 ## 7. MCP-Server und Schnittstelle der App (`xl-mcp`)
 
 Für Agenten. Zwei Fassungen desselben Servers: das Programm `xl-mcp` (ohne Python, für einen Rechner gebaut) und

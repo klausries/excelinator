@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import importlib
 import os
 import shutil
 import sys
@@ -46,6 +47,7 @@ __all__ = [
     "count_up",
     "empty_but_history",
     "guarded",
+    "half_changed",
     "hold",
     "intact",
     "io_err",
@@ -59,6 +61,7 @@ __all__ = [
     "opened",
     "parse_u64",
     "put",
+    "recover",
     "redo",
     "redoable",
     "remember",
@@ -67,6 +70,7 @@ __all__ = [
     "step",
     "steps",
     "steps_in",
+    "synced",
     "tried",
     "underway",
     "undo",
@@ -171,8 +175,29 @@ def now_secs() -> int:
     return int(time.time())
 
 
+def _locking() -> Callable[[int, int, int], None]:
+    """`msvcrt.locking` (Windows): typed here, as the type checkers see no `msvcrt` on other systems."""
+    locking: Callable[[int, int, int], None] = getattr(importlib.import_module("msvcrt"), "locking")  # noqa: B009
+    return locking
+
+
+#: `msvcrt.LK_UNLCK` and `msvcrt.LK_NBLCK`.
+_LK_UNLCK, _LK_NBLCK = 0, 2
+
+
 def _try_lock(fd: int, *, alone: bool) -> bool:
-    """`File::try_lock` (alone) or `try_lock_shared`: False where another holds it."""
+    """`File::try_lock` (alone) or `try_lock_shared`: False where another holds it.
+
+    On Windows the first byte, alone either way (`msvcrt` has no shared lock): Rust's
+    `LockFileEx` holds every byte, so the two keep out each other.
+    """
+    if SYSTEM == "win32":
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            _locking()(fd, _LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
     import fcntl  # noqa: PLC0415 - not on Windows
 
     try:
@@ -183,6 +208,10 @@ def _try_lock(fd: int, *, alone: bool) -> bool:
 
 
 def _unlock(fd: int) -> None:
+    if SYSTEM == "win32":
+        os.lseek(fd, 0, os.SEEK_SET)
+        _locking()(fd, _LK_UNLCK, 1)
+        return
     import fcntl  # noqa: PLC0415 - not on Windows
 
     fcntl.flock(fd, fcntl.LOCK_UN)
@@ -198,8 +227,6 @@ def _open(path: Path, *, make: bool) -> int | None:
 def hold(dir_: Path, access: Access, by: str) -> Held:
     """Hold `dir_` for a call (see `Held`); a call that waits longer than `patience` is told who holds it."""
     alone = access == Access.ALONE
-    if sys.platform == "win32":  # pragma: no cover - (Python has no flock there: nothing is held)
-        return Held(None, here=False)
     undo = dir_ / UNDO
     path = undo / LOCK
     # A reader makes nothing: where there is no lock file, nobody of ours writes.
@@ -245,7 +272,39 @@ def hold(dir_: Path, access: Access, by: str) -> Held:
         # The store is held: the door is open again.
         if door is not None:
             os.close(door)
-    return Held(file, here=True)
+    held = Held(file, here=True)
+    if alone:
+        try:
+            recover(dir_)
+        except BaseException:
+            held.release()
+            raise
+    return held
+
+
+def recover(dir_: Path) -> None:
+    """A change that was cut off (its program ended while it was under way) taken back.
+
+    Called by who holds the store alone: nobody is changing it, so a `.busy` left behind
+    belongs to a change that did not end; the store comes back as it was before it.
+    """
+    busy = dir_ / UNDO / BUSY
+    n = _read_text(busy)
+    if n is None:
+        return
+    last = undo_steps(dir_)
+    if last and n.strip() == str(last[-1]):
+        try:
+            roll_back(dir_)
+        except (StoreError, OSError) as e:
+            raise StoreError(half_changed(dir_, "a change was cut off", str(e))) from None
+    with contextlib.suppress(OSError):
+        busy.unlink()
+
+
+def half_changed(dir_: Path, why: str, err: str) -> str:
+    """What is said where a change failed and taking it back failed too."""
+    return f"{why}, and the store could not be put back as it was ({err}): {dir_} may be half changed"
 
 
 class _Local(threading.local):
@@ -313,14 +372,19 @@ def step(dir_: Path, what: str, f: Callable[[], T]) -> T:
     with contextlib.suppress(OSError):
         busy.write_text("" if not last else str(last[-1]), encoding="utf-8")
     try:
-        return f()
-    except BaseException:
-        with contextlib.suppress(StoreError, OSError):
+        out = f()
+    except BaseException as e:
+        try:
             roll_back(dir_)
-        raise
-    finally:
+        except (StoreError, OSError) as err:
+            # (`.busy` stays: the next change tries again, and a reading reads the state before.)
+            raise StoreError(half_changed(dir_, str(e), str(err))) from e
         with contextlib.suppress(OSError):
             busy.unlink()
+        raise
+    with contextlib.suppress(OSError):
+        busy.unlink()
+    return out
 
 
 def underway(dir_: Path) -> tuple[Path, int] | None:
@@ -450,7 +514,17 @@ def put(path: Path, data: str | bytes) -> None:
         pass
     at = beside(path)
     at.write_bytes(raw)
+    synced(at)
     at.replace(path)
+
+
+def synced(path: Path) -> None:
+    """What was written to `path` is on the disk (before it takes its place: a crash leaves no empty file)."""
+    fd = os.open(path, os.O_RDWR)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def beside(path: Path) -> Path:

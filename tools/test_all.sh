@@ -51,6 +51,7 @@ step "server program" "cargo build --profile quick -p xl-mcp"
 step "rust tests" "cargo test --profile quick && cargo test --profile quick -p xl-wasm && cargo test --profile quick -p xl-arrow --features ipc"
 step "python packages" "uv sync --reinstall-package xlcells --reinstall-package xlcells-engine --reinstall-package xlcells-engine-bundled"
 step "python tests" "uv run pytest bindings/python/tests -q -p no:cacheprovider"
+step "python pure (xlframes)" "sh tools/verify_pure.sh && uv run python bindings/python-pure/tests_rust/facade_tests_vs_xlcells.py"
 if [ -z "$NO_WASM" ]; then
   step "wasm module (python)" "sh tools/build_wasm.sh"
   step "python tests on wasm" "XLCELLS_ENGINE=wasm uv run pytest bindings/python/tests -q -p no:cacheprovider"

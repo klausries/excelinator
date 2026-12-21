@@ -5,7 +5,9 @@ Excel-Mappen als Polars-Tabellen, die ihr Format behalten – in reinem Python.
 xlframes liest eine `.xlsx`-Datei in Polars, lässt Sie damit arbeiten wie mit jedem
 Polars-`LazyFrame` und schreibt das Ergebnis zurück. Dabei gehen weder Zahlenformate
 noch Schriften, Füllfarben, Rahmen oder Formeln verloren, und alles andere in der Mappe
-(Diagramme, Bilder, Kommentare, Pivot-Tabellen, Makros …) bleibt unberührt.
+(Diagramme, Bilder, Kommentare, Pivot-Tabellen, Makros …) bleibt unberührt. Nur wenn sich
+eine Mappe nicht auf ihre Originaldatei schreiben lässt (eine Excel-Tabelle kommt dazu oder
+wird länger), schreibt xlframes sie neu und warnt mit `LostPartsWarning`, was dabei fehlt.
 
 ```python
 import xlframes as xf
@@ -32,8 +34,9 @@ store.recalculate()  # rechnet ohne Mappe
 print(wb.to_polars_code("plan.xlsx"))  # die Mappe als Polars-Programm
 ```
 
-Installation: `pip install xlframes-0.3.1-py3-none-any.whl`. Abhängigkeiten sind nur
-`polars`, `openpyxl` und `pydantic`; es gibt keinen nativen Code außer dem von Polars.
+Installation: `pip install xlframes-0.4.0-py3-none-any.whl`. Abhängigkeiten sind nur
+`polars`, `pydantic` und `typing-extensions`; es gibt keinen nativen Code außer dem von Polars.
+Die Dateien liest und schreibt xlframes selbst, ohne openpyxl.
 
 Die ausführliche Anleitung steht in `docs/ANLEITUNG.md` (im Quellpaket und im
 Repository unter `bindings/python-pure/docs/`).

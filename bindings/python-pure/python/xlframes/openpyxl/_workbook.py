@@ -48,6 +48,7 @@ from xlframes.openpyxl.worksheet.pagebreak import ColBreak, RowBreak
 from xlframes.openpyxl.worksheet.properties import WorksheetProperties
 from xlframes.openpyxl.worksheet.protection import SheetProtection
 from xlframes.openpyxl.worksheet.views import SheetViewList
+from xlframes.xlsx import warn_lost
 from xlframes.xlsx.compat import Writer
 
 __all__ = ["CalcReport", "Workbook", "number"]
@@ -530,6 +531,8 @@ class Workbook:
         self._write_properties(w)
         if self._original is not None:
             data, self._kept_original = w.to_bytes_onto(self._original)
+            if not self._kept_original:
+                warn_lost(self._original, data)
             return data
         return w.to_bytes()
 

@@ -119,3 +119,42 @@ def test_objects_can_be_changed_on_a_loaded_workbook():
     assert got["Zwei & mehr"][0] == {"Lokal": "'Zwei & mehr'!$A$1"}
     before, after = parts(data), parts(out)
     assert {n for n in before if after.get(n) != before[n]} <= {"xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/_rels/sheet1.xml.rels", "[Content_Types].xml"}
+
+
+def _with_parts(data, parts):
+    import zipfile
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as dst:
+        for item in src.infolist():
+            dst.writestr(item, src.read(item.filename))
+        for name, body in parts.items():
+            dst.writestr(name, body)
+    return out.getvalue()
+
+
+def test_a_workbook_written_anew_says_what_it_lost():
+    # A table made longer cannot be written onto the original file: what the new file lacks
+    # (macros, pivot tables, charts, …) is said, not lost without a word.
+    import warnings
+    import polars as pl
+    from xlcells.openpyxl.worksheet.table import Table
+    wb = facade.Workbook()
+    ws = wb.active
+    ws.title = "Orders"
+    for row in [["item", "qty"], ["a", 2], ["b", 3]]:
+        ws.append(row)
+    ws.add_table(Table(displayName="Orders", ref="A1:B3"))
+    out = io.BytesIO()
+    wb.save(out)
+    wb = facade.load_workbook(io.BytesIO(_with_parts(out.getvalue(), {"xl/vbaProject.bin": b"x"})))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        wb.save(io.BytesIO())
+    orders = wb.regions["Orders"]
+    with pytest.warns(facade.LostPartsWarning, match="1 of 1 VBA macros"):
+        orders.write(pl.concat([orders.to_polars(), orders.to_polars()]))
+    wb2 = facade.load_workbook(io.BytesIO(_with_parts(out.getvalue(), {"xl/vbaProject.bin": b"x"})))
+    wb2.active["D1"] = "more"
+    wb2.active.add_table(Table(displayName="More", ref="D1:D2"))
+    with pytest.warns(facade.LostPartsWarning, match="VBA macros"):
+        wb2.save(io.BytesIO())

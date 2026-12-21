@@ -23,7 +23,7 @@ from xlframes.look import Looker as _Looker
 from xlframes.regions import Region, RegionDict, region_dicts, region_frame_named, regions, verify_named, write_named
 from xlframes.store import _entry
 from xlframes.xlsx import Book as _Book
-from xlframes.xlsx import read_book, update_bytes_report
+from xlframes.xlsx import read_book, update_bytes_report, warn_lost
 
 __all__ = ["Book", "CalcResult", "Looker", "calculate", "recalculation"]
 
@@ -127,7 +127,10 @@ class Book:
 
     def to_bytes(self) -> bytes:
         """The workbook as an xlsx file, written onto the file it was read from (as the Rust extension)."""
-        return update_bytes_report(self._original, self._wb)[0]
+        data, kept = update_bytes_report(self._original, self._wb)
+        if not kept:
+            warn_lost(self._original, data)
+        return data
 
     # --- regions ---------------------------------------------------------------------
     def _found(self) -> list[Region]:
@@ -194,6 +197,7 @@ store_mark = _entry.store_mark
 store_restore = _entry.store_restore
 store_set_cells = _entry.store_set_cells
 store_set_logic = _entry.store_set_logic
+store_save_model = _entry.store_save_model
 store_recalculate = _entry.store_recalculate
 store_change = _entry.store_change
 store_port = _entry.store_port

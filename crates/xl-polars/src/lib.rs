@@ -135,6 +135,7 @@ fn fresh(path: &std::path::Path) -> Result<(std::fs::File, std::path::PathBuf), 
 }
 
 fn placed(beside: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
+    xl_engine::store::synced(beside).map_err(|e| e.to_string())?;
     std::fs::rename(beside, path).map_err(|e| e.to_string())
 }
 
@@ -151,6 +152,11 @@ pub const POLARS_VERSION: &str = polars::VERSION;
 #[derive(Default)]
 pub struct Polars {
     executor: builtin::PolarsExecutor,
+}
+
+/// A type whose values hold values: what a text becomes only through JSON.
+fn nested(d: &DataType) -> bool {
+    matches!(d, DataType::List(_) | DataType::Array(_, _) | DataType::Struct(_))
 }
 
 impl xl_engine::store::Backend for Polars {
@@ -211,7 +217,7 @@ impl xl_engine::store::Backend for Polars {
             .filter(|&k| data.text(k).is_some())
             .filter(|&k| {
                 let one = data.take(&[k]);
-                let fits = types::series_of("v", &one, &types::type_of(one.type_name()).unwrap_or(DataType::String)).ok().and_then(|s| s.strict_cast(&to).ok()).is_some_and(|s| s.null_count() == 0);
+                let fits = !nested(&to) && types::series_of("v", &one, &types::type_of(one.type_name()).unwrap_or(DataType::String)).ok().and_then(|s| s.strict_cast(&to).ok()).is_some_and(|s| s.null_count() == 0);
                 !fits && types::series_of("v", &one, &to).is_err()
             })
             .collect())
@@ -342,9 +348,11 @@ impl xl_engine::store::Backend for Polars {
         // (text to a list, say), else by Polars' cast, which keeps what it can.
         // A category is its text (Polars would give its number in the list of categories).
         let old = if matches!(old.dtype(), DataType::Categorical(_, _) | DataType::Enum(_, _)) { old.cast(&DataType::String).map_err(|e| e.to_string())? } else { old };
+        // A text to a list, an array or a struct is read as JSON: Polars' cast would make each
+        // text a list of itself and lose what it held without a word.
         let new = match old.strict_cast(&to) {
-            Ok(new) => new,
-            Err(_) => types::series_of(column, &types::data_of(&old)?, &to)?,
+            Ok(new) if !(old.dtype() == &DataType::String && nested(&to)) => new,
+            _ => types::series_of(column, &types::data_of(&old)?, &to)?,
         };
         df.with_column(new.with_name(column.into()).into()).map_err(|e| e.to_string())?;
         let (file, beside) = fresh(path)?;

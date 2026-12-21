@@ -85,9 +85,9 @@ __all__ = [
     "beside", "catalog", "check", "check_logic", "connect_sql", "copy_sheet", "create", "file_name", "kept_notes",
     "known_regions", "model", "note_held", "noted_files", "patch", "paths", "pending", "put", "read_frame",
     "read_model", "read_parquet", "read_region", "read_wide", "read_workbook", "recalculate", "recalculate_files",
-    "recalculate_files_where", "regions_of", "rename_region", "run", "run_with", "save_found", "set_cells",
-    "set_logic", "set_model_logic", "stacks", "tables", "wide", "without_value", "workbook_of", "write_frame",
-    "write_outside", "write_parquet",
+    "recalculate_files_where", "regions_of", "rename_region", "run", "run_with", "save_found", "save_model",
+    "set_cells", "set_logic", "set_model_logic", "stacks", "tables", "wide", "without_value", "workbook_of",
+    "write_frame", "write_outside", "write_parquet",
 ]  # fmt: skip
 
 #: The key of a Parquet file's metadata that holds its note.
@@ -670,6 +670,15 @@ def write_frame(b: Backend, dir_: Path, name: str, df: pl.DataFrame) -> None:
         mark_pending(dir_)
         return
 
+    # A column the region does not have would be lost (the model and the workbook do not know it):
+    # the frame is refused, with those columns named.
+    unknown = [c for c in df.columns if c not in old.columns]
+    if unknown:
+        raise StoreError(
+            f"{debug(name)} has no columns {debug_list(unknown)}: a frame written to it has only columns it has, "
+            f"of {debug_list(old.columns)}"
+        )
+
     # Columns not given stay: with their values while the rows are the same, empty when the
     # number of rows changes. A plain value in a calculated column stays at its row either way.
     def fixed(column: str) -> list[int]:
@@ -689,8 +698,6 @@ def write_frame(b: Backend, dir_: Path, name: str, df: pl.DataFrame) -> None:
             columns.append(c)
         else:
             columns.append(_nulls_keeping(c, df.height, fixed(c.name)))
-    have = set(old.columns)
-    columns.extend(c for c in df.iter_columns() if c.name not in have)
     write_parquet(b, path, new_frame(df.height, columns), note)
     mark_pending(dir_)
 
@@ -1506,6 +1513,22 @@ def set_model_logic(dir_: Path, region: str, name: str, logic: str | None) -> No
         o.pop("logic", None)
     path = dir_ / MODEL
     _io("cannot write", path, lambda: _undo.put(path, _json.dumps(cast("Json", m), pretty=True)))
+    mark_pending(dir_)
+
+
+def save_model(dir_: Path, model: str) -> None:
+    """Write a changed model document (`model.json`, the JSON text of an object) as the store writes it.
+
+    `run` takes the logic changed there into the workbook.
+    """
+    try:
+        m = _json.loads(model)
+    except ValueError as e:
+        raise StoreError(f"the model is not JSON: {e}") from None
+    if not isinstance(m, dict):
+        raise StoreError("the model is no JSON object")
+    path = dir_ / MODEL
+    _io("cannot write", path, lambda: _undo.put(path, _json.dumps(m, pretty=True)))
     mark_pending(dir_)
 
 

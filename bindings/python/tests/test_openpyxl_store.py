@@ -179,3 +179,21 @@ def test_a_range_given_is_a_table_as_excel_makes_one(tmp_path):
     assert ws.tables["Kern"].ref == "A2:D6"
     with pytest.raises(ValueError, match="tables_overlap"):
         store.define_table("Sales", "C2:F6", "Zwei")
+
+
+def test_a_model_saved_is_a_change_and_a_frame_that_does_not_fit_is_refused(tmp_path):
+    store = book().to_store(tmp_path / "s")
+    was = (tmp_path / "s" / "model.json").read_text(encoding="utf-8")
+    m = store.model
+    m["x_extra"] = 1e-05
+    v = store.version
+    store.save_model(m)
+    # One change, written as the engine writes JSON; it can be undone.
+    assert store.version == v + 1
+    assert '"x_extra": 0.00001' in (tmp_path / "s" / "model.json").read_text(encoding="utf-8")
+    store.undo()
+    assert (tmp_path / "s" / "model.json").read_text(encoding="utf-8") == was
+    before = store.read("Orders")
+    with pytest.raises(ValueError, match=r'"Orders" has no columns \["zzz"\]'):
+        store.write("Orders", pl.DataFrame({"zzz": [1]}))
+    assert store.read("Orders").equals(before)

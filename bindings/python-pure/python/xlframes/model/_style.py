@@ -85,11 +85,20 @@ def rust_number(n: float) -> str:
         return "inf" if n > 0 else "-inf"
     a = abs(n)
     if a != 0.0 and not 1e-5 <= a < 1e16:
-        # Python's repr is scientific exactly there (exponent below -4 or from 16 on).
-        mantissa, _, exponent = repr(n).partition("e")
-        mantissa = mantissa.removesuffix(".0")
-        return f"{mantissa}E{int(exponent)}"
+        return rust_exp(n, "E")
     return rust_display(n)
+
+
+def _shortest(n: float) -> Decimal:
+    """The shortest digits that give `n` back, of two as near the one Rust takes (a finite `n`)."""
+    shortest = Decimal(repr(n))
+    # Of two shortest spellings exactly as far from the number, Python takes the even last
+    # digit, Rust the one further from zero (`0.5 + 2**-17` is `0.5000076293945313` in Rust).
+    step = Decimal(1).scaleb(shortest.as_tuple().exponent)  # type: ignore[arg-type]
+    up = shortest.copy_abs() + step
+    if (Decimal(n).copy_abs() - shortest.copy_abs()) * 2 == step and float(up) == abs(n):
+        shortest = up.copy_sign(shortest)
+    return shortest
 
 
 def rust_display(n: float) -> str:
@@ -98,17 +107,30 @@ def rust_display(n: float) -> str:
         return "NaN"
     if math.isinf(n):
         return "inf" if n > 0 else "-inf"
-    shortest = Decimal(repr(n))
-    # Of two shortest spellings exactly as far from the number, Python takes the even last
-    # digit, Rust the one further from zero (`0.5 + 2**-17` is `0.5000076293945313` in Rust).
-    step = Decimal(1).scaleb(shortest.as_tuple().exponent)  # type: ignore[arg-type]
-    up = shortest.copy_abs() + step
-    if (Decimal(n).copy_abs() - shortest.copy_abs()) * 2 == step and float(up) == abs(n):
-        shortest = up.copy_sign(shortest)
-    text = format(shortest, "f")
+    text = format(_shortest(n), "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text
+
+
+def rust_exp(n: float, mark: str = "e") -> str:
+    """A finite number as Rust's `{:e}` (or `{:E}`) writes it: `1.5e-7`, `1e16`, `-2.25E3`."""
+    d = _shortest(n).normalize()
+    sign, digits, _ = d.as_tuple()
+    rest = "".join(map(str, digits[1:]))
+    mantissa = str(digits[0]) + ("." + rest if rest else "")
+    return f"{'-' if sign else ''}{mantissa}{mark}{d.adjusted()}"
+
+
+def rust_debug(n: float) -> str:
+    """A number as Rust's `{:?}` writes it: `1.5`, `2.0`, `1e16`, `1.5e-5` (NaN and infinities as `repr`)."""
+    if not math.isfinite(n):
+        return repr(n)
+    a = abs(n)
+    if a != 0.0 and not 1e-4 <= a < 1e16:
+        return rust_exp(n)
+    text = rust_display(n)
+    return text if "." in text else text + ".0"
 
 
 def _looks_like_escape(s: str, i: int) -> bool:

@@ -544,6 +544,14 @@ fn reading<T>(dir: &str, f: impl FnOnce(&std::path::Path) -> Result<T, String>) 
     xl_engine::store::guarded(dir, xl_engine::store::Access::Read, "", None, || f(dir))
 }
 
+/// Write a changed model document of a store (the JSON text of an object), as one change
+/// of the store; `run` takes its logic into the workbook.
+#[pyfunction]
+#[pyo3(signature = (dir, model, seen=None))]
+fn store_save_model(py: Python<'_>, dir: &str, model: &str, seen: Option<u64>) -> PyResult<()> {
+    py.detach(|| changing(dir, seen, "model", |d| xl_engine::store::save_model(d, model))).map_err(PyValueError::new_err)
+}
+
 /// Give a column or cell of a store's model its logic (`None`: plain data again); `run`
 /// takes it into the workbook.
 #[pyfunction]
@@ -832,6 +840,7 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(store_remember, m)?)?;
     m.add_function(wrap_pyfunction!(store_version, m)?)?;
     m.add_function(wrap_pyfunction!(store_set_logic, m)?)?;
+    m.add_function(wrap_pyfunction!(store_save_model, m)?)?;
     m.add_function(wrap_pyfunction!(store_undo, m)?)?;
     m.add_function(wrap_pyfunction!(store_set_cells, m)?)?;
     m.add_function(wrap_pyfunction!(store_write, m)?)?;

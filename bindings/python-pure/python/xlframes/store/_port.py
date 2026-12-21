@@ -34,7 +34,7 @@ from xlframes.regions._find import dtype_name
 from xlframes.xlsx import Book
 from xlframes.xlsx._cells import KIND_BLANK, KIND_BOOL, KIND_NUMBER
 
-from . import _codegen, _json, _store
+from . import _codegen, _json, _pycode, _store
 from ._backend import Backend
 from ._query import array, at, obj
 from ._said import StoreError
@@ -118,6 +118,22 @@ def file_name(region: str) -> str:
     return f"{safe.strip()}.parquet"
 
 
+def toml_text(s: str) -> str:
+    """A text inside a basic string of TOML (`"…"`).
+
+    The quote, the backslash and what is no character to show are written as escapes.
+    """
+    out: list[str] = []
+    for c in s:
+        if c in '"\\':
+            out.append("\\" + c)
+        elif _pycode.comment(c) != c:
+            out.append(f"\\u{ord(c):04X}")
+        else:
+            out.append(c)
+    return "".join(out)
+
+
 def project_name(title: str) -> str:
     """The name of the project's package: lower case letters, digits and dashes."""
     s = "".join(c.lower() if c.isascii() and c.isalnum() else "-" for c in title)
@@ -183,7 +199,7 @@ def calc_py(source: str, items: list[PortItem], title: str) -> tuple[str, list[P
             head = head[end + 4 :].lstrip("\n")
     head = head.replace("import xlcells.openpyxl as xo", "from . import xl as xo")
     out = (
-        f'"""{title} as a Polars program (written by xlcells; from here on yours to change).\n\n'
+        f'"""{_pycode.doc(title)} as a Polars program (written by xlcells; from here on yours to change).\n\n'
         "`calculate(folder)` reads the inputs of a folder (as data/) and gives every region of the\n"
         "workbook as a frame, with its calculated columns and cells worked out in the order of\n"
         "their dependence. Each is marked with its logic in the workbook; check.py tells whether\n"
@@ -417,8 +433,8 @@ def _write_once(  # noqa: PLR0913, PLR0917 - as Rust's
     )  # fmt: skip
     _put(dest, files, "README.md", readme.encode())
     pyproject = (
-        _template("pyproject.toml").replace("@NAME@", project_name(title)).replace("@TITLE@", title)
-        .replace("@WORKBOOK@", workbook_name)
+        _template("pyproject.toml").replace("@NAME@", project_name(title)).replace("@TITLE@", toml_text(title))
+        .replace("@WORKBOOK@", toml_text(workbook_name))
     )  # fmt: skip
     _put(dest, files, "pyproject.toml", pyproject.encode())
     return replace(port, files=files)

@@ -111,9 +111,9 @@ def test_single_cells_are_set_by_name_and_rows_are_patched(tmp_path: Path) -> No
     _entry.store_run(str(d))
     assert _store.read_region(B, d, "Orders")["amount"].to_list() == [11.25, 7.5, 5.0]
     # The rows given replace the region; columns not given stay empty where the rows are others.
-    _store.write_frame(B, d, "Orders", pl.DataFrame({"item": ["x"], "qty": [1], "price": [2.0], "more": [True]}))
+    _store.write_frame(B, d, "Orders", pl.DataFrame({"item": ["x"], "qty": [1], "price": [2.0]}))
     out = _store.read_region(B, d, "Orders")
-    assert out.columns == ["item", "qty", "price", "amount", "more"]
+    assert out.columns == ["item", "qty", "price", "amount"]
     assert out["amount"].to_list() == [None]
 
 

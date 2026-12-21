@@ -89,6 +89,19 @@ impl Port {
     }
 }
 
+/// A text inside a basic string of TOML (`"…"`): the quote, the backslash and what is no
+/// character to show written as escapes.
+fn toml_text(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '"' => "\\\"".to_string(),
+            '\\' => "\\\\".to_string(),
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => format!("\\u{:04X}", c as u32),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
 /// The file of a region in data/ and expected/ (a name every system takes).
 fn file_name(region: &str) -> String {
     let safe: String = region.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.') { c } else { '_' }).collect();
@@ -150,7 +163,8 @@ fn calc_py(source: &str, items: &mut [PortItem], title: &str) -> Result<String, 
     }
     let head = head.replace("import xlcells.openpyxl as xo", "from . import xl as xo");
     let mut out = format!(
-        "\"\"\"{title} as a Polars program (written by xlcells; from here on yours to change).\n\n`calculate(folder)` reads the inputs of a folder (as data/) and gives every region of the\nworkbook as a frame, with its calculated columns and cells worked out in the order of\ntheir dependence. Each is marked with its logic in the workbook; check.py tells whether\nits values are right. A `rest` (see README.md) is not ported yet: replace its line\nwith Polars code of your own.\n\"\"\"\n"
+        "\"\"\"{} as a Polars program (written by xlcells; from here on yours to change).\n\n`calculate(folder)` reads the inputs of a folder (as data/) and gives every region of the\nworkbook as a frame, with its calculated columns and cells worked out in the order of\ntheir dependence. Each is marked with its logic in the workbook; check.py tells whether\nits values are right. A `rest` (see README.md) is not ported yet: replace its line\nwith Polars code of your own.\n\"\"\"\n",
+        crate::pycode::doc(&title)
     );
     out.push_str(&head);
     if !out.ends_with("\n\n\n") {
@@ -304,12 +318,17 @@ fn write_once(b: &dyn Backend, dir: &Path, dest: &Path, accuracy: Accuracy, engi
         .collect();
     let readme = README.replace("@TITLE@", &title).replace("@WORKBOOK@", &workbook_name).replace("@SUMMARY@", &port.summary()).replace("@ITEMS@\n", &table);
     put(dest, &mut files, "README.md", readme.as_bytes())?;
-    put(dest, &mut files, "pyproject.toml", PYPROJECT.replace("@NAME@", &project_name(&title)).replace("@TITLE@", &title).replace("@WORKBOOK@", &workbook_name).as_bytes())?;
+    put(dest, &mut files, "pyproject.toml", PYPROJECT.replace("@NAME@", &project_name(&title)).replace("@TITLE@", &toml_text(&title)).replace("@WORKBOOK@", &toml_text(&workbook_name)).as_bytes())?;
     Ok(Port { files, ..port })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_title_is_text_in_toml() {
+        assert_eq!(super::toml_text("Budget \"2027\" C:\\x\n\u{2028}"), "Budget \\\"2027\\\" C:\\\\x\\u000A\\u2028");
+    }
+
     #[test]
     fn functions_of_the_moment_are_known_by_name() {
         assert!(super::volatile("TODAY()"));

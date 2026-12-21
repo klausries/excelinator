@@ -13,7 +13,7 @@ import re
 
 import polars as pl
 
-from xlframes.model._style import rust_display
+from xlframes.model._style import rust_display, rust_exp
 
 from ._find import dtype_name
 from ._model import RegionError
@@ -88,8 +88,7 @@ def float_text(x: float) -> str:
         return f"{x:.1f}"
     a = abs(x)
     if a >= 1e16 or a < 1e-5:
-        mantissa, _, exponent = repr(x).partition("e")
-        return f"{mantissa}e{int(exponent)}"
+        return rust_exp(x)
     return rust_display(x)
 
 

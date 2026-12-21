@@ -569,3 +569,15 @@ def test_notes_of_the_folder_after_changes(tmp_path: Path) -> None:
     assert set(notes(d)) == {"T"}
     assert not _tables.is_derived(B, d, "T")
     assert not _tables.is_derived(B, tmp_path / "missing", "T")
+
+
+def test_a_text_that_is_a_list_in_json_becomes_that_list(tmp_path: Path) -> None:
+    d = folder(tmp_path, L=pl.DataFrame({"l": ["[1, 2]", "[3]"], "bad": ["[1]", "x"]}))
+    call(d, "adopt")
+    assert _tables.misfits(B, d, "L", "l", "List(Int64)") == (0, [])
+    call(d, "set_type", table="L", column="l", dtype="List(Int64)")
+    assert read(d, "L")["l"].to_list() == [[1, 2], [3]]
+    assert _tables.misfits(B, d, "L", "bad", "List(Int64)") == (1, [(1, "x")])
+    with pytest.raises(StoreError, match="no JSON"):
+        call(d, "set_type", table="L", column="bad", dtype="List(Int64)")
+    assert read(d, "L")["bad"].dtype == pl.String

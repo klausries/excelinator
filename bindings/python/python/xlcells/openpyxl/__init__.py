@@ -24,12 +24,13 @@ import datetime as _dt
 import re as _re
 
 from .. import _xlcells
-from . import utils
+from . import _lost, utils
+from ._lost import LostPartsWarning
 from .utils import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
 from ._rich import CellRichText, _from_xml as _rich_from_xml
 
-__all__ = ["Workbook", "load_workbook", "open_store", "recalculate", "read_note", "NOTE_KEY", "Image", "Comment", "DefinedName", "DataValidation", "Hyperlink", "Font", "PatternFill", "Border", "Side", "Alignment", "Color", "utils"]
+__all__ = ["Workbook", "LostPartsWarning", "load_workbook", "open_store", "recalculate", "read_note", "NOTE_KEY", "Image", "Comment", "DefinedName", "DataValidation", "Hyperlink", "Font", "PatternFill", "Border", "Side", "Alignment", "Color", "utils"]
 
 _open_file = _builtins.open  # `open` below is openpyxl's alias of load_workbook
 _EPOCH_1900 = _dt.datetime(1899, 12, 30)
@@ -1642,6 +1643,8 @@ class Workbook:
             w.set_properties_xml("app", self._loaded_props["app"][0])
         if self._original is not None:
             data, self._kept_original = w.to_bytes_onto(self._original)
+            if not self._kept_original:
+                _lost.warn_lost(self._original, data)
             return data
         return w.to_bytes()
 

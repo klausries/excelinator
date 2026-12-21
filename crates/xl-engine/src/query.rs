@@ -252,7 +252,7 @@ pub fn column_renamed(steps: &[J], table: &str, from: &str, to: &str) -> Vec<J> 
             }
             for key in ["when", "expr"] {
                 if let Some(e) = s[key].as_str() {
-                    s[key] = json!(e.replace(&format!("\"{from}\""), &format!("\"{to}\"")).replace(&format!("'{from}'"), &format!("'{to}'")));
+                    s[key] = json!(expr_renamed(e, from, to));
                 }
             }
             // A step that renames it ends what is renamed here.
@@ -264,9 +264,146 @@ pub fn column_renamed(steps: &[J], table: &str, from: &str, to: &str) -> Vec<J> 
         .collect()
 }
 
+/// The functions of `pl` whose texts given by place are columns (`pl.col("qty")`,
+/// `pl.sum("qty")`, `pl.concat_str("a", "b")`); `.over("region")` is the one method.
+const NAMING: [&str; 20] = [
+    "col", "sum", "mean", "median", "min", "max", "first", "last", "count", "n_unique", "concat_str", "coalesce", "max_horizontal",
+    "min_horizontal", "sum_horizontal", "mean_horizontal", "all_horizontal", "any_horizontal", "struct", "concat_list",
+];
+
+/// A Polars expression (`pl.col("qty") * 2`) with the column `from` named `to`: only the
+/// texts that name a column (by place in `pl.col(…)` and the like, see [`NAMING`]) are
+/// written anew, with `to` quoted as the text was; a text that is a value
+/// (`pl.col("kind") == "status"`) stays. What cannot be read stays as it is.
+pub fn expr_renamed(e: &str, from: &str, to: &str) -> String {
+    let c: Vec<char> = e.chars().collect();
+    // The tokens: (start, end, what: a name, a symbol, or a text with its quote).
+    enum Tok {
+        Name(String),
+        Sym(char),
+        Text(String, char),
+    }
+    let mut toks: Vec<(usize, usize, Tok)> = Vec::new();
+    let mut i = 0;
+    while let Some(&ch) = c.get(i) {
+        let at = i;
+        let next = c.get(i + 1).copied();
+        if ch.is_whitespace() {
+            i += 1;
+        } else if matches!(ch, 'r' | 'R') && matches!(next, Some('"' | '\'')) {
+            let q = next.unwrap_or('"');
+            let Some(end) = c.iter().skip(i + 2).position(|&x| x == q).map(|k| k + i + 2) else { return e.to_string() };
+            toks.push((at, end + 1, Tok::Text(c[i + 2..end].iter().collect(), q)));
+            i = end + 1;
+        } else if ch.is_alphanumeric() || ch == '_' {
+            while c.get(i).is_some_and(|x| x.is_alphanumeric() || *x == '_') {
+                i += 1;
+            }
+            toks.push((at, i, Tok::Name(c[at..i].iter().collect())));
+        } else if matches!(ch, '"' | '\'') {
+            let mut s = String::new();
+            i += 1;
+            loop {
+                let Some(&x) = c.get(i) else { return e.to_string() };
+                if x == ch {
+                    break;
+                }
+                if x == '\\' {
+                    i += 1;
+                    let esc = c.get(i).copied().unwrap_or('\\');
+                    s.push(match esc {
+                        'n' => '\n',
+                        't' => '\t',
+                        other => other,
+                    });
+                } else {
+                    s.push(x);
+                }
+                i += 1;
+            }
+            i += 1;
+            toks.push((at, i, Tok::Text(s, ch)));
+        } else {
+            i += 1;
+            toks.push((at, i, Tok::Sym(ch)));
+        }
+    }
+    let sym = |k: Option<usize>, x: char| k.and_then(|k| toks.get(k)).is_some_and(|t| matches!(t.2, Tok::Sym(s) if s == x));
+    let name = |k: Option<usize>| match k.and_then(|k| toks.get(k)) {
+        Some((_, _, Tok::Name(n))) => Some(n.as_str()),
+        _ => None,
+    };
+    // Each bracket open: whether the texts by place in it name columns.
+    let mut open: Vec<bool> = Vec::new();
+    let mut hits: Vec<(usize, usize, char)> = Vec::new();
+    for (k, (start, end, t)) in toks.iter().enumerate() {
+        let before = k.checked_sub(1);
+        let by_place = sym(before, '(') || sym(before, ',') || sym(before, '[');
+        match t {
+            Tok::Sym('(') => {
+                let called = name(before);
+                let dot = sym(k.checked_sub(2), '.');
+                let of_pl = name(k.checked_sub(3)) == Some("pl") && !sym(k.checked_sub(4), '.');
+                open.push(dot && called.is_some_and(|n| if of_pl { NAMING.contains(&n) } else { n == "over" }));
+            }
+            Tok::Sym('[') => open.push(by_place && open.last().copied().unwrap_or(false)),
+            Tok::Sym(')' | ']') => {
+                open.pop();
+            }
+            Tok::Text(s, q) if s == from && by_place && open.last().copied().unwrap_or(false) => {
+                let after = Some(k + 1);
+                if sym(after, ')') || sym(after, ',') || sym(after, ']') {
+                    hits.push((*start, *end, *q));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = String::new();
+    let mut i = 0;
+    for (start, end, q) in hits {
+        out.extend(&c[i..start]);
+        out.push(q);
+        for x in to.chars() {
+            match x {
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\t' => out.push_str("\\t"),
+                x if x == q => {
+                    out.push('\\');
+                    out.push(x);
+                }
+                x => out.push(x),
+            }
+        }
+        out.push(q);
+        i = end;
+    }
+    out.extend(&c[i..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_column_is_renamed_where_it_is_named_and_a_text_that_is_a_value_stays() {
+        let r = |e: &str, from: &str, to: &str| expr_renamed(e, from, to);
+        let when = r#"pl.when(pl.col("kind") == "status").then(1).otherwise(0)"#;
+        assert_eq!(r(when, "status", "state"), when);
+        assert_eq!(r(when, "kind", "art"), r#"pl.when(pl.col("art") == "status").then(1).otherwise(0)"#);
+        assert_eq!(r("pl.col('status').sum().over(\"status\", 'g') + pl.sum( 'status' )", "status", "s"), "pl.col('s').sum().over(\"s\", 'g') + pl.sum( 's' )");
+        assert_eq!(r(r#"pl.concat_str(["a", "b"], separator="a") + pl.lit("a")"#, "a", "x"), r#"pl.concat_str(["x", "b"], separator="a") + pl.lit("a")"#);
+        assert_eq!(r(r#"pl.col("a").str.contains("a") | pl.col("a" + "b") | x.pl.col("a")"#, "a", "x"), r#"pl.col("x").str.contains("a") | pl.col("a" + "b") | x.pl.col("a")"#);
+        // The new name quoted as the text was; what is no expression stays.
+        assert_eq!(r(r#"pl.col(r"a\d")"#, r"a\d", "q\"'\\\n\t"), r#"pl.col("q\"'\\\n\t")"#);
+        assert_eq!(r("pl.col('a')", "a", "it's"), r"pl.col('it\'s')");
+        assert_eq!(r(r#"pl.col("a\"b\n\t\x")"#, "a\"b\n\tx", "c"), r#"pl.col("c")"#);
+        for broken in [r#"pl.col("a)"#, r#"pl.col(r"a)"#, r#"pl.col("a\"#, "pl.col(\"a\")) ) ] pl.col(\"a\")"] {
+            assert_eq!(r(broken, "a", "b"), broken.replace("pl.col(\"a\")) ) ] pl.col(\"a\")", "pl.col(\"b\")) ) ] pl.col(\"b\")"));
+        }
+    }
 
     #[test]
     fn the_older_form_is_these_steps() {

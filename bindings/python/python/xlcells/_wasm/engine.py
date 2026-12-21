@@ -170,6 +170,10 @@ def store_set_logic(dir, region, name, logic, seen=None):
     call("store_set_logic", _path(dir), region, name, logic, seen)
 
 
+def store_save_model(dir, model, seen=None):
+    call("store_save_model", _path(dir), model, seen)
+
+
 def store_set_cells(dir, cells, seen=None):
     return _report(call("store_set_cells", _path(dir), cells, seen))
 

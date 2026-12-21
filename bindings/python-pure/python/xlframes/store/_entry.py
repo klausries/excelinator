@@ -45,6 +45,7 @@ __all__ = [
     "store_rename_region",
     "store_restore",
     "store_run",
+    "store_save_model",
     "store_set_cells",
     "store_set_logic",
     "store_tables",
@@ -84,6 +85,11 @@ def _reading(dir_: str, f: Callable[[Path], T]) -> T:
 
 def _run_tuple(r: _store.RunReport) -> RunTuple:
     return r.formula_cells, r.computed, r.not_computed, r.regions, r.logic_changed
+
+
+def store_save_model(dir_: str, model: str, seen: int | None = None) -> None:
+    """Write a changed model document of a store (the JSON text of an object), as one change of the store."""
+    _changing(dir_, seen, "model", lambda d: _store.save_model(d, model))
 
 
 def store_set_logic(dir_: str, region: str, name: str, logic: str | None, seen: int | None = None) -> None:

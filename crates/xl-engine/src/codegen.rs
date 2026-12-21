@@ -97,19 +97,7 @@ fn unquoted(s: &str) -> String {
 }
 
 fn py_str(s: &str) -> String {
-    let mut out = String::from("\"");
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    crate::pycode::quote(s)
 }
 
 const KEYWORDS: [&str; 40] = [
@@ -910,7 +898,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
     let uses_plan = steps.iter().any(|s| s.polars.is_err() && matches!(s.plan, Some(Ok(_))));
     let mut src = String::new();
     let mut items = Vec::new();
-    src.push_str(&format!("\"\"\"{} as a Polars program (written by xlcells).\n\nThe regions of the workbook are loaded as dataframes, every calculated column and cell\nis worked out again, and the results are compared with the workbook at the end.\n\"\"\"\n", file.replace('"', "'")));
+    src.push_str(&format!("\"\"\"{} as a Polars program (written by xlcells).\n\nThe regions of the workbook are loaded as dataframes, every calculated column and cell\nis worked out again, and the results are compared with the workbook at the end.\n\"\"\"\n", crate::pycode::doc(file)));
     src.push_str("import polars as pl\n\nimport xlcells.openpyxl as xo\n\n");
     let mut uses_value = false;
     let mut body = String::new();
@@ -921,7 +909,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
         let calculated: Vec<String> = r.columns.iter().filter(|c| c.formula.is_some()).map(|c| py_str(&c.name)).collect();
         // strict=False: data without the calculated columns (a ported project's inputs) is fine too.
         let drop = if calculated.is_empty() { String::new() } else { format!(".drop({}, strict=False)", calculated.join(", ")) };
-        body.push_str(&format!("{var} = regions[{}].to_polars(){drop}  # {} {sheet}!{}\n", py_str(&r.name), r.kind.as_str(), r.range()));
+        body.push_str(&format!("{var} = regions[{}].to_polars(){drop}  # {} {}!{}\n", py_str(&r.name), r.kind.as_str(), crate::pycode::comment(sheet), r.range()));
         for cell in r.cells.iter().filter(|c| c.formula.is_none()) {
             body.push_str(&format!("{} = _value({var}[{}][0])\n", translator.scalars[&(k, cell.name.clone())], py_str(&cell.name)));
             uses_value = true;
@@ -940,8 +928,8 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
         let var = &translator.frames[*k];
         let is_cell = r.kind == RegionKind::Cells;
         let title = if is_cell { format!("{}: {}", r.name, name) } else { format!("{}[{}]", r.name, name) };
-        // A name with a line break would end the comment.
-        let title = title.replace(['\n', '\r'], " ");
+        // A name with a line break would end the comment (and what follows would be code).
+        let title = crate::pycode::comment(&title);
         let line = body.lines().count() + 1;
         let (fallback, check) = if is_cell {
             let scalar = &translator.scalars[&step.key];
@@ -949,7 +937,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
         } else {
             (format!("{var} = {var}.with_columns(exact[{}][{}])", py_str(&r.name), py_str(name)), format!("{var}.select({})", py_str(name)))
         };
-        body.push_str(&format!("# {title}  ={}\n", step.logic.as_deref().unwrap_or(&step.formula).replace(['\n', '\r'], " ")));
+        body.push_str(&format!("# {title}  ={}\n", crate::pycode::comment(step.logic.as_deref().unwrap_or(&step.formula))));
         match &step.polars {
             Ok((pre, value)) => {
                 for line in pre {
@@ -966,7 +954,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
                 items.push(Item { region: r.name.clone(), name: name.clone(), formula: step.formula.clone(), how: "polars", reason: None, line, fallback, check });
             }
             Err(why) if matches!(step.plan, Some(Ok(_))) => {
-                body.push_str(&format!("#   by the engine's translation: {why}\n"));
+                body.push_str(&format!("#   by the engine's translation: {}\n", crate::pycode::comment(why)));
                 if let Some(Ok(p)) = &step.plan {
                     // What the translation took for granted is checked: if it does not hold
                     // any more, the engine's values are taken.
@@ -992,7 +980,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
                     Some(Err(no_plan)) => format!("{why}; no translation by the engine to write out: {no_plan}"),
                     _ => why.clone(),
                 };
-                body.push_str(&format!("#   by the engine: {why}\n"));
+                body.push_str(&format!("#   by the engine: {}\n", crate::pycode::comment(&why)));
                 body.push_str(&fallback);
                 body.push('\n');
                 uses_value |= is_cell;
@@ -1230,6 +1218,33 @@ mod tests {
         assert!(p.source.contains("exact = wb.evaluate("), "{}", p.source);
         assert!(p.source.contains("orders = orders.with_columns(exact[\"Orders\"][\"big\"])"), "{}", p.source);
         assert_eq!(p.items[3].reason.as_deref(), Some("the function TEXT"));
+    }
+
+    #[test]
+    fn a_name_never_becomes_code() {
+        // A workbook is input from anyone: a sheet, a table or a column may be named so that,
+        // written as it is into a comment or a docstring, it would end the line and run.
+        let mut wb = Workbook::default();
+        wb.sheets.push(Sheet { name: "S\nopen(\"PWNED\", \"w\")\r#\u{2028}x\u{85}".into(), ..Default::default() });
+        let c = &mut wb.cells;
+        for (k, h) in ["a", "b\u{2028}open(1)", "c"].iter().enumerate() {
+            c.push(0, 0, k as u32, Value::Text(h.to_string()), None, 0);
+        }
+        for r in 1..4u32 {
+            c.push(0, r, 0, Value::Number(r as f64), None, 0);
+            c.push(0, r, 1, Value::Number(0.0), Some(format!("A{}*2", r + 1)), 0);
+            c.push(0, r, 2, Value::Text("".into()), Some(format!("TEXT(A{},\"0\")", r + 1)), 0);
+        }
+        let p = polars_program(&wb, "C:\\Users\\me\\\"x\".xlsx", Accuracy::Plain, &[], None);
+        // Python ends a line at each of these (str.splitlines; the tokenizer at the first three).
+        let breaks = ['\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}'];
+        for line in p.source.split(|c| breaks.contains(&c)) {
+            assert!(!line.trim_start().starts_with("open("), "a name became code: {line:?}\n{}", p.source);
+        }
+        assert!(!p.source.chars().any(|c| breaks[2..].contains(&c)), "{}", p.source);
+        let doc = p.source.lines().next().unwrap_or_default();
+        assert!(doc.starts_with("\"\"\"C:/Users/me/'x'.xlsx as a Polars program"), "{doc}");
+        assert!(p.source.contains("xo.load_workbook(\"C:\\\\Users\\\\me\\\\\\\"x\\\".xlsx\")"), "{}", p.source);
     }
 
     #[test]

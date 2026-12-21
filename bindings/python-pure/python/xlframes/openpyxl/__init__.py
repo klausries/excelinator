@@ -83,13 +83,14 @@ from xlframes.openpyxl.utils import (
 )
 from xlframes.openpyxl.utils.exceptions import IllegalCharacterError
 from xlframes.openpyxl.worksheet.cell_range import CellRange, MultiCellRange
+from xlframes.xlsx import LostPartsWarning
 
 __all__ = [
     "EMPTY_CELL", "FORMAT_DATE_DATETIME", "FORMAT_DATE_TIME6", "FORMAT_DATE_TIMEDELTA", "FORMAT_DATE_YYYYMMDD2",
     "FORMAT_GENERAL", "NOTE_KEY", "Alignment", "ArrayFormula", "Border", "Cell", "CellIsRule", "CellRange",
     "CellRichText", "Color", "ColorScaleRule", "Comment", "ConditionalFormatting", "ConditionalFormattingList",
     "DataBarRule", "DataValidation", "DefinedName", "DifferentialStyle", "EmptyCell", "Fill", "Font", "FormulaRule",
-    "GradientFill", "Hyperlink", "IconSetRule", "IllegalCharacterError", "Image", "MergedCellRange",
+    "GradientFill", "Hyperlink", "IconSetRule", "IllegalCharacterError", "Image", "LostPartsWarning", "MergedCellRange",
     "MultiCellRange", "NamedStyle", "NamedStyleList", "PatternFill", "Protection", "ReadOnlyCell",
     "ReadOnlyWorksheet", "Rule", "Side", "Stop", "Workbook", "Worksheet", "WriteOnlyCell", "WriteOnlyWorksheet",
     "absolute_coordinate", "cell", "chart", "column_index_from_string", "comments", "coordinate_to_tuple",

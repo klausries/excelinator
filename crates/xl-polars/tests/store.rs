@@ -329,3 +329,88 @@ fn sheets_built_alike_are_one_table() {
     assert!(stacks(&dir).unwrap()[0].differs.is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn made(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("xl-store-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wb = sample();
+    create(&dir, &xl_cells::write_bytes(&wb).unwrap(), &wb, true).unwrap();
+    dir
+}
+
+#[test]
+fn a_frame_with_columns_the_table_has_not_is_refused() {
+    let dir = made("unknown");
+    let before = read_region(&dir, "Orders").unwrap();
+    let frame = xl_engine::frame![("item", vec!["a"]), ("zzz", vec![1i64]), ("yyy", vec![2i64])].unwrap();
+    let err = write_frame(&dir, "Orders", &frame).unwrap_err();
+    assert!(err.contains(r#""Orders" has no columns ["zzz", "yyy"]"#), "{err}");
+    assert_eq!(read_region(&dir, "Orders").unwrap().columns.len(), before.columns.len());
+    assert_eq!(column(&read_region(&dir, "Orders").unwrap(), "qty"), vec![1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn a_change_that_was_cut_off_is_taken_back_by_the_next_one() {
+    use xl_engine::store::{changed, hold, version, Access};
+    let dir = made("cut");
+    let model = fs::read_to_string(dir.join("model.json")).unwrap();
+    // A change whose program ends half way: `.busy` stays, the model is half written.
+    let mut busy = String::new();
+    changed(&dir, "me", None, "cut off", || {
+        busy = fs::read_to_string(dir.join(".undo/.busy")).unwrap();
+        fs::write(dir.join("model.json"), "{half").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    fs::write(dir.join(".undo/.busy"), &busy).unwrap();
+    let v = version(&dir);
+    // Who holds it alone next finds it so and takes the change back.
+    drop(hold(&dir, Access::Alone, "next").unwrap());
+    assert!(!dir.join(".undo/.busy").exists());
+    assert_eq!(fs::read_to_string(dir.join("model.json")).unwrap(), model);
+    assert_eq!(version(&dir), v - 1);
+    // A `.busy` that is no step of this store is only taken away.
+    fs::write(dir.join(".undo/.busy"), "999").unwrap();
+    changed(&dir, "me", None, "next", || Ok(())).unwrap();
+    assert!(!dir.join(".undo/.busy").exists());
+    assert_eq!(fs::read_to_string(dir.join("model.json")).unwrap(), model);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_that_fails_and_cannot_be_taken_back_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = made("half");
+    let err = xl_engine::store::changed(&dir, "me", None, "fails", || {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        Err::<(), _>("it failed".to_string())
+    })
+    .unwrap_err();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(err.starts_with("it failed, and the store could not be put back as it was ("), "{err}");
+    assert!(err.ends_with(&format!("): {} may be half changed", dir.display())), "{err}");
+    // `.busy` stays: the next change takes it back.
+    assert!(dir.join(".undo/.busy").exists());
+    xl_engine::store::changed(&dir, "me", None, "next", || Ok(())).unwrap();
+    assert!(!dir.join(".undo/.busy").exists());
+    assert!(read_model(&dir).is_ok());
+}
+
+#[test]
+fn a_model_saved_is_a_change_of_the_store() {
+    use xl_engine::store::{changed, undo, version};
+    let dir = made("model");
+    let was = fs::read_to_string(dir.join("model.json")).unwrap();
+    let mut m = read_model(&dir).unwrap();
+    m["regions"][0]["x_extra"] = json!(1e-05);
+    let v = version(&dir);
+    changed(&dir, "me", Some(v), "model", || xl_engine::store::save_model(&dir, &m.to_string())).unwrap();
+    assert_eq!(version(&dir), v + 1);
+    let text = fs::read_to_string(dir.join("model.json")).unwrap();
+    assert_eq!(text, serde_json::to_string_pretty(&m).unwrap());
+    assert!(text.contains("\"x_extra\": 0.00001"), "{text}");
+    assert!(xl_engine::store::save_model(&dir, "[1]").unwrap_err().contains("no JSON object"));
+    assert!(xl_engine::store::save_model(&dir, "{").unwrap_err().starts_with("the model is not JSON"));
+    undo(&dir).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("model.json")).unwrap(), was);
+}

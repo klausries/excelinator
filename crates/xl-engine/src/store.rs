@@ -723,6 +723,13 @@ pub fn write_frame(b: &dyn Backend, dir: &Path, name: &str, df: &Frame) -> Resul
         mark_pending(dir);
         return Ok(());
     }
+    // A column the region does not have would be lost (the model and the workbook do not
+    // know it): the frame is refused, with those columns named.
+    let unknown: Vec<&str> = df.columns.iter().map(|c| c.name.as_str()).filter(|n| old.column(n).is_none()).collect();
+    if !unknown.is_empty() {
+        let have: Vec<&str> = old.columns.iter().map(|c| c.name.as_str()).collect();
+        return Err(format!("{name:?} has no columns {unknown:?}: a frame written to it has only columns it has, of {have:?}"));
+    }
     // Columns not given stay: with their values while the rows are the same, empty
     // (to be calculated, or to be filled) when the number of rows changes. A plain value
     // in a calculated column (an exception of the column) stays at its row either way,
@@ -738,9 +745,6 @@ pub fn write_frame(b: &dyn Backend, dir: &Path, name: &str, df: &Frame) -> Resul
             None if old.height == df.height => c.clone(),
             None => Column::new(c.name.clone(), c.data.nulls_keeping(df.height, &fixed(&c.name))),
         });
-    }
-    for c in df.columns.iter().filter(|c| old.column(&c.name).is_none()) {
-        columns.push(c.clone());
     }
     let merged = Frame::new(df.height, columns)?;
     write_parquet(b, &path, &merged, note.as_ref())?;
@@ -878,8 +882,35 @@ const HOLDER: &str = ".holder";
 const DOOR: &str = ".door";
 
 /// Hold `dir` for a call (see [`Held`]). Who holds it alone says so in the lock file;
-/// a call that waits longer than [`patience`] is told who.
+/// a call that waits longer than [`patience`] is told who. Who holds it alone first takes
+/// back a change that was cut off (see [`recover`]).
 pub fn hold(dir: &Path, access: Access, by: &str) -> Result<Held, String> {
+    let held = take_hold(dir, access, by)?;
+    if access == Access::Alone && held.here {
+        recover(dir)?;
+    }
+    Ok(held)
+}
+
+/// A change that was cut off (its program ended while it was under way) taken back.
+/// Called by who holds the store alone: nobody is changing it, so a `.busy` left behind
+/// belongs to a change that did not end; the store comes back as it was before it.
+pub fn recover(dir: &Path) -> Result<(), String> {
+    let busy = dir.join(UNDO).join(BUSY);
+    let Ok(n) = fs::read_to_string(&busy) else { return Ok(()) };
+    if undo_steps(dir).last().is_some_and(|last| n.trim() == last.to_string()) {
+        roll_back(dir).map_err(|e| half_changed(dir, "a change was cut off", &e))?;
+    }
+    let _ = fs::remove_file(&busy);
+    Ok(())
+}
+
+/// What is said where a change failed and taking it back failed too.
+pub fn half_changed(dir: &Path, why: &str, err: &str) -> String {
+    format!("{why}, and the store could not be put back as it was ({err}): {} may be half changed", dir.display())
+}
+
+fn take_hold(dir: &Path, access: Access, by: &str) -> Result<Held, String> {
     let alone = access == Access::Alone;
     if let Some(hook) = HOST_HOLD.get() {
         let here = hook(dir, alone, true)?;
@@ -1024,11 +1055,18 @@ pub fn step<T>(dir: &Path, what: &str, f: impl FnOnce() -> Result<T, String>) ->
     // [`underway`]): a whole state, the last one done.
     let busy = dir.join(UNDO).join(BUSY);
     let _ = fs::write(&busy, undo_steps(dir).last().map_or(String::new(), |n| n.to_string()));
-    let out = f().inspect_err(|_| {
-        let _ = roll_back(dir);
-    });
+    let out = match f() {
+        Ok(out) => out,
+        Err(e) => {
+            // (Where it cannot be taken back, `.busy` stays: the next change tries again, and a
+            // reading reads the state before.)
+            roll_back(dir).map_err(|err| half_changed(dir, &e, &err))?;
+            let _ = fs::remove_file(&busy);
+            return Err(e);
+        }
+    };
     let _ = fs::remove_file(&busy);
-    out
+    Ok(out)
 }
 
 const BUSY: &str = ".busy";
@@ -1137,7 +1175,18 @@ pub fn put(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     }
     let beside = beside(path);
     fs::write(&beside, bytes)?;
+    synced(&beside)?;
     fs::rename(&beside, path)
+}
+
+/// What was written to `path` is on the disk (before it takes its place: a crash leaves no
+/// empty file). WebAssembly has no disk of its own to wait for.
+pub fn synced(path: &Path) -> std::io::Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()?;
+    #[cfg(target_family = "wasm")]
+    let _ = path;
+    Ok(())
 }
 
 /// Where a file is written before it takes its place (see [`put`]).
@@ -2338,6 +2387,18 @@ pub fn set_model_logic(dir: &Path, region: &str, name: &str, logic: Option<&str>
     Ok(())
 }
 
+/// Write a changed model document (`model.json`, the JSON text of an object) as the store
+/// writes it; [`run`] takes the logic changed there into the workbook.
+pub fn save_model(dir: &Path, model: &str) -> Result<(), String> {
+    let model: J = serde_json::from_str(model).map_err(|e| format!("the model is not JSON: {e}"))?;
+    if !model.is_object() {
+        return Err("the model is no JSON object".to_string());
+    }
+    let path = dir.join(MODEL);
+    io(put(&path, serde_json::to_string_pretty(&model).unwrap_or_default()), "cannot write", &path)?;
+    mark_pending(dir);
+    Ok(())
+}
 
 /// Whether a folder is a store of format 1 (docs/FORMAT.md) as other programs read it:
 /// for each table whether its file reads, carries a note whose columns are those of the

@@ -167,11 +167,9 @@ class Store:
         return _dict(_load(self._file("model.json")))
 
     def save_model(self, model: Mapping[str, object]) -> None:
-        """Write a changed model document; ``run`` carries its logic into the workbook."""
-        path = self._file("model.json")
-        with open(path + ".new~", "w", encoding="utf-8") as f:  # noqa: PTH123
-            json.dump(model, f, indent=2, ensure_ascii=False)
-        os.replace(path + ".new~", path)  # noqa: PTH105
+        """Write a changed model document as one change of the store; ``run`` carries its logic into the workbook."""
+        _backend.store_save_model(self.path, json.dumps(model, ensure_ascii=False), self._seen)
+        self._did()
 
     @property
     def regions(self) -> dict[str, Json]:

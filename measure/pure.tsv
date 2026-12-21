@@ -1,0 +1,8 @@
+cells	1483 files, 0 differ
+read	1483 files, 0 differ, 29 refused by both
+looks	1483 files, 0 differ, 0 cells under formula rules left out
+calc	1483 files (28 not compared): good 16553, BAD 0, not yet 0, python only 0
+regions	1483 files, 0 differ, 0 timeouts
+notes	1483 files, 0 differ ({}), 2 known
+program	1483 files: {'same': 1455, 'rust refuses': 28}; 20068 items the same
+store	100 files: 96 the same, 0 differ, 3 known, 0 failed, 1 timeouts

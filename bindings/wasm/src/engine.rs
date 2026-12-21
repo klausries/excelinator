@@ -243,6 +243,10 @@ pub fn call(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             changing(a, 4, &format!("logic of {}[{}]", a.str(1)?, a.str(2)?), |d| xl_engine::store::set_model_logic(d, a.str(1)?, a.str(2)?, a.arg(3).as_str()))?;
             J::Null
         }
+        "store_save_model" => {
+            changing(a, 2, "model", |d| xl_engine::store::save_model(d, a.str(1)?))?;
+            J::Null
+        }
         "store_remember" => {
             xl_engine::store::remember(&dir(a, 0)?, a.str(1)?)?;
             J::Null

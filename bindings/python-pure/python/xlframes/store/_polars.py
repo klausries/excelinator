@@ -19,6 +19,7 @@ from xlframes.regions._text import debug
 
 from . import _json, _polars_expr, _polars_reshape, _polars_steps, _polars_types, _query, _undo
 from ._backend import NOTE_KEY, StoreError
+from ._polars_types import DType
 
 __all__ = ["Polars"]
 
@@ -39,6 +40,7 @@ def _write(path: Path, df: pl.DataFrame, note: str | None, *, statistics: bool =
     new = _undo.beside(path)
     try:
         df.write_parquet(new, metadata=None if note is None else {NOTE_KEY: note}, statistics=statistics)
+        _undo.synced(new)
         new.replace(path)
     except (OSError, PolarsError) as e:
         raise _said(e) from None
@@ -79,6 +81,11 @@ def _str(v: object) -> str | None:
 def _same(a: pl.Series, b: pl.Series) -> bool:
     """`dtype == dtype && equals_missing`: the same type and the same values, nulls where they are."""
     return a.dtype == b.dtype and a.equals(b, check_dtypes=True, check_names=False, null_equal=True)
+
+
+def _nested(d: DType) -> bool:
+    """A type whose values hold values: what a text becomes only through JSON."""
+    return isinstance(d, pl.List | pl.Array | pl.Struct)
 
 
 class Polars:
@@ -149,7 +156,7 @@ class Polars:
                 kind = pl.String()
             try:
                 cast = _polars_types.strict_cast(_polars_types.series_of("v", one, kind), to)
-                fits = cast.null_count() == 0
+                fits = not _nested(to) and cast.null_count() == 0
             except StoreError:
                 fits = False
             if fits:
@@ -314,7 +321,11 @@ class Polars:
         # (Polars would give its number in the list of categories).
         if isinstance(old.dtype, pl.Categorical | pl.Enum):
             old = old.cast(pl.String)
+        # A text to a list, an array or a struct is read as JSON: Polars' cast would make each
+        # text a list of itself and lose what it held without a word.
         try:
+            if old.dtype == pl.String and _nested(to):
+                raise StoreError("read as JSON")  # noqa: TRY301 - the same way as a failed cast
             new = _polars_types.strict_cast(old, to)
         except StoreError:
             new = _polars_types.series_of(column, _polars_types.data_of(old), to)

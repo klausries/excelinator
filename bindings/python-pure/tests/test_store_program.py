@@ -231,3 +231,23 @@ def test_cells_of_the_own_row_of_a_single_cell(monkeypatch: pytest.MonkeyPatch) 
         '    pl.Series("", [_text(_cell(wb, "S", 0, 0))], dtype=pl.String).alias("t"),\n)'
     )
     assert planned.lines[-1] == 's = s.with_columns(_result(_out, True).alias("b"))'
+
+
+def test_a_name_never_becomes_code() -> None:
+    # A workbook is input from anyone: a sheet or a column may be named so that, written as it
+    # is into a comment or a docstring, it would end the line and run (as the Rust test).
+    wb = Book(sheets=[SheetInfo(name='S\nopen("PWNED", "w")\r#\u2028x\x85')])
+    c = wb.cells
+    for k, h in enumerate(["a", "b\u2028open(1)", "c"]):
+        c.push(0, 0, k, KIND_TEXT, 0.0, h, None, 0)
+    for r in range(1, 4):
+        c.push(0, r, 0, KIND_NUMBER, float(r), None, None, 0)
+        c.push(0, r, 1, KIND_NUMBER, 0.0, None, f"A{r + 1}*2", 0)
+        c.push(0, r, 2, KIND_TEXT, 0.0, "", f'TEXT(A{r + 1},"0")', 0)
+    p = _codegen.polars_program(wb, 'C:\\Users\\me\\"x".xlsx', "plain", [], None)
+    lines = p.source.splitlines()
+    assert lines == p.source.split("\n")[:-1], "no other line break than \\n"
+    assert not any(line.lstrip().startswith("open(") for line in lines), p.source
+    assert lines[0].startswith('"""C:/Users/me/\'x\'.xlsx as a Polars program')
+    assert 'xo.load_workbook("C:\\\\Users\\\\me\\\\\\"x\\".xlsx")' in p.source
+    compile(p.source, "program.py", "exec")

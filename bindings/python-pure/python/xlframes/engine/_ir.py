@@ -16,6 +16,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from xlframes.model import _style
+
 __all__ = ["NULL", "DataType", "Expr", "F", "Lit", "Op", "Plan", "Series", "col", "lit", "max_horizontal",
            "min_horizontal", "plan_json", "rust_debug", "when"]  # fmt: skip
 
@@ -363,11 +365,7 @@ class Plan(BaseModel):
 
 def rust_debug(x: float) -> str:
     """A number as Rust's `{:?}` writes it (`1.5`, `1e16`, `1.5e-5`, `1000000000000000.0`)."""
-    r = repr(x)
-    mantissa, e, exponent = r.partition("e")
-    if not e:
-        return r
-    return f"{mantissa}e{int(exponent)}"
+    return _style.rust_debug(x)
 
 
 def _num(x: float) -> str:

@@ -48,8 +48,17 @@ Read those modules first and use what fits; do not port them a second time.
   - JSON: `_json.py` writes as serde_json does with `preserve_order` and `float_roundtrip`:
     keys in insertion order (`json!` in the order written), `dumps(v)` = `to_string`,
     `dumps(v, pretty=True)` = `to_string_pretty`. Floats as ryu writes them (`1e+16`, `0.00001`,
-    `1e-6`, `1.0`), non-finite as `null`. Use it for every JSON a store writes. Note that
-    `rust_debug` in `engine/_ir.py` is Rust's `{:?}` (`1e16`, `1e-5`), which is a different format.
+    `1e-6`, `1.0`), non-finite as `null`. Use it for every JSON a store writes.
+  - Numbers and texts as Rust's `std` writes them: only through `model/_style.py`
+    (`rust_display` = `{}`, `rust_debug` = `{:?}`, `rust_exp` = `{:e}`/`{:E}`, `rust_number`)
+    and `model/_rust.py` (`debug_str` = `{:?}` of a string). Of two shortest spellings Rust
+    takes the one further from zero, Python's `repr` the even one (`0.5 + 2**-17`), so never
+    build these from `repr` yourself.
+- Depth: a walker of a formula tree goes one Python frame per operator, and a formula Excel
+  allows can chain some 2 700. A public entry that walks formulas runs under
+  `engine._calc.deep()` (calculation, notes, recalculation, the program); a new one does too.
+- Python only, no Rust module: `xlsx/_lost.py` (what a file written anew lacks; the facades
+  warn with `LostPartsWarning`); xlcells has the same as `xlcells/openpyxl/_lost.py`.
   - Parquet: Polars writes it on both sides. The note goes into the key-value metadata under
     `xlcells` (`pl.DataFrame.write_parquet(..., metadata=...)`, read back with
     `pl.read_parquet_metadata`).
@@ -65,8 +74,9 @@ Read those modules first and use what fits; do not port them a second time.
   the corpus (`corpus/src-*`, then `corpus/lo-*`) and the test workbooks of
   `bindings/python/tests` and `crates/*/tests`. The aim is 0 differences, with every exception
   named in `KNOWN` with its reason.
-- The gate for the package: `PATH=/opt/homebrew/bin:$PATH just verify-pure` from the repository
-  root. Run it before every commit that is meant to stay. Work-in-progress commits on your own
+- The gate for the package: `sh tools/verify_pure.sh` (or `just verify-pure`) from the repository
+  root. Equality over the corpus: `tools/measure.sh pure`; mutation tests of `formula` and `look`:
+  `sh tools/mutmut_pure.sh` (at least 90 % killed). Run it before every commit that is meant to stay. Work-in-progress commits on your own
   branch may skip it.
 - uv only from the repository root (`uv run --project bindings/python-pure ...` or
   `--directory`). No pandas. No `cargo fmt`. Delete only with literal paths.

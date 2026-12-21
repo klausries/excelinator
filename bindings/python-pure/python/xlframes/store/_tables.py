@@ -1676,7 +1676,7 @@ def rename_column_only(b: _backend.Backend, dir_: Path, table: str, column: str,
     frame = frame.rename({column: to})
 
     def quoted(t: str) -> str:
-        return t.replace(f'"{column}"', f'"{to}"').replace(f"'{column}'", f"'{to}'")
+        return _query.expr_renamed(t, column, to)
 
     for c in objects(slot(files[at][1], "columns")):
         if c.get("name") == column:

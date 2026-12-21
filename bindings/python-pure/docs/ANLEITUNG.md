@@ -3,14 +3,16 @@
 xlframes macht aus einer Excel-Mappe (`.xlsx`) eine Polars-Tabelle, die weiß, wie ihre
 Zellen aussehen und welche Formeln in ihnen stehen. Man arbeitet damit wie mit Polars –
 filtern, sortieren, rechnen, verbinden – und schreibt das Ergebnis zurück in die Mappe.
-Was man nicht angefasst hat, bleibt so, wie es war.
+Was man nicht angefasst hat, bleibt so, wie es war (zur einen Ausnahme siehe
+»Die openpyxl-Fassade«, Speichern).
 
-xlframes ist reines Python. Es braucht nur `polars`, `openpyxl` und `pydantic`.
+xlframes ist reines Python. Es braucht nur `polars`, `pydantic` und `typing-extensions`; die
+Dateien liest und schreibt es selbst, ohne openpyxl.
 
 ## Installation
 
 ```bash
-pip install xlframes-0.3.1-py3-none-any.whl
+pip install xlframes-0.4.0-py3-none-any.whl
 ```
 
 Python 3.11 oder neuer, Polars 2.x.
@@ -134,8 +136,14 @@ Diese Verben behalten Formate und Formeln:
 - `drop_nulls`, `fill_null`, `fill_nan`, `shift`, `sample`
 - `join`, `join_asof`, `explode`, `top_k`, `bottom_k`, `with_row_index`, `cache`
 
+Bei `join` und `join_asof` gilt das für die Spalten der linken Tabelle. Die rechte
+bringt nur ihre Werte mit, auch wenn sie selbst aus einer Mappe kommt: Ihre Spalten
+haben das Standardformat und keine Formeln.
+
 `select`, `with_columns`, `drop` und `rename` behalten sie für alle Spalten, die ihren
-Namen behalten. Eine neu berechnete Spalte bekommt das Standardformat.
+Namen behalten. Eine neu berechnete Spalte bekommt das Standardformat. Bekommt eine
+Spalte mit `with_columns` neue Werte, verliert sie ihre Formel; geschrieben werden dann
+die Werte.
 
 Was Zeilen zusammenfasst (`group_by`, `pivot` …), passt nicht zu einzelnen Zellen. Dafür
 gibt `lf.lazy_polars()` den gewöhnlichen `pl.LazyFrame` ohne die verdeckten Spalten
@@ -148,17 +156,24 @@ data = df.write_xlsx("ziel.xlsx", sheet=None)  # gibt auch die Bytes zurück
 ```
 
 - **Tabelle aus einer Mappe:** Sie ersetzt ihren alten Bereich in genau dieser Mappe.
-  - Überschriften behalten ihr Format.
+  - Überschriften behalten ihr Format. Bei mehreren Überschriftszeilen (`header_rows`)
+    bleiben diese, wie sie waren; eine neue Spalte bekommt ihren Namen in der untersten.
+    Eine umbenannte Spalte lässt sich dann nicht schreiben (Fehler).
   - Spalten stehen, wo sie standen; neue kommen rechts dazu.
   - Zeilen, die herausgefiltert wurden, sind danach leer.
+  - Wächst die Tabelle (mehr Zeilen oder neue Spalten), darf sie nur in leere Zellen
+    wachsen. Stünde sie auf Zellen mit Wert oder Formel, bricht das Schreiben mit einem
+    Fehler ab, der die ersten dieser Zellen nennt.
+  - Die Zellen einer entfernten Spalte (`drop`, `select`) werden geleert. Lesen
+    Formeln noch daraus, bricht das Schreiben mit einem Fehler ab, der sie nennt.
   - Zellen außerhalb des Bereichs und alles andere in der Mappe bleiben unverändert;
     unberührte Blätter bleiben Byte für Byte gleich.
 - **Tabelle aus Polars** (`xf.from_polars(pl_df)`): Sie kommt in eine neue Mappe mit
   einem Blatt namens `sheet` (Vorgabe `Sheet1`).
 
-Datum, Datum mit Uhrzeit, Uhrzeit und Dauer bekommen ein passendes Zahlenformat, wenn
-die Zelle noch keines hat. Ein Datum vor 1900 lässt sich in Excel nicht als Datum
-speichern; es wird als Text geschrieben.
+Dezimalzahlen (`Decimal`) werden Zahlen. Datum, Datum mit Uhrzeit, Uhrzeit und Dauer
+bekommen ein passendes Zahlenformat, wenn die Zelle noch keines hat. Ein Datum vor 1900
+lässt sich in Excel nicht als Datum speichern; es wird als Text geschrieben.
 
 ## Die Mappe als lange Zelltabelle
 
@@ -197,7 +212,12 @@ wb.save("plan_neu.xlsx")
 - **Objekte:** Kommentare, Hyperlinks, Datenüberprüfung, bedingte Formate, Tabellen,
   definierte Namen, Bilder und Diagramme.
 - **Speichern:** Was die Fassade nicht kennt, bleibt beim Speichern so in der Datei, wie
-  es war (Pivot-Tabellen, Makros, Steuerelemente …).
+  es war (Pivot-Tabellen, Makros, Steuerelemente …). Ausnahme: Kommt eine Excel-Tabelle
+  dazu oder wird eine länger (`ws.add_table`, `region.write`), lässt sich die Mappe nicht
+  auf ihre Originaldatei schreiben. Dann schreibt die Fassade sie neu und warnt mit
+  `xo.LostPartsWarning`, welche Teile dabei fehlen (»1 of 1 VBA macros«). xlcells tut
+  dasselbe. Wer das ausschließen will, macht die Warnung zum Fehler:
+  `warnings.simplefilter("error", xo.LostPartsWarning)`.
 - **`wb.calculate()`:** rechnet die Formeln mit dem Rechenkern von xlframes. Die Antwort
   sagt, wie viele Formelzellen es gibt, wie viele gerechnet wurden und warum der Rest nicht.
   Zellen, die der Kern nicht rechnen kann, behalten ihren Wert, und Excel rechnet sie
@@ -355,7 +375,7 @@ Der Code selbst wird so geprüft:
 - Importgrenzen sind festgelegt;
 - 100 % Zweigabdeckung.
 
-## Stand dieser Fassung (0.3.1)
+## Stand dieser Fassung (0.4.0)
 
 **Enthalten:**
 - Lesen von `.xlsx` (Werte, Formeln, Formate, Themen, Tabellen, bedingte Formate)
@@ -370,6 +390,41 @@ Der Code selbst wird so geprüft:
 - die lange Zelltabelle
 
 **Nicht enthalten:** `.xls`-Dateien (Excel 97–2003).
+
+**Neu in 0.4.0** (nach einem Architekturreview; was Rust betrifft, ist im Rust-Kern von
+excelinator gleich geändert):
+
+- Ein Name in der Mappe (Blatt, Tabelle, Spalte) wird im erzeugten Polars-Programm nie zu
+  Code, auch wenn er Zeilenumbrüche oder Steuerzeichen enthält. Eine präparierte Mappe
+  konnte vorher über einen Blattnamen Python ausführen, sobald `to_polars_code()` lief.
+- Beim Zurückschreiben eines Rahmens lehnt xlframes ab, was Daten zerstören würde: Zeilen
+  oder Spalten, die auf gefüllte Zellen neben der Tabelle wachsen, und das Entfernen einer
+  Spalte, aus der noch Formeln lesen. Die Meldung nennt die Zellen. Eine Spalte, die
+  `with_columns` neu berechnet, verliert ihre alte Formel; mehrzeilige Kopfzeilen bleiben.
+- `Store.write` lehnt Spalten ab, die die Tabelle nicht hat (vorher gingen deren Daten
+  verloren). Ein abgebrochener Schritt im Speicher wird beim nächsten Zugriff
+  zurückgenommen. Der Speicher ist auch unter Windows gesperrt.
+- Wird eine Mappe neu geschrieben, warnt `LostPartsWarning`, was sie dabei verliert.
+- Text wie `[1, 2]` wird beim Umstellen einer Spalte auf eine Liste als Liste gelesen.
+- Lange Formeln mit vielen Operatoren (bis zur Länge, die Excel zulässt) werden gerechnet.
+- openpyxl ist keine Abhängigkeit mehr; xlframes hat es nie importiert.
+
+**Bekannte Grenzen** (gemessen, noch nicht behoben):
+
+- **Tempo:** xlframes ist reines Python. Auf großen Mappen ist es deutlich langsamer als
+  xlcells: Öffnen etwa viermal, neu rechnen etwa zehnmal, Speichern etwa zwölfmal, `run` im
+  Speicher bis zwanzigmal, Lesen einer Mappe mit 60 MB Blatt-XML etwa achtmal. Zellen und ihr
+  Aussehen lesen ist gleich schnell. `scan_xlsx` liest die ganze Mappe beim Aufruf;
+  »lazy« ist die Arbeit danach, nicht das Lesen.
+- **`XlExpr`** kann nicht alles, was ein `pl.Expr` kann: Es fehlen unter anderem `.str`,
+  `.dt`, `.name`, die Operatoren `%`, `**`, `//` und die Verwendung in `pl.when`. Dafür
+  `.to_polars()` nehmen und in Polars weiterarbeiten.
+- **Rechnen in Runden:** Formeln, die Zeile für Zeile aufeinander aufbauen (ein Saldo aus
+  dem Saldo der Zeile darüber), kommen nach 64 Runden nicht zur Ruhe, wenn es mehr als
+  etwa 60 solcher Zeilen sind; die übrigen Zellen behalten ihren Wert und werden als nicht
+  berechnet gemeldet. Das gilt für den Rust-Kern genauso.
+- Sehr tief verschachtelte Funktionen (`SUM(SUM(…))` mit mehr als 15 Ebenen) brauchen
+  exponentiell viel Zeit, auch im Rust-Kern.
 
 **Neu in 0.3.1:** Spaltenbuchstaben gelten nur bis `XFD` (16.384) als Spalte, wie in Excel.
 Tabellennamen wie `Table1` oder `Customers2` sind damit keine Zellbezüge mehr, und Formeln

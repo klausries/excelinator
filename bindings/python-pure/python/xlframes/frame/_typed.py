@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import polars as pl
 
 from xlframes.model import is_date_format
+from xlframes.model._style import rust_display, rust_exp
 from xlframes.xlsx import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT, Book
 
 __all__ = ["Area", "TypedColumn", "cell_index", "frame_of", "used_area"]
@@ -126,14 +127,22 @@ def _whole(n: float) -> bool:
 
 
 def number_text(n: float) -> str:
-    """A number as text: whole numbers without a fraction, others with the fewest digits (Python's exponents)."""
+    """`frame::number_text`: whole numbers without a fraction, others the shortest digits as Rust writes them.
+
+    Outside 1e-4 to 1e16 with an exponent as Python writes it (`1.5e-07`, `1e+16`).
+    """
     if _whole(n):
         return str(int(n))
     if math.isnan(n):
         return "nan"
     if math.isinf(n):
         return "inf" if n > 0 else "-inf"
-    return repr(n)
+    a = abs(n)
+    if a >= 1e16 or a < 1e-4:
+        mantissa, _, exp = rust_exp(n).partition("e")
+        e = int(exp)
+        return f"{mantissa}e{'-' if e < 0 else '+'}{abs(e):02}"
+    return rust_display(n)
 
 
 @dataclass

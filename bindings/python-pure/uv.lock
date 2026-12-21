@@ -2197,12 +2197,12 @@ wheels = [
 
 [[package]]
 name = "xlframes"
-version = "0.3.1"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
-    { name = "openpyxl" },
     { name = "polars" },
     { name = "pydantic" },
+    { name = "typing-extensions" },
 ]
 
 [package.dev-dependencies]
@@ -2216,6 +2216,7 @@ dev = [
     { name = "mypy" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "openpyxl" },
     { name = "pip-audit" },
     { name = "pyright" },
     { name = "pytest" },
@@ -2227,9 +2228,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "openpyxl", specifier = ">=3.1,<4" },
     { name = "polars", specifier = ">=2,<3" },
     { name = "pydantic", specifier = ">=2.9,<3" },
+    { name = "typing-extensions", specifier = ">=4.4" },
 ]
 
 [package.metadata.requires-dev]
@@ -2242,6 +2243,7 @@ dev = [
     { name = "mutmut", specifier = ">=3.2" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "numpy", specifier = ">=2" },
+    { name = "openpyxl", specifier = ">=3.1,<4" },
     { name = "pip-audit", specifier = ">=2.7" },
     { name = "pyright", specifier = ">=1.1.390" },
     { name = "pytest", specifier = ">=8" },

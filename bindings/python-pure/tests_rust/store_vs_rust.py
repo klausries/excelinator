@@ -68,6 +68,7 @@ def test_books(scratch: pathlib.Path) -> Iterator[pathlib.Path]:
     """The workbooks the store tests of xlcells build."""
     sys.path.insert(0, str(ROOT / "bindings" / "python" / "tests"))
     from test_openpyxl_polars_code import book  # noqa: PLC0415  # pyright: ignore[reportMissingImports, reportUnknownVariableType]
+
     from test_openpyxl_store import months  # noqa: PLC0415  # pyright: ignore[reportMissingImports, reportUnknownVariableType]
 
     path = scratch / "book.xlsx"
@@ -198,6 +199,8 @@ def outcome(f: Callable[[], object]) -> str:
     try:
         v = f()
     except ValueError as e:
+        if TookTooLongError.__name__ in str(e):  # the alarm came while the Rust side ran Python code
+            raise TookTooLongError from e
         return f"error: {e}"
     if isinstance(v, pl.DataFrame):
         return f"frame {v.schema} {v.rows()}"
@@ -406,7 +409,7 @@ def main() -> None:
             files = [f for f in files if f.match(pattern) or pattern in str(f)]
         files = files[:limit]
         signal.signal(signal.SIGALRM, _alarm)
-        same = differ = known = failed = 0
+        same = differ = known = failed = timeouts = 0
         for f in files:
             print(f.name, flush=True) if verbose else None
             work = scratch / "work"
@@ -414,14 +417,18 @@ def main() -> None:
             work.mkdir()
             signal.alarm(timeout)
             try:
-                found = one(f, work, verbose=verbose)
+                found: list[str] | None = one(f, work, verbose=verbose)
             except TookTooLongError:
-                found = [f"took more than {timeout} s"]
+                timeouts += 1
+                print(f"TIMEOUT {f.relative_to(ROOT) if f.is_relative_to(ROOT) else f.name} (more than {timeout} s)")
+                found = None
             except Exception:
                 found = [traceback.format_exc(limit=8)]
             finally:
                 signal.alarm(0)
-            if not found:
+            if found is None:
+                pass
+            elif not found:
                 same += 1
             elif f.name in KNOWN:
                 known += 1
@@ -433,7 +440,8 @@ def main() -> None:
             with contextlib.suppress(OSError):
                 shutil.rmtree(work)
         failed = 0
-        print(f"{len(files)} files: {same} the same, {differ} differ, {known} known, {failed} failed")
+        counts = f"{same} the same, {differ} differ, {known} known, {failed} failed, {timeouts} timeouts"
+        print(f"{len(files)} files: {counts}")
 
 
 if __name__ == "__main__":

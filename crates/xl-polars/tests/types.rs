@@ -163,6 +163,16 @@ fn columns_of_any_type_are_made_and_a_type_is_changed() {
     assert!(why.contains("300") || why.contains("Int8"), "{why}");
     assert_eq!(type_text(read(&dir.join("T.parquet")).column("n").unwrap().dtype()), "Int16", "what failed changed nothing");
     assert!(tables::set_type(&b, &dir, "T", "t", "Float64").is_err(), "x is no number");
+    // A text that is a list in JSON becomes that list, not a list holding one empty value.
+    tables::new_table(&b, &dir, "L", &xl_engine::frame![("l", vec!["[1, 2]", "[3]"]), ("bad", vec!["[1]", "x"])].unwrap()).unwrap();
+    tables::set_type(&b, &dir, "L", "l", "List(Int64)").unwrap();
+    let lists = read(&dir.join("L.parquet"));
+    let l = lists.column("l").unwrap().as_materialized_series().clone();
+    assert_eq!(format!("{:?}", l.list().unwrap().get_as_series(0).unwrap().i64().unwrap().to_vec()), "[Some(1), Some(2)]");
+    assert_eq!(format!("{:?}", l.list().unwrap().get_as_series(1).unwrap().i64().unwrap().to_vec()), "[Some(3)]");
+    let why = tables::set_type(&b, &dir, "L", "bad", "List(Int64)").unwrap_err();
+    assert!(why.contains("no JSON") || why.contains("\"x\""), "{why}");
+    assert_eq!(type_text(read(&dir.join("L.parquet")).column("bad").unwrap().dtype()), "String", "what failed changed nothing");
     // A formula reads a column of a narrower type as it reads any number.
     tables::set_formula(&b, &dir, "T", "twice", Some("=n*2")).unwrap();
     let twice = b.read_parquet(&dir.join("T.parquet")).unwrap();

@@ -438,3 +438,21 @@ fn numbers_or(dir: &PathBuf, table: &str, column: &str) -> Vec<f64> {
     let df: Frame = Polars::default().read_parquet(&dir.join(format!("{table}.parquet"))).unwrap();
     df.column(column).unwrap().data.numbers().into_iter().map(|v| v.unwrap_or(f64::NAN)).collect()
 }
+
+#[test]
+fn a_column_named_anew_leaves_a_text_alone_that_is_a_value() {
+    let (dir, b) = (dir("literal"), Polars::default());
+    new_table(&b, &dir, "T", &xl_engine::frame![("kind", vec!["status", "other"]), ("status", vec![1i64, 2])].unwrap()).unwrap();
+    set_formula(&b, &dir, "T", "flag", Some(r#"pl.when(pl.col("kind") == "status").then(1).otherwise(0)"#)).unwrap();
+    let expr = || {
+        let note: serde_json::Value = serde_json::from_str(&b.read_note(&dir.join("T.parquet")).unwrap().unwrap()).unwrap();
+        note["columns"][2]["expr"].as_str().unwrap().to_string()
+    };
+    rename_column(&b, &dir, "T", "status", "state").unwrap();
+    assert_eq!(expr(), r#"pl.when(pl.col("kind") == "status").then(1).otherwise(0)"#);
+    // A name with a quote in it is quoted as Python quotes it.
+    rename_column(&b, &dir, "T", "kind", "the \"kind\"").unwrap();
+    assert_eq!(expr(), r#"pl.when(pl.col("the \"kind\"") == "status").then(1).otherwise(0)"#);
+    xl_engine::tables::recalculate(&b, &dir).unwrap();
+    assert_eq!(numbers(&dir, "T", "flag"), vec![1.0, 0.0]);
+}

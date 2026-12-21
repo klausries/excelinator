@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from xlframes.engine import Executor
-from xlframes.engine._calc import last_rows_of
+from xlframes.engine._calc import deep, last_rows_of
 from xlframes.engine._core import ROW, Unsupported
 from xlframes.engine._ir import rust_debug
 from xlframes.formula import (
@@ -182,8 +182,7 @@ def _unquoted(s: str) -> str:
 
 def py_str(s: str) -> str:
     """A Python string literal of `s`, as codegen writes it."""
-    escapes = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
-    return '"' + "".join(escapes.get(c, c) for c in s) + '"'
+    return _pycode.quote(s)
 
 
 def _rust_float(text: str) -> bool:
@@ -1045,6 +1044,19 @@ def polars_program_of(  # noqa: PLR0913, PLR0917 - as Rust's
     ex: Executor | None,
 ) -> Program:
     """As `polars_program_with`, for the regions `found` of the workbook: a store's have the names it gave them."""
+    with deep():  # a long chain of operators is walked one frame per operator
+        return _program_of(wb, found, file, accuracy, engine, plan_only, ex)
+
+
+def _program_of(  # noqa: PLR0913, PLR0917 - as Rust's
+    wb: Book,
+    found: Sequence[Region],
+    file: str,
+    accuracy: Accuracy,
+    engine: Sequence[tuple[str, str]],
+    plan_only: Sequence[tuple[str, str]],
+    ex: Executor | None,
+) -> Program:
     idents = _Idents()
     frames = [idents.take(r.name) for r in found]
     c = wb.cells
@@ -1073,7 +1085,7 @@ def polars_program_of(  # noqa: PLR0913, PLR0917 - as Rust's
     uses_engine = any(isinstance(s.polars, str) and not ((p := planned(s)) is not None and not p.guard) for s in steps)
     uses_plan = any(isinstance(s.polars, str) and planned(s) is not None for s in steps)
     src = (
-        f'"""{file.replace(chr(34), chr(39))} as a Polars program (written by xlcells).\n\nThe regions of the workbook'
+        f'"""{_pycode.doc(file)} as a Polars program (written by xlcells).\n\nThe regions of the workbook'
         " are loaded as dataframes, every calculated column and cell\nis worked out again, and the results are compared"
         ' with the workbook at the end.\n"""\n'
         "import polars as pl\n\nimport xlcells.openpyxl as xo\n\n"
@@ -1088,7 +1100,9 @@ def polars_program_of(  # noqa: PLR0913, PLR0917 - as Rust's
         calculated = [py_str(col.name) for col in r.columns if col.formula is not None]
         # strict=False: data without the calculated columns (a ported project's inputs) is fine too.
         drop = f".drop({', '.join(calculated)}, strict=False)" if calculated else ""
-        body.append(f"{var} = regions[{py_str(r.name)}].to_polars(){drop}  # {r.kind} {sheet}!{r.range()}\n")
+        body.append(
+            f"{var} = regions[{py_str(r.name)}].to_polars(){drop}  # {r.kind} {_pycode.comment(sheet)}!{r.range()}\n"
+        )
         for cell in r.cells:
             if cell.formula is None:
                 body.append(f"{g.scalars[k, cell.name]} = _value({var}[{py_str(cell.name)}][0])\n")
@@ -1109,8 +1123,8 @@ def polars_program_of(  # noqa: PLR0913, PLR0917 - as Rust's
         var = frames[k]
         is_cell = r.kind == "cells"
         title = f"{r.name}: {name}" if is_cell else f"{r.name}[{name}]"
-        # A name with a line break would end the comment.
-        title = title.replace("\n", " ").replace("\r", " ")
+        # A name with a line break would end the comment (and what follows would be code).
+        title = _pycode.comment(title)
         line = count + 1
         if is_cell:
             scalar = g.scalars[step.key]
@@ -1119,7 +1133,7 @@ def polars_program_of(  # noqa: PLR0913, PLR0917 - as Rust's
         else:
             fallback = f"{var} = {var}.with_columns(exact[{py_str(r.name)}][{py_str(name)}])"
             check = f"{var}.select({py_str(name)})"
-        logic = (step.logic if step.logic is not None else step.formula).replace("\n", " ").replace("\r", " ")
+        logic = _pycode.comment(step.logic if step.logic is not None else step.formula)
         out = [f"# {title}  ={logic}\n"]
         how: str
         reason: str | None
@@ -1135,7 +1149,7 @@ def polars_program_of(  # noqa: PLR0913, PLR0917 - as Rust's
             how, reason = "polars", None
         elif isinstance(step.plan, _Planned):
             why = step.polars
-            out.append(f"#   by the engine's translation: {why}\n")
+            out.append(f"#   by the engine's translation: {_pycode.comment(why)}\n")
             p = step.plan
             # What the translation took for granted is checked: if it does not hold any more,
             # the engine's values are taken.
@@ -1150,7 +1164,7 @@ def polars_program_of(  # noqa: PLR0913, PLR0917 - as Rust's
             why = step.polars
             if isinstance(step.plan, str):
                 why = f"{why}; no translation by the engine to write out: {step.plan}"
-            out.append(f"#   by the engine: {why}\n")
+            out.append(f"#   by the engine: {_pycode.comment(why)}\n")
             out.append(fallback + "\n")
             uses_value |= is_cell
             how, reason = "engine", why

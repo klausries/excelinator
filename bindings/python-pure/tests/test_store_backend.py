@@ -221,9 +221,8 @@ def test_retype_and_misfits(tmp_path: Path) -> None:
     B.retype(path, "c", "Int64", "{}")
     assert pl.read_parquet(path)["c"].to_list() == [2, 3, None]
     B.retype(path, "j", "List(Int64)", "{}")
-    # As the engine's Polars casts a text to a list: a list of the text cast, here no number (the engine
-    # loses the values; xlframes does the same, so that both write the same file).
-    assert pl.read_parquet(path)["j"].to_list() == [[None], [None], None]
+    # A text to a list is read as JSON (Polars' own cast would keep a list of the text cast, no number).
+    assert pl.read_parquet(path)["j"].to_list() == [[1], [2, 3], None]
     with pytest.raises(StoreError, match='column "t" as Int64'):
         B.retype(path, "t", "Int64", "{}")
     with pytest.raises(StoreError, match="not found"):

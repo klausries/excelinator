@@ -225,3 +225,7 @@ def test_the_check_of_a_port_is_run_as_a_person_runs_it(tmp_path: pathlib.Path) 
     (dest / "logic.json").write_text("[]")
     with pytest.raises(StoreError, match="does not run"):
         _port.differing(dest)
+
+
+def test_a_title_is_text_in_toml() -> None:
+    assert _port.toml_text('Budget "2027" C:\\x\n\u2028') == 'Budget \\"2027\\" C:\\\\x\\u000A\\u2028'

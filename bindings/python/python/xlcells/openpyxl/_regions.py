@@ -14,7 +14,7 @@ back into its cells, and tells where a dataframe differs from the workbook::
 Finding, typing, writing and comparing happen in Rust; dataframes cross as Arrow.
 """
 from .._needs_engine import engine as _engine
-from . import _frames
+from . import _frames, _lost
 
 
 class RowException:
@@ -78,11 +78,12 @@ class Region:
     ``source`` is ``excel table`` or ``detected``. A table or block has ``columns``,
     a group of single cells has ``cells``."""
 
-    def __init__(self, workbook, data, snapshot=None):
+    def __init__(self, workbook, data, snapshot=None, snapshot_bytes=None):
         self._workbook = workbook
         # The workbook as it was when the regions were found, held in Rust and shared by
-        # the regions of one `wb.regions`.
+        # the regions of one `wb.regions`; its file, to say what a write leaves behind.
         self._snapshot = snapshot
+        self._snapshot_bytes = snapshot_bytes
         self.name, self.kind, self.ref = data["name"], data["kind"], data["ref"]
         self.has_header, self.source = data["has_header"], data["source"]
         self.sheet = workbook._sheets[data["sheet"]]
@@ -92,7 +93,8 @@ class Region:
 
     def _book(self):
         if self._snapshot is None:
-            self._snapshot = _engine("Regions of a workbook").Book(self._workbook.to_bytes())
+            self._snapshot_bytes = self._workbook.to_bytes()
+            self._snapshot = _engine("Regions of a workbook").Book(self._snapshot_bytes)
         return self._snapshot
 
     def _frame(self):
@@ -117,7 +119,10 @@ class Region:
         is changed in place; cell objects taken from it before are not."""
         book = self._book()
         self.ref = book.write(self.name, frame)
-        self._workbook._reload(book.to_bytes())
+        data = book.to_bytes()
+        if self._snapshot_bytes is not None:
+            _lost.warn_lost(self._snapshot_bytes, data)
+        self._workbook._reload(data)
         return self
 
     def verify(self, frame):
@@ -145,10 +150,11 @@ class Regions(dict):
 
 
 def regions_of(workbook, worksheet=None):
-    book = _engine("Regions of a workbook").Book(workbook.to_bytes())
+    file = workbook.to_bytes()
+    book = _engine("Regions of a workbook").Book(file)
     found = Regions()
     for data in book.regions():
-        region = Region(workbook, data, book)
+        region = Region(workbook, data, book, file)
         if worksheet is None or region.sheet is worksheet:
             found[region.name] = region
     return found

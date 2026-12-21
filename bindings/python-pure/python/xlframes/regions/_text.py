@@ -6,6 +6,8 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Iterable
 
+from xlframes.model import _rust
+
 __all__ = ["ascii_eq", "ascii_lower", "debug", "debug_list", "is_alphabetic", "is_alphanumeric", "trim"]
 
 #: The characters Rust's `char::is_whitespace` accepts (Unicode `White_Space`).
@@ -16,9 +18,6 @@ WHITESPACE = "".join(
     )
 )
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-_ESCAPES = {"\0": "\\0", "\t": "\\t", "\r": "\\r", "\n": "\\n", "\\": "\\\\", '"': '\\"'}
-#: Categories Rust writes as `\u{…}` in `{:?}`: not printable, or extending the character before.
-_HIDDEN = frozenset(("Cc", "Cf", "Zl", "Zp", "Zs", "Co", "Cs", "Cn", "Mn", "Me"))
 _NUMERIC = frozenset(("Nd", "Nl", "No"))
 
 
@@ -48,18 +47,8 @@ def is_alphanumeric(c: str) -> bool:
 
 
 def debug(s: str) -> str:
-    """A string as Rust's `{:?}` writes it: in double quotes, with escapes."""
-    out = ['"']
-    for c in s:
-        esc = _ESCAPES.get(c)
-        if esc is not None:
-            out.append(esc)
-        elif c != " " and unicodedata.category(c) in _HIDDEN:
-            out.append(f"\\u{{{ord(c):x}}}")
-        else:
-            out.append(c)
-    out.append('"')
-    return "".join(out)
+    """A string as Rust's `{:?}` writes it: in double quotes, with escapes (`model._rust`)."""
+    return _rust.debug_str(s)
 
 
 def debug_list(items: Iterable[str]) -> str:

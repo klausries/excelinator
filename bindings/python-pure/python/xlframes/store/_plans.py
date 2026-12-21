@@ -2043,6 +2043,11 @@ def recalculate(ex: Executor, notes: Sequence[object], frames: list[pl.DataFrame
     regions' data in the order of `notes`; they are changed in place. What has no plan, or
     whose plan does not hold for the data any more, keeps the values it has.
     """
+    with _calc.deep():  # a long chain of operators is walked one frame per operator
+        return _recalculate(ex, notes, frames)
+
+
+def _recalculate(ex: Executor, notes: Sequence[object], frames: list[pl.DataFrame]) -> Recalculation:
     if len(notes) != len(frames):
         raise _backend.StoreError("one note for every frame")
     names = [json_str(json_get(n, "region")) or "" for n in notes]

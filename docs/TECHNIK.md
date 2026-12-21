@@ -890,3 +890,61 @@ wird dafür einmal geschrieben und gelesen, nicht je Zelle).
 - Offen: ob Excel bei `<c>` ohne `s` das Format der Spalte nimmt (LibreOffice tut es, die Spezifikation sagt Format 0);
   Schriftart aus dem Design bei `scheme="minor"`; die Prozentrundung bei Top-N-Prozent und die Standardabweichung bei
   „über dem Mittel“ (beide ohne Korpusfall).
+
+## xlframes: dieselbe Schnittstelle in reinem Python (`bindings/python-pure`)
+
+xlframes ist eine zweite, unabhängige Umsetzung von excelinator in reinem Python mit Polars: Lesen und Schreiben von
+`.xlsx`, Aussehen der Zellen (mit Designfarben und bedingten Formaten), Formeln und Rechnen, Regionen, Notizen in den
+Parquet-Dateien, Speicher und Programme. Es braucht nur `polars`, `pydantic` und `typing-extensions`, weder openpyxl noch
+den Rust-Kern. Die Schnittstellen entsprechen denen von xlcells (`xlframes.openpyxl`, `Store`, Regionen, `xlframes.polars`)
+und fühlen sich wie Polars an (`scan_xlsx`, Ausdrücke, `collect`). Anleitung: `bindings/python-pure/docs/ANLEITUNG.md`;
+Regeln der Portierung (ein Modul je Rust-Modul, Ausgaben byteweise gleich): `docs/PORTING.md`.
+
+**Schichten** (geprüft mit import-linter): `openpyxl > store > regions > frame > look > engine > xlsx > formula > model`;
+kein Modul von xlframes importiert openpyxl oder den Rust-Kern.
+
+**Gate** `sh tools/verify_pure.sh` (in `tools/test_all.sh`): ruff (alle Regeln), mypy und pyright streng, import-linter,
+vulture, pytest mit beartype bei 100 % Zweigabdeckung (2.282 Tests), pip-audit. Danach vergleicht
+`tests_rust/facade_tests_vs_xlcells.py` die Tests der xlcells-Fassade mit xlframes.
+
+**Gleich wie Rust** (`sh tools/measure.sh pure`, Stand 2026-12-20, `measure/pure.tsv`), über die 1.483 Quellmappen des
+Korpus (`src-*`):
+
+| Vergleich | Ergebnis |
+| --- | --- |
+| Zellen, Lesen der Mappe | keine Abweichung (29 Dateien weisen beide ab) |
+| Aussehen jeder Zelle | keine Abweichung |
+| Rechnen | 16.553 Formelzellen gleich, keine falsch (28 Mappen ohne Vergleich) |
+| Regionen, Notizen | keine Abweichung (2 bekannte Fälle bei den Notizen) |
+| Programm (`polars_program`) | 1.455 Mappen, 20.068 Einträge gleich; 28 weist Rust ab |
+| Speicher (erste 100 Mappen: anlegen, rechnen, schreiben, Spalten ändern, Rückgängig) | 96 gleich, 3 bekannt, 1 über der Zeitgrenze |
+
+Die Mappe über der Zeitgrenze (`adhocallbabynames1996to2016.xls.xlsx`, 480.000 Zeilen in zwei Tabellen) braucht zum
+Anlegen des Speichers in Rust mehr als 300 s und in xlframes mehr als eine Stunde.
+
+**Tempo** (`tests_rust/speed_vs_rust.py`, die 20 größten Quellmappen, Apple M1 Max,
+`measure/pure_speed-<Rechner>.tsv`), Sekunden zusammengezählt über 17 Mappen:
+
+| Schritt | xlcells | xlframes | Faktor |
+| --- | --- | --- | --- |
+| öffnen | 3,9 | 15,2 | 3,9 |
+| jede Zelle lesen | 0,5 | 0,4 | 0,7 |
+| Aussehen jeder Zelle | 1,5 | 1,3 | 0,9 |
+| neu rechnen | 8,5 | 90,0 | 10,6 |
+| speichern | 5,5 | 67,4 | 12,4 |
+
+Ausgelassen: zwei Dateien, die keine `.xlsx` sind, und `worksheet_range_does_not_overflow.xlsx`, deren Blatt einen Bereich
+bis zur letzten Zeile meldet (das zellweise Lesen braucht auf beiden Seiten mehr als 300 s).
+
+**Mutationstests** (`sh tools/mutmut_pure.sh`, mutmut 3, auf `formula` und `look`): von 5.473 Mutanten werden 96,9 % erkannt (3.905 lassen
+Tests scheitern, 1.400 lassen sie in die Zeitgrenze laufen), 167 überleben, einer stürzt ab; Schwelle 90 %.
+
+**Architekturreview** (2026-12): vier Prüfer (Schichten, Rechnen, Speicher, Schnittstelle). Behoben, in Rust und xlframes
+gleich: Blattnamen konnten im erzeugten Programm zu Code werden (jetzt maskiert, Test `a_name_never_becomes_code`);
+Gleitkommazahlen bei Gleichstand der kürzesten Schreibweise; ein Text, der eine JSON-Liste ist, wird beim Typwechsel zur
+Liste; Umbenennen ändert nur echte Spaltenbezüge; ein unterbrochener Speichervorgang wird beim nächsten Zugriff
+zurückgesetzt, Dateien werden vor dem Umbenennen auf die Platte geschrieben; der Schreibweg von Rahmen verweigert, was
+Daten oder Formeln überschreiben würde; lange Formelketten (rund 2.700 Operatoren) brauchen keine tiefere Rekursion mehr;
+wer eine Mappe neu schreibt statt sie zu ergänzen, bekommt `LostPartsWarning` mit den verlorenen Teilen (VBA, Pivots,
+Diagramme …). Offen und in der Anleitung als bekannte Grenzen genannt: das Tempo, unvollständiges `XlExpr`, die Grenze von
+64 Runden bei Zeile-für-Zeile-Ketten und exponentielle Zeit bei tief verschachtelten Funktionen (beide auch im Rust-Kern).

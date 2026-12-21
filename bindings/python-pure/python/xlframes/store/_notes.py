@@ -109,6 +109,11 @@ def _try(f: Callable[[], _plans.Mapped]) -> _plans.Mapped | str:
 
 def notes_of(ex: Executor, wb: Book, found: Sequence[Region], *, guarded: bool) -> list[dict[str, object]]:
     """The notes of the regions `found`; `guarded`: plans that do not hold for every value are noted too."""
+    with _calc.deep():  # a long chain of operators is walked one frame per operator
+        return _notes_of(ex, wb, found, guarded=guarded)
+
+
+def _notes_of(ex: Executor, wb: Book, found: Sequence[Region], *, guarded: bool) -> list[dict[str, object]]:
     # (References to tables as the ranges they stand for, for the plans.)
     wb = _calc._resolved(wb)  # noqa: SLF001 - the engine's port of `tablerefs::resolved`
     at = cell_index(wb)
