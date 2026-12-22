@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from xlframes.model._rust import ascii_lower
 from xlframes.xlsx import Book, Package, PackageError, decode, resolve_target
 from xlframes.xlsx._xml import XmlError
 
@@ -232,11 +233,7 @@ def _pivot(p: Package, part: str, stands: list[tuple[str, str]]) -> dict[str, ob
 
 
 def _same(a: str, b: str) -> bool:
-    return _ascii_lower(a) == _ascii_lower(b)
-
-
-def _ascii_lower(s: str) -> str:
-    return "".join(c.lower() if c.isascii() else c for c in s)
+    return ascii_lower(a) == ascii_lower(b)
 
 
 def offered(

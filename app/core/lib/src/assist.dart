@@ -249,7 +249,7 @@ extension Assist on App {
     final others = RowView.of(view.saved)..filter.remove(name);
     try {
       if (card?['column'] != name) cardSearch = '';
-      card = await backend.call('profile', {'store': place.store, 'region': place.item, 'column': name, 'view': others.spec, 'most': 50});
+      card = await backend.call('profile', {'store': place.store, 'region': place.item, 'column': name, 'view': others.spec, 'most': 50, if (cardSearch.trim().isNotEmpty) 'search': cardSearch.trim()});
     } catch (_) {
       card = null;
     }
@@ -263,11 +263,11 @@ extension Assist on App {
     final now = (view.filter[name] ?? '').trim();
     // The values ticked: those of `= a; b`, or the one of `= a` (`leer`: the rows without one).
     final ticked = oneOf(now) ?? (now.toLowerCase() == 'leer' ? [null] : now.startsWith('=') && !now.startsWith('==') ? [now.substring(1).trim()] : null);
-    String? keyOf(String filter) => filter == 'leer' ? null : filter.substring(1).trim();
-    Act value(String label, String filter, num n, num most) {
-      // A value of the list is ticked and unticked; a range of numbers stands for itself.
-      final single = filter == 'leer' || (filter.startsWith('= ') && !filter.contains(' und '));
-      final on = single ? (ticked?.contains(keyOf(filter)) ?? false) : now == filter;
+    /// A value to tick (`key`, as a filter writes it; null: the rows without one), or a range
+    /// of numbers (`filter`), which stands for itself.
+    Act value(String label, String? key, num n, num most, {String? filter}) {
+      final single = filter == null;
+      final on = single ? (ticked?.contains(key) ?? false) : now == filter;
       return Act(
         label,
         () => _review(() {
@@ -276,7 +276,7 @@ extension Assist on App {
             return;
           }
           final next = [...?ticked];
-          on ? next.remove(keyOf(filter)) : next.add(keyOf(filter));
+          on ? next.remove(key) : next.add(key);
           next.isEmpty ? view.filter.remove(name) : view.filter[name] = oneOfText(next);
         }),
         link: true,
@@ -300,7 +300,7 @@ extension Assist on App {
     }
     // Searched among the values: those that hold what is typed.
     final q = cardSearch.trim().toLowerCase();
-    if (q.isNotEmpty) top.retainWhere((v) => '${v['value']}'.toLowerCase().contains(q));
+    if (q.isNotEmpty && choicesOf(type) != null) top.retainWhere((v) => '${v['value']}'.toLowerCase().contains(q));
     final shownTop = q.isEmpty ? top.take(12).toList() : top;
     return [
       Words(name, Tone.heading),
@@ -309,10 +309,10 @@ extension Assist on App {
       if (ticked != null) Act(W.allValues, id: 'all.values', () => _review(() => view.filter.remove(name)), tip: 'Alle Werte zeigen'),
       Words('${c['count']} Werte · $distinct verschiedene${empty == 0 ? '' : ' · $empty leer'}', Tone.soft),
       if (c['kind'] == 'number' && c['min'] != null) Words('von ${shown(c['min'])} bis ${shown(c['max'])} · Mittel ${shown(c['mean'])}', Tone.soft),
-      for (final v in shownTop) value(c['kind'] == 'number' ? shown(num.tryParse('${v['value']}') ?? v['value']) : shownAs(v['value'], type), '= ${switch (num.tryParse('${v['value']}')) { final n? when c['kind'] == 'number' => germanNumber(n), _ => v['value'] }}', v['n'] as num, most),
-      for (final (k, b) in bins.indexed) value('${shown(b['from'])} – ${shown(b['to'])}', '>= ${germanNumber(b['from'] as num)} und ${k == bins.length - 1 ? '<=' : '<'} ${germanNumber(b['to'] as num)}', b['n'] as num, most),
+      for (final v in shownTop) value(c['kind'] == 'number' ? shown(num.tryParse('${v['value']}') ?? v['value']) : shownAs(v['value'], type), switch (num.tryParse('${v['value']}')) { final n? when c['kind'] == 'number' => germanNumber(n), _ => filterText('${v['value']}') }, v['n'] as num, most),
+      for (final (k, b) in bins.indexed) value('${shown(b['from'])} – ${shown(b['to'])}', null, b['n'] as num, most, filter: '>= ${germanNumber(b['from'] as num)} und ${k == bins.length - 1 ? '<=' : '<'} ${germanNumber(b['to'] as num)}'),
       if (bins.isEmpty && q.isEmpty && distinct > shownTop.where((v) => v['n'] != 0).length) Words('… und ${distinct - shownTop.where((v) => v['n'] != 0).length} weitere (suchen)', Tone.soft),
-      if (empty > 0) value('leer', 'leer', empty, most),
+      if (empty > 0) value('leer', null, empty, most),
       if (now.isNotEmpty) Act(W.unfilter, id: 'unfilter', () => _review(() => view.filter.remove(name))),
     ];
   }
@@ -446,7 +446,7 @@ extension Assist on App {
           head: (r) => RowHead('${(numbers.elementAtOrNull(r) ?? r) + 1}'),
           cell: (r, c) {
             final value = loaded[r][columns[c]], at = (numbers.elementAtOrNull(r) ?? r, columns[c]);
-            return Cell(shown(value), number: value is num, ground: was.containsKey(at) ? Ground.own : Ground.plain, tip: was.containsKey(at) ? 'vorher: ${was[at] ?? 'leer'}' : null);
+            return Cell(shownAs(value, list(t['columns']).where((x) => x['name'] == columns[c]).firstOrNull?['dtype']), number: value is num, ground: was.containsKey(at) ? Ground.own : Ground.plain, tip: was.containsKey(at) ? 'vorher: ${was[at] ?? 'leer'}' : null);
           },
           foot: [for (final _ in columns) const Cell('')],
           more: total > loaded.length ? Act('Die ersten ${loaded.length} von $total Zeilen', null) : null,

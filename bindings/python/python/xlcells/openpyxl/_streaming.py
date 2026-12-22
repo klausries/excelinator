@@ -6,7 +6,7 @@ for large files); these classes give the behaviour of openpyxl's streaming works
 read-only cells that refuse new values and fill gaps with `EMPTY_CELL`, and write-only
 sheets that take whole rows with `append` and can be saved once."""
 from .utils.cell import get_column_letter
-from .utils.exceptions import ReadOnlyWorkbookException, WorkbookAlreadySaved
+from .utils.exceptions import WorkbookAlreadySaved
 
 __all__ = ["ReadOnlyCell", "EmptyCell", "EMPTY_CELL", "WriteOnlyCell"]
 
@@ -258,8 +258,3 @@ def WriteOnlyCell(ws=None, value=None):
     """A cell for `append` on a write-only sheet, with format, comment or link."""
     from . import Cell
     return Cell(worksheet=ws, row=1, column=1, value=value)
-
-
-def check_writable(wb):
-    if wb.read_only:
-        raise ReadOnlyWorkbookException("Workbook is read-only")

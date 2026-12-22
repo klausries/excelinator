@@ -14,9 +14,10 @@ from pathlib import Path
 
 import polars as pl
 
+from xlframes.model._rust import eq_ascii
 from xlframes.regions._data import text as _text_at
 from xlframes.regions._find import dtype_name
-from xlframes.regions._text import ascii_eq, debug
+from xlframes.regions._text import debug
 
 from . import _backend, _plans, _store, _tables
 from ._said import StoreError
@@ -151,7 +152,7 @@ def lookup_column(  # noqa: PLR0913, PLR0917 - as the Rust function
     m, t = mine[0], to[0]
     # Its own name where the table has no column of it yet, else the other table's behind it.
     taken = any(
-        n is not None and ascii_eq(n, column)
+        n is not None and eq_ascii(n, column)
         for n in (_tables.text(_tables.key(c, "name")) for c in _tables.each(files[k][1].get("columns")))
     )
     if name is None:

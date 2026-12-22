@@ -233,11 +233,13 @@ pub struct Mapper<'a> {
     /// Take plans that do not hold for every value (see [`Mapped::guards`]): for data
     /// without a workbook, where the plan is all there is and is checked as it runs.
     pub guarded: bool,
+    /// The program looks at the rows a plan does not hold for ([`Mapped::guards`]) itself.
+    pub checked: bool,
 }
 
 impl<'a> Mapper<'a> {
     pub fn new(wb: &'a Workbook, regions: &'a [Region], context: &'a Context, ex: Option<&'a dyn Executor>) -> Mapper<'a> {
-        Mapper { wb, regions, at: &context.at, last_rows: &context.last_rows, cell_at: &context.cell_at, calculated: &context.calculated, ex, mixed: false, guarded: false }
+        Mapper { wb, regions, at: &context.at, last_rows: &context.last_rows, cell_at: &context.cell_at, calculated: &context.calculated, ex, mixed: false, guarded: false, checked: false }
     }
 
     fn calc_dep(&self, key: &Key, deps: &mut Vec<Key>) {
@@ -398,7 +400,7 @@ impl<'a> Mapper<'a> {
         if l.own.is_some() {
             return Err("it reads its own column at other rows".into());
         }
-        if let Some(why) = t.guards.first().filter(|_| !self.guarded) {
+        if let Some(why) = t.guards.first().filter(|_| !self.guarded && !self.checked) {
             return Err(format!("rows the translation does not hold for: {why}"));
         }
         if l.reach != (0, 0) {
@@ -411,8 +413,8 @@ impl<'a> Mapper<'a> {
         if !a.extents.is_empty() && !self.guarded {
             return Err("it depends on how far the sheet reaches".into());
         }
-        if a.columns.iter().any(|c| c.error) {
-            return Err("a column it reads holds error values".into());
+        if a.columns.iter().any(|c| c.held.error) || a.ranges.iter().any(|(_, error)| *error) {
+            return Err("a column or range it reads holds error values".into());
         }
         // What the translation took as it was must not be data of the program.
         // (With `guarded` the plan is made anew when such a value changes: see `Mapped::baked`.)
@@ -465,6 +467,19 @@ impl<'a> Mapper<'a> {
         if let Some(missing) = used.iter().filter(|u| *u != ROW && !u.starts_with("_t") && !given.contains(u.as_str())).min() {
             return Err(format!("the plan reads {missing}, which has no source in the program"));
         }
+        // A formula cell that belongs to no region has no value here.
+        let beyond = |s: &Scalar| matches!(s, Scalar::Sheet { sheet, row, col } if self.calculates(*sheet, *row, *col));
+        for input in &inputs {
+            let missing = match input {
+                Input::Own { cell, .. } | Input::Cell { cell, .. } => beyond(cell),
+                Input::Range { source: RangeSource::Cells(list), .. } => list.iter().any(beyond),
+                Input::Range { source: RangeSource::Sheet(sheet, r1, r2, c1, c2), .. } => (r1 - 1..=r2 - 1).any(|r| (c1 - 1..=c2 - 1).any(|c| self.calculates(*sheet, r, c))),
+                _ => false,
+            };
+            if missing {
+                return Err("it reads a calculated cell that is in no region".into());
+            }
+        }
         let is_bool = l.is_bool;
         let mut reads: Vec<Key> = Vec::new();
         if self.guarded {
@@ -477,6 +492,10 @@ impl<'a> Mapper<'a> {
         }
         let baked = self.guarded && !(a.pinned.is_empty() && a.extents.is_empty());
         Ok(Mapped { plan: t.plan, inputs, deps, rows, is_bool, guards: t.guards, baked, reads })
+    }
+
+    fn calculates(&self, sheet: u32, row: u32, col: u32) -> bool {
+        self.at.get(&(sheet, row, col)).is_some_and(|&i| self.wb.cells.formula[i].as_deref().is_some_and(|f| !f.is_empty()))
     }
 
     /// The value of a cell of the workbook as a calculation takes it.
@@ -896,6 +915,14 @@ impl World<'_> {
         }
     }
 
+    /// A cell of a range: an empty one is no number of it.
+    fn scalar_in_range(&self, s: &Scalar) -> Result<V, String> {
+        match s {
+            Scalar::Named(key) if !self.fresh.contains_key(key) => Ok(value_at(self.column(key)?, 0, self.date1904)),
+            other => self.scalar(other),
+        }
+    }
+
     /// The input table of an item, or why its plan does not hold for the data.
     fn table(&self, key: &Key, m: &Noted) -> Result<Table, String> {
         self.table_of(if self.single[key.0] { 1 } else { self.frames[key.0].height }, m)
@@ -973,10 +1000,14 @@ impl World<'_> {
                     let s = match source {
                         RangeSource::Columns(k, names) => {
                             let columns = names.iter().map(|c| self.column(&(*k, c.clone()))).collect::<Result<Vec<_>, _>>()?;
+                            // Numbers in a column that became one of text are numbers to a workbook.
+                            if columns.iter().any(|c| matches!(c, Data::String(v) if v.iter().flatten().any(|t| t.trim().parse::<f64>().is_ok_and(f64::is_finite)))) {
+                                return Err("a column of a range it reads holds numbers as text".into());
+                            }
                             summary(columns.into_iter().map(Part::Column))
                         }
                         RangeSource::Cells(list) => {
-                            values = list.iter().map(|s| self.scalar(s)).collect::<Result<_, _>>()?;
+                            values = list.iter().map(|s| self.scalar_in_range(s)).collect::<Result<_, _>>()?;
                             // A boolean is no number of a range.
                             summary(values.iter().map(Part::Value))
                         }
@@ -1395,7 +1426,8 @@ pub fn recalculate(ex: &dyn Executor, notes: &[J], frames: &mut [Frame]) -> Resu
                 for (e, out) in results.drain(..) {
                     let at = format!("{name} (row {})", e.row + 1);
                     let m = e.mapped.as_ref().and_then(|m| m.as_ref().ok());
-                    let outcome = out.and_then(|out| result_data(&out, m.is_some_and(|m| m.is_bool), e.dtype.as_deref().or(item.dtype.as_deref()), world.date1904));
+                    let uncovered = |out: &Table| m.and_then(|m| m.guards.iter().enumerate().find(|(g, _)| out.column(&format!("_g{g}")).and_then(|c| c.bool(0)).unwrap_or(false))).map(|(_, why)| why.clone());
+                    let outcome = out.and_then(|out| uncovered(&out).map_or(Ok(out), Err)).and_then(|out| result_data(&out, m.is_some_and(|m| m.is_bool), e.dtype.as_deref().or(item.dtype.as_deref()), world.date1904));
                     match outcome {
                         Ok(one) => {
                             into(&mut world, e.row, &one, 0);

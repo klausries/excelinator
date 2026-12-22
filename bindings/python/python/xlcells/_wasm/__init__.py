@@ -299,6 +299,8 @@ class Runtime:
         self.dropped = []
         #: Counts the starts of the module: objects of an earlier start are gone.
         self.generation = 0
+        #: How the server was launched, to launch it again in a module started anew.
+        self._launch = None
         self._start()
 
     def _start(self):
@@ -332,7 +334,21 @@ class Runtime:
         self.generation += 1
         self.call("init", [os.name == "nt", os.getcwd()])
 
+    def _restart(self):
+        """The module anew after it stopped: the stores it held are let go of, and the
+        server runs again as it was launched."""
+        for fd in _HELD.values():
+            _unlock(fd)
+            os.close(fd)
+        _HELD.clear()
+        launch, self._launch = self._launch, None
+        self._start()
+        if launch is not None:
+            self.call("mcp_launch", launch)
+
+    # Addresses come as signed numbers: from 2 GiB on they are negative.
     def _host_call(self, caller, ptr, length):
+        ptr, length = ptr & 0xFFFFFFFF, length & 0xFFFFFFFF
         data = self.memory.read(caller, ptr, ptr + length)
         try:
             request, blobs = decode(data)
@@ -343,7 +359,7 @@ class Runtime:
         return len(self._pending)
 
     def _host_take(self, caller, ptr):
-        self.memory.write(caller, self._pending, ptr)
+        self.memory.write(caller, self._pending, ptr & 0xFFFFFFFF)
         self._pending = b""
 
     def call(self, name, args=()):
@@ -354,18 +370,20 @@ class Runtime:
                 self.call("drop", [number])
             message = encode({"fn": name, "args": list(args)})
             try:
-                ptr = self._alloc(self.store, len(message))
+                ptr = self._alloc(self.store, len(message)) & 0xFFFFFFFF
                 self.memory.write(self.store, message, ptr)
                 packed = self._xl_call(self.store, ptr, len(message))
             except (self.wasmtime.Trap, self.wasmtime.WasmtimeError) as e:
-                self._start()
+                self._restart()
                 raise EngineError("the engine stopped in {0} ({1}); it was started anew".format(name, str(e).splitlines()[0])) from None
-            at, size = packed >> 32, packed & 0xFFFFFFFF
+            at, size = (packed >> 32) & 0xFFFFFFFF, packed & 0xFFFFFFFF
             data = self.memory.read(self.store, at, at + size)
             self._free(self.store, at, size)
         answer, _ = decode(data)
         if "err" in answer:
             raise ValueError(answer["err"])
+        if name == "mcp_launch":
+            self._launch = list(args)
         return answer["ok"]
 
 
@@ -419,5 +437,5 @@ class Held:
 
     def __del__(self):
         rt = _runtime
-        if rt is not None and rt.generation == getattr(self, "_generation", None):
+        if rt is not None and hasattr(self, "_number") and rt.generation == self._generation:
             rt.dropped.append(self._number)

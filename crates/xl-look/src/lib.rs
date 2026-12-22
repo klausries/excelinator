@@ -178,7 +178,7 @@ pub struct Looker<'a> {
     decided: HashMap<(u32, usize, u32, u32), Hit>,
     /// The moment (`now`, its bits) `decided` holds for.
     decided_now: u64,
-    ranges: HashMap<(u32, usize), (Vec<f64>, Vec<Value>)>,
+    ranges: HashMap<(u32, usize), cond::Stats>,
     engine: Engine,
 }
 
@@ -351,13 +351,7 @@ impl<'a> Looker<'a> {
             let mark = if rule.by_formula() {
                 Mark::Hit(decided.get(&(s, k, r, c)).cloned().unwrap_or(Hit::Unknown("not decided".into())))
             } else {
-                let (sorted, all) = ranges.entry((s, k)).or_insert_with(|| {
-                    let mut nums = cond::numbers(wb, rule);
-                    nums.sort_by(|a, b| a.total_cmp(b));
-                    let c = &wb.cells;
-                    let all = (0..c.len()).filter(|&i| c.sheet[i] == rule.sheet && rule.covers(c.row[i], c.col[i])).map(|i| c.value(i)).collect();
-                    (nums, all)
-                });
+                let stats = ranges.entry((s, k)).or_insert_with(|| cond::Stats::of(wb, rule));
                 let cell = |text: &str| -> Option<f64> {
                     let (sheet, at) = match text.rsplit_once('!') {
                         Some((p, a)) => {
@@ -373,7 +367,7 @@ impl<'a> Looker<'a> {
                         _ => None,
                     }
                 };
-                cond::range_rule(rule, &value, sorted, all, colors, &cell)
+                cond::range_rule(rule, &value, stats, colors, &cell)
             };
             let mut apply = |p: &Partial, layer: &mut Vec<(Raw, Source)>, sure: bool| {
                 for (i, key) in KEYS.iter().enumerate() {

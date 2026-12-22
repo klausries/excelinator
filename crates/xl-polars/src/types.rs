@@ -212,11 +212,15 @@ fn any_of(v: &J, d: &DataType) -> Result<AnyValue<'static>, String> {
         DataType::Boolean => AnyValue::Boolean(v.as_bool().ok_or_else(no)?),
         DataType::String => AnyValue::StringOwned(v.as_str().ok_or_else(no)?.into()),
         DataType::Float32 | DataType::Float64 => AnyValue::Float64(v.as_f64().ok_or_else(no)?),
-        d if d.is_integer() => match (v.as_i64(), v.as_u64()) {
-            (Some(x), _) => AnyValue::Int64(x),
-            (None, Some(x)) => AnyValue::UInt64(x),
-            _ => return Err(no()),
-        },
+        d if d.is_integer() => {
+            let one = match (v.as_i64(), v.as_u64()) {
+                (Some(x), _) => Series::new("".into(), [x]),
+                (None, Some(x)) => Series::new("".into(), [x]),
+                _ => return Err(no()),
+            };
+            // (One too large for the type is no value of it: never null without a word.)
+            one.strict_cast(d).ok().and_then(|s| s.get(0).ok().map(AnyValue::into_static)).ok_or_else(no)?
+        }
         DataType::List(inner) => AnyValue::List(nested(v.as_array().ok_or_else(no)?, inner)?),
         DataType::Array(inner, n) => {
             let items = v.as_array().filter(|a| a.len() == *n).ok_or_else(|| format!("{v} is no array of {n} values"))?;
@@ -229,8 +233,12 @@ fn any_of(v: &J, d: &DataType) -> Result<AnyValue<'static>, String> {
             }
             AnyValue::StructOwned(Box::new((fields.iter().map(|f| any_of(o.get(f.name().as_str()).unwrap_or(&J::Null), f.dtype())).collect::<Result<_, _>>()?, fields.clone())))
         }
-        // What is written as text in JSON is read by Polars as its type.
-        _ => AnyValue::StringOwned(v.as_str().ok_or_else(no)?.into()),
+        // What is written as text in JSON is read as a column of its type would be (put into a
+        // struct as text it would become null).
+        _ => {
+            let one = Data::String(vec![Some(v.as_str().ok_or_else(no)?.to_string())]);
+            series_of("", &one, d).map_err(|_| no())?.get(0).map_err(|e| e.to_string())?.into_static()
+        }
     })
 }
 
@@ -299,6 +307,28 @@ pub fn plain_series(name: &str, data: &Data) -> PolarsResult<Series> {
         Data::Time(v) => Series::new(name, v).cast(&DataType::Time)?,
         Data::Duration(v) => Series::new(name, v).cast(&DataType::Duration(TimeUnit::Milliseconds))?,
     })
+}
+
+/// The rows of a new state of a column, each with the row of the state before it that holds
+/// the same (to what `Data` holds of it): from the start, from the end, and where the
+/// column is as long as it was, row by row. None where that is not certain.
+pub fn kept_rows(old: &Data, new: &Data) -> Vec<Option<usize>> {
+    let (o, n) = (old.len(), new.len());
+    let same = |i: usize, j: usize| old.take(&[i]) == new.take(&[j]);
+    if o == n {
+        return (0..n).map(|k| same(k, k).then_some(k)).collect();
+    }
+    let most = o.min(n);
+    let head = (0..most).take_while(|&k| same(k, k)).count();
+    let tail = (0..most).take_while(|&k| same(o - 1 - k, n - 1 - k)).count();
+    // Rows that could be either's: values that look alike beside the change.
+    (0..n)
+        .map(|k| match (k < head, k >= n - tail) {
+            (true, false) => Some(k),
+            (false, true) => (k + o).checked_sub(n),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The engine's values as a Polars column of the type `dtype`. A value that is none of

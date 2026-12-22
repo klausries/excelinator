@@ -84,7 +84,10 @@ String shown(Object? v) {
   if (v is bool) return v ? 'WAHR' : 'FALSCH';
   if (v is! num) return '$v';
   if (!v.isFinite) return '$v';
-  return germanNumber(v == v.roundToDouble() && v.abs() < 1e15 ? v.round() : (v * 1e6).round() / 1e6);
+  if (v is int) return germanNumber(v);
+  if (v == v.roundToDouble()) return germanNumber(v.abs() < 1e15 ? v.round() : v);
+  // (Not through a whole number of millionths: those end at 9 billion billion on a desktop.)
+  return germanNumber(double.parse(v.abs() < 1e-6 ? v.toStringAsPrecision(6) : v.toStringAsFixed(6)));
 }
 
 /// A number written as Excel writes it here, with all its places: `1.234,5`, `-0,25`.
@@ -106,7 +109,7 @@ String germanNumber(num n) {
 /// (`1.234`, `12.345.678,9`); null where the text is no number.
 double? numberOf(String text) {
   final t = text.trim();
-  if (RegExp(r'^[-+]?\d{1,3}(\.\d{3})+(,\d+)?$').hasMatch(t)) return double.tryParse(t.replaceAll('.', '').replaceFirst(',', '.'));
+  if (RegExp(r'^[-+]?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$').hasMatch(t)) return double.tryParse(t.replaceAll('.', '').replaceFirst(',', '.'));
   if (RegExp(r'^[-+]?\d*,\d+$').hasMatch(t)) return double.tryParse(t.replaceFirst(',', '.'));
   if (RegExp(r'^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$').hasMatch(t)) return double.tryParse(t);
   return null;
@@ -203,7 +206,13 @@ Object? typed(String text, [String? dtype]) {
   if (truth.hasMatch(t) && (dtype == null || dtype.isEmpty || dtype == 'Null' || dtype == 'Boolean')) return RegExp(r'^(true|wahr)$', caseSensitive: false).hasMatch(t);
   // (A date typed into a column without a type yet is a date.)
   if ((dtype == null || dtype.isEmpty || dtype == 'Null') && dateOf(t) != null) return dateOf(t);
-  final n = dtype == 'String' ? null : numberOf(t);
+  if (dtype == 'String') return text;
+  // A whole number too long for a double is kept digit by digit (as text, where the browser
+  // has no such numbers: the engine reads it).
+  if (RegExp(r'^-?[1-9]\d{15,}$').hasMatch(t)) return switch (int.tryParse(t)) { final n? when '$n' == t => n, _ => text };
+  // (`13 %` is 0.13, as Excel takes it.)
+  final part = t.endsWith('%') ? numberOf(t.substring(0, t.length - 1)) : null;
+  final n = part == null ? numberOf(t) : part / 100;
   if (n == null || n.isNaN) return text;
   return n == n.roundToDouble() && n.abs() < 1e15 ? n.round() : n;
 }
@@ -255,8 +264,6 @@ String progress(int polars, int all, {String rest = ''}) => all == 0
     ? 'Keine Formeln: alles sind Daten.'
     : '$polars von $all ${all == 1 ? 'Formel rechnet' : 'Formeln rechnen'} sofort (${(100 * polars / all).round()} %)${polars == all ? '.' : '; ${all - polars == 1 ? 'eine rechnet' : '${all - polars} rechnen'} über die Excel-Mappe${rest.isEmpty ? '' : ': $rest'}.'}';
 
-/// What the engine says went wrong (it says it in English, for agents too), as a person
-/// reads it here; what is not known stays as it is said.
 /// A refusal of the engine taken apart (see crates/xl-engine/src/said.rs): its id, its
 /// arguments, its English text; null for a text without a known id. (A text may stand
 /// after the name of an error of another language: `ValueError: …`.)
@@ -266,6 +273,8 @@ String progress(int polars, int all, {String rest = ''}) => all == 0
   return (m[1]!, m[2]!.isEmpty ? <String>[] : m[2]!.split('|'), m[3]!);
 }
 
+/// What the engine says went wrong (it says it in English, for agents too), as a person
+/// reads it here; what is not known stays as it is said.
 String plainly(Object error) {
   if (refusalOf('$error') case (final id, final args, _)) return W.refusals[id]!(args);
   const moments = {'date and time': 'Datum mit Uhrzeit (31.1.2026 12:30 oder 2026-01-31 12:30)', 'date': 'Datum (31.1.2026 oder 2026-01-31)', 'time of day': 'Uhrzeit (12:30 oder 12:30:15)', 'duration': 'Dauer (1d 2h 3m 4s)'};
@@ -286,11 +295,35 @@ String refusal(String error) => plainly(error);
 
 /// The text of a column's filter as the server takes it: `leer`, an operator with a
 /// value, or text the column is to contain; several joined by `und` hold together
-/// (`>= 2 und < 5`).
+/// (`>= 2 und < 5`). A value in quotes is that text, whatever it looks like (`= "007"`).
 List<Json> filtersOf(String column, String text, [DateTime? now]) => [
-  for (final part in text.split(RegExp(r'\s+(?:und|and)\s+', caseSensitive: false)))
+  for (final part in _apart(text, RegExp(r'\s+(?:und|and)\s+', caseSensitive: false)))
     if (part.trim().isNotEmpty) ..._period(column, part.trim(), now ?? DateTime.now()) ?? [filterOf(column, part)],
 ];
+
+final _quotedText = RegExp('"(?:[^"]|"")*"');
+
+/// The parts of a text at a separator that stands outside of quotes.
+List<String> _apart(String text, Pattern at) {
+  final kept = [for (final m in _quotedText.allMatches(text)) m[0]!];
+  var k = 0;
+  final parts = text.replaceAllMapped(_quotedText, (_) => '\u0001').split(at);
+  return [for (final p in parts) p.replaceAllMapped('\u0001', (_) => kept[k++])];
+}
+
+/// The text a value in quotes stands for; null where it is not in quotes.
+String? _literal(String v) => _quotedText.matchAsPrefix(v)?.end == v.length ? v.substring(1, v.length - 1).replaceAll('""', '"') : null;
+
+/// A value of a filter as the server reads it: a text in quotes as it is, a number or a date
+/// as written here.
+String _filterValue(String v) => _literal(v) ?? switch (numberOf(v)) {
+  final n? => n == n.roundToDouble() && n.abs() < 1e15 ? '${n.round()}' : '$n',
+  null => dateOf(v) ?? v,
+};
+
+/// A text as a value of a filter: in quotes where it would be read as something else.
+String filterText(String v) =>
+    v.trim() != v || v.isEmpty || v.contains(RegExp(r'[;"<>=]|\s(?:und|and)\s', caseSensitive: false)) || numberOf(v) != null || dateOf(v) != null || RegExp(r'^leer$', caseSensitive: false).hasMatch(v) ? '"${v.replaceAll('"', '""')}"' : v;
 
 /// The dates of a period said in words (`dieser Monat`, `letzter Monat`, `dieses Jahr`,
 /// `letztes Jahr`): from its first day to before the first day after it.
@@ -315,7 +348,7 @@ List<Json>? _period(String column, String text, DateTime now) {
 List<String?>? oneOf(String text) {
   final t = text.trim();
   if (!t.startsWith('=')) return null;
-  final parts = [for (final p in t.substring(1).split(';')) p.trim()];
+  final parts = [for (final p in _apart(t.substring(1), ';')) p.trim()];
   if (parts.length < 2 && !RegExp(r'^leer$', caseSensitive: false).hasMatch(parts.first)) return null;
   return [for (final p in parts) if (p.isNotEmpty) RegExp(r'^leer$', caseSensitive: false).hasMatch(p) ? null : p];
 }
@@ -326,21 +359,12 @@ String oneOfText(List<String?> values) => values.length == 1 && values.first == 
 Json filterOf(String column, String text) {
   final t = text.trim();
   if (oneOf(t) case final values?) {
-    String? plain(String? v) => v == null ? null : switch (numberOf(v)) {
-      final n? => n == n.roundToDouble() && n.abs() < 1e15 ? '${n.round()}' : '$n',
-      null => dateOf(v) ?? v,
-    };
-    return {'column': column, 'op': 'in', 'value': [for (final v in values) plain(v)]};
+    return {'column': column, 'op': 'in', 'value': [for (final v in values) v == null ? null : _filterValue(v)]};
   }
   if (RegExp(r'^(leer|empty)$', caseSensitive: false).hasMatch(t)) return {'column': column, 'op': 'empty'};
   if (RegExp(r'^(nicht leer|not empty)$', caseSensitive: false).hasMatch(t)) return {'column': column, 'op': 'not empty'};
   final m = RegExp(r'^(<=|>=|!=|=|<|>)\s*(.*)$').firstMatch(t);
-  // A number or a date as written here, as the server reads it.
-  String plain(String v) => switch (numberOf(v)) {
-    final n? => n == n.roundToDouble() && n.abs() < 1e15 ? '${n.round()}' : '$n',
-    null => dateOf(v) ?? v,
-  };
-  return m != null ? {'column': column, 'op': m[1], 'value': plain(m[2]!)} : {'column': column, 'op': 'contains', 'value': t};
+  return m != null ? {'column': column, 'op': m[1], 'value': _filterValue(m[2]!)} : {'column': column, 'op': 'contains', 'value': t};
 }
 
 /// The letters of a column: 0 is A.
@@ -478,11 +502,57 @@ String kindOf(Object? kind) => kinds[kind] ?? '$kind';
 String formulaGerman(String f, Map<String, String> german) => _formula(f, german, toGerman: true);
 
 /// A formula typed as Excel in German writes it, in the form it is kept in: the English
-/// names, `,` between arguments, a decimal point. One typed without `;` is taken as it is
-/// written (`ROUND(a,2)`), but for the names.
-String formulaEnglish(String f, Map<String, String> german) => _formula(f, {for (final e in german.entries) e.value: e.key}, toGerman: false, german: f.contains(';'));
+/// names, `,` between arguments, a decimal point. One typed without `;` may have its commas
+/// as English has them (`ROUND(a,2)`), or for decimals (`preis*1,5`): see [_decimals].
+String formulaEnglish(String f, Map<String, String> german) {
+  final names = {for (final e in german.entries) e.value: e.key};
+  final (decimal, english) = _decimals(f, names);
+  return _formula(f, names, toGerman: false, decimal: decimal, english: english);
+}
 
-String _formula(String f, Map<String, String> names, {required bool toGerman, bool german = true}) {
+/// Which commas of a typed formula stand in a number (`1,5`), and whether the formula is
+/// written in the English way. With `;` between arguments every comma in a number does; also
+/// one outside of any function, where nothing is to be set apart. Inside of a function
+/// (`RUNDEN(preis*1,5)`) it does where the names are German and no other comma sets
+/// arguments apart.
+(bool Function(int), bool) _decimals(String f, Map<String, String> names) {
+  // Texts, names in brackets and constants of arrays say nothing about it.
+  final bare = f.replaceAllMapped(RegExp('"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'|\\[[^\\]]*\\]+|\\{[^}]*\\}'), (m) => '"' * m[0]!.length);
+  if (bare.contains(';')) return ((_) => true, false);
+  final english = {for (final n in names.values) n.toUpperCase()};
+  final only = {for (final n in names.keys) if (!english.contains(n.toUpperCase())) n.toUpperCase()};
+  final numbers = {for (final m in RegExp(r'(?<![A-Za-z0-9_.$ÄÖÜäöüß])\d+(,)\d+(?![\d.,:]|\w)').allMatches(bare)) m.start + m[0]!.indexOf(',')};
+  final outside = <int>{};
+  final open = <String>[];
+  var speaksGerman = false, apart = RegExp(r'\d\.\d').hasMatch(bare);
+  for (final m in RegExp(r'([A-Za-z0-9_.ÄÖÜäöüß]*)\(|\)|,').allMatches(bare)) {
+    if (m[0] == ')') {
+      if (open.isNotEmpty) open.removeLast();
+    } else if (m[0] == ',') {
+      if (open.every((n) => n.isEmpty)) {
+        outside.add(m.start);
+      } else if (!numbers.contains(m.start)) {
+        apart = true;
+      }
+    } else {
+      open.add(m[1]!);
+      speaksGerman = speaksGerman || only.contains(m[1]!.toUpperCase());
+    }
+  }
+  final all = speaksGerman && !apart;
+  return ((k) => numbers.contains(k) && (all || outside.contains(k)), apart);
+}
+
+/// Whether the constant of an array that is typed stands there as it is shown here
+/// (`{1.2;3,5.4}`: a point between columns, a comma in a number), not as English has it
+/// (`{1,2;3.5,4}`).
+bool _germanArray(String inner, bool english) {
+  if (english) return false;
+  final bare = inner.replaceAllMapped(_quotedText, (m) => '"' * m[0]!.length);
+  return bare.contains('.') || !RegExp(r'(?<!\d),|,(?![\d])|,\d+,').hasMatch(bare);
+}
+
+String _formula(String f, Map<String, String> names, {required bool toGerman, bool Function(int)? decimal, bool english = false}) {
   final out = StringBuffer();
   final upper = {for (final e in names.entries) e.key.toUpperCase(): e.value};
   var i = 0;
@@ -509,9 +579,29 @@ String _formula(String f, Map<String, String> names, {required bool toGerman, bo
       i = j + 1;
       continue;
     }
+    // The constant of an array: a point between its columns here, a comma as it is kept.
+    if (c == '{') {
+      final close = f.indexOf('}', i), end = close < 0 ? f.length : close, inner = f.substring(i + 1, end);
+      final change = toGerman || _germanArray(inner, english);
+      out.write('{');
+      for (final m in RegExp('"(?:[^"]|"")*"|\\d+(?:${toGerman ? r'\.' : ','}\\d+)?(?:[eE][-+]?\\d+)?|[^"\\d]|"').allMatches(inner)) {
+        final t = m[0]!;
+        if (!change || t.startsWith('"')) {
+          out.write(t);
+        } else if (toGerman) {
+          out.write(t == ',' ? '.' : t.replaceFirst('.', ','));
+        } else {
+          out.write(t == '.' ? ',' : t.replaceFirst(',', '.'));
+        }
+      }
+      if (close >= 0) out.write('}');
+      i = end + 1;
+      continue;
+    }
     // A number standing for itself: its decimal mark.
     if (RegExp(r'[0-9]').hasMatch(c) && (i == 0 || !word(f[i - 1]))) {
-      final m = RegExp(toGerman ? r'^\d+(\.\d+)?([eE][-+]?\d+)?' : (german ? r'^\d+(,\d+)?([eE][-+]?\d+)?' : r'^\d+(\.\d+)?([eE][-+]?\d+)?')).firstMatch(f.substring(i))!;
+      final whole = RegExp(r'^\d+').firstMatch(f.substring(i))![0]!.length;
+      final m = RegExp(decimal != null && decimal(i + whole) ? r'^\d+(,\d+)?([eE][-+]?\d+)?' : r'^\d+(\.\d+)?([eE][-+]?\d+)?').firstMatch(f.substring(i))!;
       final n = m[0]!;
       out.write(toGerman ? n.replaceFirst('.', ',') : n.replaceFirst(',', '.'));
       i += n.length;
@@ -528,7 +618,7 @@ String _formula(String f, Map<String, String> names, {required bool toGerman, bo
     }
     if (toGerman && c == ',') {
       out.write(';');
-    } else if (!toGerman && german && c == ';') {
+    } else if (!toGerman && c == ';') {
       out.write(',');
     } else {
       out.write(c);
@@ -556,6 +646,7 @@ String? formatted(Object? v, Object? format) {
   final bare = f.replaceAll(RegExp(r'"[^"]*"'), '').replaceAll(RegExp(r'\\.'), '').replaceAll(RegExp(r'[_*].'), '');
   // A date or a time.
   if (RegExp(r'[dyh]|mmm|m+[-./]|[-./]m+', caseSensitive: false).hasMatch(bare) && !bare.contains('0')) {
+    if (v < 0 || v >= 2958466) return null; // (Excel's days end with the year 9999.)
     final day = DateTime.utc(1899, 12, 30).add(Duration(milliseconds: (v * 86400000).round()));
     String two(int n) => n.toString().padLeft(2, '0');
     final date = '${two(day.day)}.${two(day.month)}.${day.year}';
@@ -564,9 +655,16 @@ String? formatted(Object? v, Object? format) {
     final hasTime = RegExp(r'h', caseSensitive: false).hasMatch(bare);
     return [if (hasDate) date, if (hasTime) time].join(' ');
   }
+  // (Not read here: numbers as 1,5E+03 or as fractions.)
+  if (RegExp(r'[eE][-+]|\?').hasMatch(bare)) return null;
   final number = RegExp(r'[#0,]*[0#](\.[0#]+)?').firstMatch(bare);
   if (number == null) return null;
   final percent = bare.contains('%');
+  // Each comma behind the digits leaves out three places (`0.0,,"M"`: millions).
+  for (final _ in RegExp(r'^,+').firstMatch(bare.substring(number.end))?[0]?.split('').toList() ?? const <String>[]) {
+    v = (v as num) / 1000;
+  }
+  if ((v as num).abs() >= 1e19) return null;
   final places = number[1] == null ? 0 : number[1]!.substring(1).split('').where((c) => c == '0').length;
   final optional = number[1] == null ? 0 : number[1]!.substring(1).split('').where((c) => c == '#').length;
   final grouped = number[0]!.split('.').first.contains(',');
@@ -609,3 +707,54 @@ String megabytes(num bytes) => bytes < 1e6
 /// Rows of a calculated column the plan is not right for, which keep their values: said
 /// as the column's state (`byNames`: data alone, where nothing else calculates them).
 String heldRows(int n, bool byNames) => byNames ? '${n == 1 ? '1 Zeile' : '$n Zeilen'} nicht berechnet' : '${n == 1 ? '1 Zeile rechnet' : '$n Zeilen rechnen'} über die Excel-Mappe';
+
+/// The cells of a block as Excel puts it into the clipboard: rows of cells with a tab between
+/// them; a cell with a tab, a line break or a quote at its beginning stands in quotes.
+List<List<String>> blockOf(String text) {
+  final rows = <List<String>>[];
+  var row = <String>[], cell = StringBuffer(), quoted = false, begun = false;
+  void end() {
+    row.add(cell.toString());
+    cell = StringBuffer();
+    begun = false;
+  }
+
+  final t = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  // (A quote that is never closed is a sign like any other.)
+  for (var k = 0; k < t.length; k++) {
+    final c = t[k];
+    if (quoted) {
+      if (c != '"') {
+        cell.write(c);
+      } else if (k + 1 < t.length && t[k + 1] == '"') {
+        cell.write('"');
+        k++;
+      } else {
+        quoted = false;
+      }
+    } else if (c == '"' && !begun && RegExp(r'^"(?:[^"]|"")*"(?:[\t\n]|$)').hasMatch(t.substring(k))) {
+      quoted = begun = true;
+    } else if (c == '\t') {
+      end();
+    } else if (c == '\n') {
+      end();
+      rows.add(row);
+      row = <String>[];
+    } else {
+      cell.write(c);
+      begun = true;
+    }
+  }
+  if (begun || row.isNotEmpty) {
+    end();
+    rows.add(row);
+  }
+  return rows;
+}
+
+/// A value of a column of the type `type` as a cell of such a block, so that Excel takes it as
+/// the value it is.
+String cellOfBlock(Object? v, Object? type) {
+  final text = v == null ? '' : v is num ? germanNumber(v) : shownAs(v, type);
+  return text.contains(RegExp(r'[\t\n\r]')) || text.startsWith('"') ? '"${text.replaceAll('"', '""')}"' : text;
+}

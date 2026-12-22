@@ -267,18 +267,38 @@ fn cut(cells: Vec<(u32, u32)>, out: &mut Vec<Vec<(u32, u32)>>) {
 }
 
 /// Names in the order asked for, each unique: a name taken gets `_<n>` appended.
-struct Names(HashSet<String>);
+struct Names {
+    taken: HashSet<String>,
+    /// The number the next name of a base gets (those before are taken).
+    next: HashMap<String, usize>,
+    /// What must not be the same of two names.
+    key: fn(&str) -> String,
+}
 
 impl Names {
+    /// Names of regions: no two of them have the same file either (`A/B`, `A:B`).
+    fn of_regions(known: &[Known]) -> Names {
+        let key = |name: &str| crate::store::bare_file_name(name).to_lowercase();
+        Names { taken: known.iter().map(|k| key(&k.name)).collect(), next: HashMap::new(), key }
+    }
+
+    fn of_cells() -> Names {
+        Names { taken: HashSet::new(), next: HashMap::new(), key: str::to_lowercase }
+    }
+
     fn take(&mut self, want: &str) -> String {
         let base = if want.trim().is_empty() { "region" } else { want.trim() };
-        let mut name = base.to_string();
-        let mut n = 1;
-        while !self.0.insert(name.to_lowercase()) {
-            name = format!("{base}_{n}");
-            n += 1;
+        if self.taken.insert((self.key)(base)) {
+            return base.to_string();
         }
-        name
+        let n = self.next.entry(base.to_lowercase()).or_insert(1);
+        loop {
+            let name = format!("{base}_{n}");
+            *n += 1;
+            if self.taken.insert((self.key)(&name)) {
+                return name;
+            }
+        }
     }
 }
 
@@ -307,7 +327,7 @@ pub fn regions_like(wb: &Workbook, known: &[Known]) -> Vec<Region> {
     let c = &wb.cells;
     let f = Finder { wb, at: (0..c.len()).map(|i| ((c.sheet[i], c.row[i], c.col[i]), i)).collect() };
     // The names of the known are theirs: a region found anew gets another.
-    let mut names = Names(known.iter().map(|k| k.name.to_lowercase()).collect());
+    let mut names = Names::of_regions(known);
     let mut given: HashSet<usize> = HashSet::new();
     let mut name_of = |names: &mut Names, kind: RegionKind, area: Area, want: &str| {
         let same = |k: &Known| k.kind == kind && (k.area.sheet, k.area.first_row, k.area.first_col) == (area.sheet, area.first_row, area.first_col);
@@ -495,10 +515,16 @@ fn cells_region(f: &Finder, defined: &HashMap<(u32, u32, u32), String>, name: St
         }
     }
     // The label to the left names the cell; where it names several, the label above is added.
-    let mut names = Names(HashSet::new());
+    let mut names = Names::of_cells();
+    let mut count: HashMap<(u32, &str), usize> = HashMap::new();
+    for (l, c) in labels.iter().zip(&cells) {
+        if let Some(left) = l.0.as_deref() {
+            *count.entry((c.row, left)).or_default() += 1;
+        }
+    }
     for k in 0..cells.len() {
         let (left, above) = &labels[k];
-        let shared = left.is_some() && labels.iter().zip(&cells).filter(|(l, c)| l.0 == *left && c.row == cells[k].row).count() > 1;
+        let shared = left.as_deref().is_some_and(|l| count.get(&(cells[k].row, l)).is_some_and(|n| *n > 1));
         let address = format!("{}{}", xl_formula::col_name(cells[k].col + 1), cells[k].row + 1);
         let want = match (defined.get(&(s, cells[k].row, cells[k].col)), left, above) {
             (Some(n), _, _) => n.clone(),

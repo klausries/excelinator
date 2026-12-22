@@ -13,7 +13,7 @@ required-features = ["native"]
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
-tiny_http = { version = "0.12.0", optional = true }
+tiny_http = { version = "0.12.0", path = "../../vendor/tiny_http", optional = true }
 xl-cells = { version = "0.1.0", path = "../xl-cells" }
 xl-formula = { version = "0.1.0", path = "../xl-formula" }
 xl-compat = { version = "0.1.0", path = "../xl-compat" }

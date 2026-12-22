@@ -52,6 +52,7 @@ from xlframes.formula import (
 )
 from xlframes.formula import Expr as Fx
 from xlframes.model import _rust, parse_f64, parse_u32
+from xlframes.model._rust import ascii_lower, ascii_upper, place_of
 from xlframes.model._sheet import DefinedName
 from xlframes.model._style import rust_display
 from xlframes.xlsx import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT, Book, CellColumns, SheetInfo
@@ -82,6 +83,7 @@ from ._core import (
 from ._deps import cyclic, graph
 from ._exec import Executor, Table
 from ._ir import DataType, Expr, Plan, rust_debug
+from ._stamps import Stamps
 
 __all__ = [
     "ERROR_RESULT", "MAX_ITERATED", "CalcSettings", "Calculation", "LiftedRun", "Nums", "Report", "Reuse", "Texts",
@@ -148,14 +150,6 @@ def _debug_triple(v: tuple[int, float, str | None]) -> str:
 def _debug_map(m: dict[str, int]) -> str:
     """`{:?}` of a `BTreeMap<String, u64>`."""
     return "{" + ", ".join(f"{_debug_str(k)}: {v}" for k, v in sorted(m.items())) + "}"
-
-
-def _ascii_upper(s: str) -> str:
-    return "".join(c.upper() if c.isascii() else c for c in s)
-
-
-def _ascii_lower(s: str) -> str:
-    return "".join(c.lower() if c.isascii() else c for c in s)
 
 
 def _eprint(text: str) -> None:
@@ -301,16 +295,21 @@ def translate_run(
     last_rows: list[int],
     external_from: int,
     run: Run,
+    looked: RangeCache | None = None,
 ) -> LiftedRun:
-    """Translate a run; one that reads its own earlier rows is translated for iteration."""
+    """Translate a run; one that reads its own earlier rows is translated for iteration.
+
+    The entries of `ranges` it used are put into `looked`.
+    """
+    looked = {} if looked is None else looked
     try:
-        return translate_once(ex, param, wb, at, ranges, last_rows, external_from, run, recursive=False)
+        return translate_once(ex, param, wb, at, ranges, last_rows, external_from, run, looked, recursive=False)
     except Unsupported as e:
         if e.why != "reference to its own column":
             raise
     if run.len > MAX_ITERATED:
         raise Unsupported("long column reading its own earlier rows")
-    return translate_once(ex, param, wb, at, ranges, last_rows, external_from, run, recursive=True)
+    return translate_once(ex, param, wb, at, ranges, last_rows, external_from, run, looked, recursive=True)
 
 
 def translate_once(
@@ -322,6 +321,7 @@ def translate_once(
     last_rows: list[int],
     external_from: int,
     run: Run,
+    looked: RangeCache,
     *,
     recursive: bool,
 ) -> LiftedRun:
@@ -336,19 +336,19 @@ def translate_once(
     # A defined name spelled like a cell (`NXB3`, valid in .xls with 256 columns, a cell in
     # .xlsx): the file is ambiguous, so the formula is not computed.
     if wb.defined_names:
-        names = {_ascii_lower(n.name) for n in wb.defined_names}
+        names = [n.name for n in wb.defined_names]
         for e in walk(parsed):
             if (
                 isinstance(e, Ref)
                 and e.prefix is None
                 and e.ref_kind is RefKind.CELL
-                and _ascii_lower(e.text.replace("$", "")) in names
+                and place_of(names, e.text.replace("$", "")) is not None
             ):
                 raise Unsupported("defined name spelled like a cell reference")
     k = at.get((run.sheet, run.row, run.col))
     ctx = Context(
         wb=wb, at=at, ranges=ranges, sheet=run.sheet, row=run.row + 1, run_col=run.col + 1, len=run.len,
-        last_rows=last_rows, ex=ex, external_from=external_from, param=param,
+        last_rows=last_rows, ex=ex, external_from=external_from, param=param, looked=looked,
         array=k is not None and wb.cells.array_ref[k] is not None,
     )  # fmt: skip
     ctx.recursive = recursive
@@ -361,10 +361,10 @@ def translate_once(
     c = core(parsed)
     if (
         ctx.array
-        and not (isinstance(c, Call) and _ascii_upper(c.name) in RANGE_FUNCTIONS and _ascii_upper(c.name) != "INDEX")
+        and not (isinstance(c, Call) and ascii_upper(c.name) in RANGE_FUNCTIONS and ascii_upper(c.name) != "INDEX")
         and ctx.is_fixed(parsed, 0)
     ):
-        target = c.args[0] if isinstance(c, Call) and _ascii_upper(c.name) == "INDEX" and c.args else c
+        target = c.args[0] if isinstance(c, Call) and ascii_upper(c.name) == "INDEX" and c.args else c
         shape = ctx.shape(target)
         if shape is not None and shape[0] * shape[1] > 400:
             try:
@@ -375,7 +375,7 @@ def translate_once(
     # An array formula whose result is an array shows its first element in its cell.
     if (
         ctx.array
-        and not (isinstance(c, Call) and _ascii_upper(c.name) in RANGE_FUNCTIONS)
+        and not (isinstance(c, Call) and ascii_upper(c.name) in RANGE_FUNCTIONS)
         and ctx.shape(parsed) is not None
     ):
         parsed = ctx.element(parsed, 0, 0)
@@ -1217,7 +1217,7 @@ def _range_of(t: _Table, spec: str, sheet: int, row: int, sheets: list[str]) -> 
         if p.startswith("@"):
             p = p[1:]
             this_row = True
-        lower = _ascii_lower(p)
+        lower = ascii_lower(p)
         if lower in ("", ":"):
             pass
         elif lower == "#this row":
@@ -1231,8 +1231,8 @@ def _range_of(t: _Table, spec: str, sheet: int, row: int, sheets: list[str]) -> 
         elif lower == "#all":
             rows = (t.first_row, t.last_row)
         else:
-            wanted = _ascii_lower(unescape(p))
-            k = next((k for k, c in enumerate(t.columns) if _ascii_lower(c) == wanted), None)
+            wanted = ascii_lower(unescape(p))
+            k = next((k for k, c in enumerate(t.columns) if ascii_lower(c) == wanted), None)
             if k is None:
                 return None
             cols.append(k + t.first_col)
@@ -1301,7 +1301,7 @@ def _one_line(e: Fx) -> bool:
         ):
 
             def letters(t: str) -> str:
-                return _ascii_upper("".join(c for c in t if c.isascii() and c.isalpha()))
+                return ascii_upper("".join(c for c in t if c.isascii() and c.isalpha()))
 
             def digits(t: str) -> str:
                 return "".join(c for c in t if c.isascii() and c.isdigit())
@@ -1317,7 +1317,7 @@ def _one_line(e: Fx) -> bool:
 
 def _plain(name: str) -> str:
     """The name of a function without the marks the file adds (`_xlfn.`, `_xlws.`)."""
-    n = _ascii_upper(name)
+    n = ascii_upper(name)
     while n.startswith("_XLFN."):
         n = n[6:]
     while n.startswith("_XLWS."):
@@ -1327,7 +1327,7 @@ def _plain(name: str) -> str:
 
 def _let_name(x: Fx) -> str | None:
     if isinstance(x, Name) and x.prefix is None:
-        n = _ascii_lower(x.text)
+        n = ascii_lower(x.text)
         while n.startswith("_xlpm."):
             n = n[6:]
         return n
@@ -1411,7 +1411,7 @@ def _classic(e: Fx) -> Fx:
 
 def _has_modern(formula: str) -> bool:
     """Whether a formula uses one of the functions `_classic` writes otherwise."""
-    f = _ascii_upper(formula)
+    f = ascii_upper(formula)
     return any(n in f for n in ("IFS(", "SWITCH(", "IFNA(", "XMATCH(", "XLOOKUP(", "CONCAT(", "LET(", "RANK.EQ("))
 
 
@@ -1482,14 +1482,29 @@ def _traced() -> list[tuple[int, int, int]]:
     return out
 
 
-def _work(ex: Executor, opts: Options, wb: Book, at: At, last_rows: list[int], external_from: int) -> list[Run]:
-    """The runs of a workbook; those that cannot be lifted as a whole, cell by cell."""
+#: Translations of runs (sheet, column, row), or why there is none, with the ranges they looked up.
+Translated = dict[tuple[int, int, int], tuple[LiftedRun | Unsupported, RangeCache]]
+
+
+def _work(
+    ex: Executor,
+    opts: Options,
+    wb: Book,
+    at: At,
+    last_rows: list[int],
+    external_from: int,
+    all_runs: list[Run],
+    done: Translated,
+) -> list[Run]:
+    """The runs of a workbook; those that cannot be lifted as a whole, cell by cell. Keeps translations in `done`."""
     work: list[Run] = []
-    for run in runs_from(wb, 1):
+    for run in all_runs:
+        seen: RangeCache = {}
         try:
-            translate_run(ex, opts.param, wb, at, {}, last_rows, external_from, run)
+            lifted = translate_run(ex, opts.param, wb, at, seen, last_rows, external_from, run)
             work.append(run)
-        except Unsupported:
+            done[run.sheet, run.col, run.row] = lifted, seen
+        except Unsupported as e:
             if run.len > 1:
                 for k in range(run.len):
                     i = at.get((run.sheet, run.row + k, run.col))
@@ -1499,6 +1514,7 @@ def _work(ex: Executor, opts: Options, wb: Book, at: At, last_rows: list[int], e
                         )
             else:
                 work.append(run)
+                done[run.sheet, run.col, run.row] = e, seen
     return work
 
 
@@ -1534,10 +1550,18 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
     last_rows = last_rows_of(wb)
     external_from = len(original.sheets)
     # Runs that cannot be lifted as a whole are tried cell by cell once, as in `lift`.
-    work = _work(ex, opts, wb, at, last_rows, external_from)
+    # What was translated for that holds as long as no value it read has changed.
+    done: Translated = {}
+    work = _work(ex, opts, wb, at, last_rows, external_from, all_runs, done)
+    cells = [[i for k in range(r.len) if (i := at.get((r.sheet, r.row + k, r.col))) is not None] for r in work]
+    stamps = Stamps(wb, work, cells, edges, dynamic)
+    # Per run: until when (on the clock of the stamps) what it last gave holds, and what that was.
+    last: list[tuple[int, RangeCache, dict[tuple[int, int, int], str]] | None] = [None] * len(work)
     reasons: dict[tuple[int, int, int], str] = {}
     computed: set[int] = set()
     traced = _traced()
+    # Traces tell of every evaluation: then nothing is left out.
+    reuse = not traced and os.environ.get("LIFT_DEBUG") is None
     # Cells whose value still changed in the last round.
     changed_last: list[int] = []
     max_rounds = max_rounds_base + settings.count if settings.iterate else max_rounds_base
@@ -1548,6 +1572,7 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
             if wc.kind[i] == KIND_BLANK:
                 wc.kind[i] = KIND_NUMBER
                 wc.num[i] = 0.0
+                stamps.change(i)
     for round_ in range(1, max_rounds + 1):
         calc.rounds = round_
         moved = False
@@ -1555,21 +1580,48 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
         changed_last.clear()
         reasons.clear()
         ranges: RangeCache = {}
-        for run in work:
+        began = stamps.clock
+        for at_run, run in enumerate(work):
+            before = last[at_run]
+            if reuse and before is not None and not stamps.changed_since(at_run, before[0]):
+                # Nothing it reads has changed: it would give the same again.
+                ranges.update(before[1])
+                reasons.update(before[2])
+                continue
+            looked: RangeCache = {}
+            failed: dict[tuple[int, int, int], str] = {}
+            known = len(ranges)
 
-            def fail(why: str, run: Run = run, round_: int = round_) -> None:
+            def fail(
+                why: str, run: Run = run, round_: int = round_, failed: dict[tuple[int, int, int], str] = failed
+            ) -> None:
                 if any(t[0] == run.sheet and t[2] == run.col and run.row <= t[1] < run.row + run.len for t in traced):
                     _eprint(f"round {round_} fail {run.sheet}:{run.row}:{run.col}: {why}")
                 for k in range(run.len):
-                    reasons[(run.sheet, run.row + k, run.col)] = why
+                    failed[(run.sheet, run.row + k, run.col)] = why
+                reasons.update(failed)
 
+            first = done.pop((run.sheet, run.col, run.row), None)
+            if not reuse or stamps.changed_since(at_run, 0):
+                first = None
             try:
-                lifted = translate_run(ex, opts.param, wb, at, ranges, last_rows, external_from, run)
+                if first is None:
+                    lifted = translate_run(ex, opts.param, wb, at, ranges, last_rows, external_from, run, looked)
+                else:
+                    translated, looked = first
+                    ranges.update(looked)
+                    if isinstance(translated, Unsupported):
+                        raise translated
+                    lifted = translated
                 frame, head = inputs(wb, at, run, lifted)
                 values, texts, frame_out = evaluate(ex, frame, head, run, lifted, wb, at)
             except Unsupported as e:
                 fail(e.why)
                 continue
+            finally:
+                # A range summed up earlier in the round may be older than this run.
+                own_ranges = first is not None or len(ranges) - known == len(looked)
+                last[at_run] = stamps.clock if own_ranges else began, looked, failed
             guards = _guards(frame_out, lifted)
             for k in range(run.len):
                 key = (run.sheet, run.row + k, run.col)
@@ -1586,7 +1638,7 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
                 # A row the translation does not hold for keeps its value.
                 uncovered = next((g for g, b in enumerate(guards) if _bool_at(b, head + k)), None)
                 if uncovered is not None:
-                    reasons[key] = f"rows not covered: {lifted.guards[uncovered][0]}"
+                    reasons[key] = failed[key] = f"rows not covered: {lifted.guards[uncovered][0]}"
                     continue
                 new: tuple[int, float, str | None]
                 if t is not None:
@@ -1598,13 +1650,14 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
                 else:
                     # An error: which one the expression does not say. Readers see an
                     # error (as they would in Excel); the cell keeps its own value.
-                    reasons[key] = ERROR_RESULT
+                    reasons[key] = failed[key] = ERROR_RESULT
                     if wc.kind[i] != KIND_ERROR:
                         if i in on_cycle:
                             cycle_change = math.inf
                         else:
                             moved = True
                         changed_last.append(i)
+                        stamps.change(i)
                         wc.kind[i] = KIND_ERROR
                         wc.num[i] = 0.0
                         wc.text[i] = "#VALUE!"
@@ -1628,6 +1681,7 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
                         # after round; that is no movement of their own.
                         moved = True
                     changed_last.append(i)
+                    stamps.change(i)
                     wc.kind[i], wc.num[i], wc.text[i] = new
                     wc.rich[i] = None
                     wc.iso[i] = 0
@@ -1683,16 +1737,28 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
         f = original.cells.formula[i]
         if f is None:
             return False
-        f = _ascii_upper(f)
+        f = ascii_upper(f)
         return any(n in f for n in ("ISNA(", "IFNA(", "ERROR.TYPE(", "ISERR("))
+
+    spread: set[int] = set()
+
+    def readers_of(i: int) -> Iterator[int]:
+        """The cells that read cell `i`; those that read it with a whole block only the first time."""
+        for r in readers.get(i, []):
+            if r >= 0:
+                yield r
+            elif r not in spread:
+                spread.add(r)
+                yield from readers.get(r, [])
 
     queue = [i for i, why in bad.items() if why != ERROR_RESULT]
     for i, why in list(bad.items()):
         if why == ERROR_RESULT:
-            for r in readers.get(i, []):
+            for r in readers_of(i):
                 if kind_of_error(r) and r not in bad:
                     bad[r] = "asks which error a cell has"
                     queue.append(r)
+    spread.clear()
     if bad:
         for i in dynamic:
             if i not in bad:
@@ -1700,7 +1766,7 @@ def _calculate_opts(ex: Executor, original: Book, opts: Options) -> tuple[Book, 
                 queue.append(i)
     while queue:
         i = queue.pop()
-        for r in readers.get(i, []):
+        for r in readers_of(i):
             # An error result that read a cell not computed is no error we know of: it may be
             # one only because that cell had no value. It spoils its readers too.
             if bad.get(r, ERROR_RESULT) == ERROR_RESULT:
@@ -1843,7 +1909,7 @@ def reuse_check(ex: Executor, old: Book, data: Book, left: set[int], opts: Optio
     at, data_at = index(old), index(data)
     last_rows = last_rows_of(old)
     external_from = len(old.sheets)
-    work = _work(ex, opts, old, at, last_rows, external_from)
+    work = _work(ex, opts, old, at, last_rows, external_from, runs_from(old, 1), {})
     d = data.cells
     for run in work:
         cells = run.len

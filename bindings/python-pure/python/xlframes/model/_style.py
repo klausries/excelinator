@@ -107,6 +107,9 @@ def rust_display(n: float) -> str:
         return "NaN"
     if math.isinf(n):
         return "inf" if n > 0 else "-inf"
+    text = repr(n)
+    if "e" not in text and len(text) <= 16:  # at most 15 digits: no two spellings are equally near
+        return text.removesuffix(".0")
     text = format(_shortest(n), "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")

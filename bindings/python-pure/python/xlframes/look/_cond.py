@@ -33,6 +33,7 @@ from xlframes.formula import (
 )
 from xlframes.formula import Expr as Fx
 from xlframes.model import DateSystem, parse_f64, weekday, ymd_from_serial
+from xlframes.model._rust import ascii_upper
 from xlframes.model._style import rust_display
 from xlframes.xlsx import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT, Book, SheetInfo
 
@@ -455,17 +456,13 @@ def _quote_sheet(name: str) -> str:
     return "'" + name.replace("'", "''") + "'!"
 
 
-def _ascii_upper(s: str) -> str:
-    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in s)
-
-
 def _qualified(e: Fx, prefix: str, local: Callable[[str], bool], cell: str, now: float) -> Fx:
     """The formula with unqualified references and local names qualified, ROW(), COLUMN(), TODAY() and NOW() fixed."""
 
     def one(x: Fx) -> Fx | None:
         if isinstance(x, Call):
             empty = not x.args or (len(x.args) == 1 and isinstance(unspaced(x.args[0]), Missing))
-            upper = _ascii_upper(x.name)
+            upper = ascii_upper(x.name)
             if empty and upper in ("ROW", "COLUMN"):
                 return Call(name=x.name, args=(Ref(prefix=prefix, ref_kind=RefKind.CELL, text=cell),))
             if empty and upper == "TODAY":
@@ -495,7 +492,7 @@ def formula_for(book: Book, rule: Rule, row: int, col: int, now: float) -> str:
     r0, c0 = anchor
 
     def local(n: str) -> bool:
-        return any(d.local_sheet == rule.sheet and _ascii_upper(d.name) == _ascii_upper(n) for d in book.defined_names)
+        return any(d.local_sheet == rule.sheet and ascii_upper(d.name) == ascii_upper(n) for d in book.defined_names)
 
     cell_ref = f"${col_name(col + 1)}${row + 1}"
 
@@ -541,7 +538,7 @@ def decide(book: Book, every: list[list[Rule]], targets: list[tuple[int, int, in
     scratch.cells = cells
     s = len(book.sheets)
     name = "xl-look scratch"
-    while any(_ascii_upper(x.name) == _ascii_upper(name) for x in book.sheets):
+    while any(ascii_upper(x.name) == ascii_upper(name) for x in book.sheets):
         name += "_"
     scratch.sheets = [*book.sheets, SheetInfo(name=name)]
     placed: list[tuple[int, int]] = []

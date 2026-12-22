@@ -40,11 +40,13 @@ the port and build the application around it. Never claim more than `check.py` s
    (pytest). Keep `calculate` and `check.py` working.
 6. **Prove it on other data**, not only the workbook's own: change inputs (more rows,
    other values, edge cases such as empty cells and zero) and compare with the formula
-   engine: `uv run --with xlcells check.py --exact --data other/` (xlcells installs from
-   a wheel or PyPI; it runs anywhere, its engine is WebAssembly). Where xlcells cannot be
+   engine: `uv run --with WHEEL check.py --exact --data other/` (WHEEL: the path or
+   the address of the wheel of xlcells, from its release page
+   https://github.com/klausries/excelinator/releases; it is **not** on PyPI, never install
+   the name from there. It runs anywhere, its engine is WebAssembly). Where xlcells cannot be
    installed: write the inputs into the store with `write_region`, call `run`, and
    compare your results with `read_region`.
-7. **Show the way back**: `uv run --with xlcells run.py --excel back.xlsx` writes the
+7. **Show the way back**: `uv run --with WHEEL run.py --excel back.xlsx` writes the
    results into the workbook in its old layout (or `write_region` + `export_workbook`).
 8. **Report**: how far the port is (from `status.json`: standalone, right, different,
    not worked out), what you checked on which data, what is left and why, and the files.

@@ -1,7 +1,7 @@
 //! [`Workbook`] → a new xlsx package.
 
 use crate::model::*;
-use crate::xml::{escape_attr, escape_text};
+use crate::xml::{escape_attr, escape_attr_plain, escape_text};
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -116,11 +116,7 @@ pub fn write(wb: &Workbook) -> Result<Package> {
         let part = format!("xl/worksheets/sheet{}.xml", si + 1);
         ct.set_override(&format!("/{part}"), &format!("{CT_PREFIX}.worksheet+xml"));
         let rid = wb_rels.add(&format!("{NS_REL}/worksheet"), &format!("worksheets/sheet{}.xml", si + 1), TargetMode::Internal);
-        let state = match sheet.visibility {
-            Visibility::Visible => "",
-            Visibility::Hidden => " state=\"hidden\"",
-            Visibility::VeryHidden => " state=\"veryHidden\"",
-        };
+        let state = state_attr(sheet.visibility);
         let _ = write!(sheets_xml, "<sheet name=\"{}\" sheetId=\"{}\"{state} r:id=\"{rid}\"/>", escape_attr(&sheet.name), si + 1);
         pkg.set(&part, x.into_bytes());
     }
@@ -550,7 +546,8 @@ pub(crate) fn cond_formats_xml(sheet: &Sheet, dxfs: &mut Vec<String>, base: usiz
         for r in &c.rules {
             x.push_str("<cfRule");
             for (k, v) in &r.attrs {
-                let _ = write!(x, " {k}=\"{}\"", escape_attr(v));
+                // (As it was read: nothing in it was unescaped.)
+                let _ = write!(x, " {k}=\"{}\"", escape_attr_plain(v));
                 // The schema wants the format right after the type.
                 if k == "type" {
                     if let Some(d) = &r.dxf {
@@ -567,6 +564,15 @@ pub(crate) fn cond_formats_xml(sheet: &Sheet, dxfs: &mut Vec<String>, base: usiz
 
 pub(crate) fn dxfs_xml(dxfs: &[String]) -> String {
     dxfs.iter().map(|d| format!("<dxf>{d}</dxf>")).collect()
+}
+
+/// The attribute of `<sheet>` that says whether it is shown.
+pub(crate) fn state_attr(v: Visibility) -> &'static str {
+    match v {
+        Visibility::Visible => "",
+        Visibility::Hidden => " state=\"hidden\"",
+        Visibility::VeryHidden => " state=\"veryHidden\"",
+    }
 }
 
 pub(crate) fn auto_filter_xml(sheet: &Sheet) -> String {

@@ -206,3 +206,61 @@ def test_corpus_sample_loads_like_openpyxl():
     forbidden = ("[value]", "[date conversion]", "[int/float]", "[data_type]", "[number format]", "[bold/italic]", "[merged ranges]", "[formula text]")
     bad = [line for line in out.splitlines() if line.startswith(forbidden) and "date_iso.xlsx" not in line and "shared_strings02.xlsx" not in line]
     assert not bad, "\n".join(bad[:20])
+
+
+def test_values_as_openpyxl_takes_them():
+    import datetime as dt
+    import io
+
+    import xlcells.openpyxl as xo
+
+    wb = xo.Workbook()
+    ws = wb.active
+    ws["A1"], ws["A2"], ws["A3"] = "#N/A", "#hashtag", b"bytes"
+    ws["A4"].number_format = "0.00"
+    ws["A4"] = dt.date(2026, 1, 2)
+    file = io.BytesIO()
+    wb.save(file)
+    ws = xo.load_workbook(file).active
+    assert [ws[a].data_type for a in ("A1", "A2", "A3", "A4")] == ["e", "s", "s", "d"]
+    assert ws["A3"].value == "bytes"
+    ws["B1"] = dt.datetime(2026, 1, 2, tzinfo=dt.timezone.utc)
+    with pytest.raises(TypeError, match="timezone"):
+        ws.parent.save(io.BytesIO())
+
+
+def test_a_copied_sheet_has_its_links_and_comments():
+    import xlcells.openpyxl as xo
+    from xlcells.openpyxl.comments import Comment
+
+    wb = xo.Workbook()
+    ws = wb.active
+    ws["A1"] = "x"
+    ws["A1"].hyperlink = "https://example.com/"
+    ws["A1"].comment = Comment("said", "me")
+    new = wb.copy_worksheet(ws)["A1"]
+    assert (new.hyperlink.target, new.comment.text) == ("https://example.com/", "said")
+    new.comment.text = "other"
+    assert ws["A1"].comment.text == "said"
+
+
+def test_custom_properties_of_other_kinds_stay():
+    import io
+    import zipfile
+
+    import xlcells.openpyxl as xo
+    from xlcells.openpyxl.packaging.custom import StringProperty
+
+    wb = xo.Workbook()
+    wb.custom_doc_props.append(StringProperty(name="a", value="b"))
+    first, second, third = io.BytesIO(), io.BytesIO(), io.BytesIO()
+    wb.save(first)
+    with zipfile.ZipFile(first) as old, zipfile.ZipFile(second, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == "docProps/custom.xml":
+                data = data.replace(b"vt:lpwstr", b"vt:cy")
+            new.writestr(name, data)
+    xo.load_workbook(second).save(third)
+    with zipfile.ZipFile(third) as z:
+        assert b"vt:cy" in z.read("docProps/custom.xml")

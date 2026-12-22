@@ -29,7 +29,7 @@ pub fn read(data: &[u8], out: &mut Out) -> Result<J, String> {
         "defined_names": t.defined_names, "hyperlinks": t.hyperlinks, "auto_filter": t.auto_filter,
         "validations": t.validations, "cond_formats": t.cond_formats, "comments": t.comments, "tables": t.tables,
         "dimensions": t.dimensions, "workbook_extra": t.workbook_extra, "properties": t.properties,
-        "drawings": drawings, "sheet_kind": t.sheet_kind, "style_spec": t.style_spec, "named_styles": t.named_styles,
+        "drawings": drawings, "sheet_kind": t.sheet_kind, "sheet_state": t.sheet_state, "style_spec": t.style_spec, "named_styles": t.named_styles,
         "rows": t.rows.iter().map(|(s, r)| json!([s, r.row, r.height, r.custom_height, r.hidden, r.outline_level, r.collapsed, r.style, r.custom_format, r.thick_top, r.thick_bot, r.phonetic])).collect::<Vec<_>>(),
         "freeze": t.freeze, "extra": t.extra, "merges": t.merges,
         "columns": t.columns.iter().map(|(s, c)| json!([s, c.first, c.last, c.width, c.custom_width, c.hidden, c.best_fit, c.outline_level, c.collapsed, c.style, c.phonetic])).collect::<Vec<_>>(),
@@ -138,6 +138,10 @@ pub fn writer_call(wb: &mut Workbook, method: &str, a: &In) -> Result<J, String>
         }
         "set_sheet_kind" => {
             wb.set_sheet_kind(sheet()?, a.u64(1)? as u8);
+            J::Null
+        }
+        "set_sheet_state" => {
+            wb.set_sheet_state(sheet()?, a.u64(1)? as u8);
             J::Null
         }
         "add_defined_name" => {

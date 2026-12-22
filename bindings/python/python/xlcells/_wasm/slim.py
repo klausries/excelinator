@@ -13,6 +13,7 @@ _METHODS = {
     "add_style_spec": ("spec",),
     "set_styles": ("specs",),
     "set_sheet_kind": ("sheet", "kind"),
+    "set_sheet_state": ("sheet", "state"),
     "add_defined_name": ("name", "value", "local_sheet", "hidden"),
     "add_hyperlink": ("sheet", "cell", "target", "location", "tooltip", "display"),
     "set_auto_filter": ("sheet", "range"),

@@ -9,11 +9,14 @@ its settings and names; the document properties; relationships and content types
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
+from heapq import heappop, heappush
 
 from xlframes.formula import MAX_COL, MAX_ROW, parse_cell_ref
 from xlframes.model import parse_u32
+from xlframes.model._rust import ascii_lower
 from xlframes.model._sheet import ColumnInfo, DefinedName, Validation
 from xlframes.model._style import escape_attr, escape_text, rust_number
 
@@ -42,7 +45,7 @@ from ._fragments import (
     with_root_attr,
     without_rel_ids,
 )
-from ._opc import ContentTypes, Parts, Rels, ascii_lower
+from ._opc import ContentTypes, Parts, Rels
 from ._package import TargetMode
 from ._write import SaveError, SharedStrings, by_sheet, cell_xml, style_sheet_parts
 from ._xml import XmlError, quick_check, rust_trim
@@ -186,6 +189,23 @@ def _row_tag(sheet: SheetInfo, k: int, style_count: int) -> str:
     return "".join(x)
 
 
+def _overlapping(merges: list[tuple[int, int, int, int]]) -> bool:
+    """Whether any two of the ranges (first row, first column, last row, last column) share a cell."""
+    # From the top down: `open_` holds the columns of the ranges reaching the row at hand, in order.
+    open_: list[tuple[int, int]] = []
+    ends: list[tuple[int, int, int]] = []
+    for r1, c1, r2, c2 in sorted(merges):
+        while ends and ends[0][0] < r1:
+            _, a, b = heappop(ends)
+            del open_[bisect_left(open_, (a, b))]
+        at = bisect_left(open_, (c1, c2))
+        if (at < len(open_) and open_[at][0] <= c2) or (at > 0 and open_[at - 1][1] >= c1):
+            return True
+        open_.insert(at, (c1, c2))
+        heappush(ends, (r2, c1, c2))
+    return False
+
+
 def sheet_body(wb: Book, sheet: SheetInfo, mine: list[int], strings: SharedStrings | None) -> tuple[SheetBody, bool]:
     """The parts of a worksheet the model holds; true when a formula lacks its value."""
     c = wb.cells
@@ -232,12 +252,14 @@ def sheet_body(wb: Book, sheet: SheetInfo, mine: list[int], strings: SharedStrin
     x.append("</sheetData>")
     merges: list[str] = []
     if sheet.merges:
+        overlap = _overlapping(sheet.merges)
         merges.append(f'<mergeCells count="{len(sheet.merges)}">')
         for n, (r1, c1, r2, c2) in enumerate(sheet.merges):
             if r1 > r2 or c1 > c2 or r2 >= MAX_ROW or c2 >= MAX_COL:
                 raise invalid(f"sheet {sheet.name!r}: bad merge ({r1}, {c1}, {r2}, {c2})")
             # Excel treats overlapping merged ranges as file corruption.
-            o = next((o for o in sheet.merges[:n] if r1 <= o[2] and o[0] <= r2 and c1 <= o[3] and o[1] <= c2), None)
+            before = sheet.merges[:n] if overlap else ()
+            o = next((o for o in before if r1 <= o[2] and o[0] <= r2 and c1 <= o[3] and o[1] <= c2), None)
             if o is not None:
                 raise invalid(f"sheet {sheet.name!r}: merged ranges ({r1}, {c1}, {r2}, {c2}) and {o} overlap")
             merges.append(f'<mergeCell ref="{a1(r1, c1)}:{a1(r2, c2)}"/>')

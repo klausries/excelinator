@@ -411,6 +411,19 @@ fn who_may_do_what_comes_from_the_key_and_the_page_asks_with_a_cookie() {
     std::fs::write(dir.join("book.xlsx"), xl_cells::write_bytes(&sample()).unwrap()).unwrap();
     let store = api(manager, "open", json!({ "file": "book.xlsx" })).1["store"].as_str().unwrap().to_string();
     let region = api(manager, "tables", json!({ "store": store })).1["tables"][0]["name"].as_str().unwrap().to_string();
+    let tool = |key: &str, name: &str, args: J| -> String {
+        let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": name, "arguments": args } }).to_string();
+        let (_, _, body) = asked(&addr, "POST", &format!("/mcp/{key}"), &[], call.as_bytes());
+        serde_json::from_slice::<J>(&body).unwrap()["result"]["content"][0]["text"].as_str().unwrap().to_string()
+    };
+    // A link in an answer opens with the key of the one who asked.
+    let text = tool(manager, "export_workbook", json!({ "store": store, "path": "out.xlsx" }));
+    let link = text.split_whitespace().find_map(|w| w.strip_prefix("https://xl.example.test")).unwrap_or_else(|| panic!("{text}")).trim_end_matches(['.', ')', ',']).to_string();
+    assert!(link.starts_with(&format!("/files/{manager}/")), "{link}");
+    assert_eq!(asked(&addr, "GET", &link, &[], b"").0, 200);
+    // One who may change does not open a file over a store, whichever way they ask.
+    let why = tool(changer, "open_workbook", json!({ "path": "book.xlsx" }));
+    assert!(why.starts_with("may_not(Carl|open"), "{why}");
 
     // One who may read reads, and changes nothing; a layout is not kept for her.
     assert_eq!(api(reader, "workspace", json!({})).1["role"], "read");
@@ -484,4 +497,109 @@ fn a_parquet_file_and_a_folder_of_data_open_and_nothing_is_lost() {
     let (text, error) = c.tool("describe", json!({ "store": store, "region": "T" }));
     assert!(!error && text.contains("T: table"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a stranger, a broken line or a wrong name may not do to a server on the net.
+#[test]
+fn requests_that_are_broken_or_lead_elsewhere_do_no_harm() {
+    use std::io::Read;
+    let dir = std::env::temp_dir().join(format!("xl-mcp-harm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let token = "test-secret-0123456789";
+    let mut child = Command::new(program()).args(["--http", "127.0.0.1:0", "--workspace", dir.to_str().unwrap(), "--token", token]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let addr = line.trim().strip_prefix("listening on http://").expect("the address").to_string();
+    let api = |op: &str, args: J| -> (u16, J) {
+        let (status, body) = http(&addr, "POST", &format!("/api/{token}/{op}"), args.to_string().as_bytes());
+        (status, serde_json::from_slice(&body).unwrap_or(J::Null))
+    };
+    // A length no memory holds, and more bodies that never come than there are workers.
+    let start = |length: &str| {
+        let mut s = std::net::TcpStream::connect(&addr).unwrap();
+        write!(s, "POST /nobody HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {length}\r\n\r\n").unwrap();
+        s
+    };
+    let mut open = vec![start("4611686018427387904")];
+    open.extend((0..20).map(|_| start("2000")));
+    assert_eq!(api("workspace", json!({})).0, 200);
+    drop(open);
+    // A file broken off on the way does not take the place of the whole one.
+    let book = xl_cells::write_bytes(&sample()).unwrap();
+    let path = format!("/files/{token}/book.xlsx");
+    assert_eq!(http(&addr, "PUT", &path, &book).0, 200);
+    let mut s = std::net::TcpStream::connect(&addr).unwrap();
+    write!(s, "PUT {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n", book.len()).unwrap();
+    s.write_all(&book[..book.len() / 2]).unwrap();
+    s.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    let _ = s.read_to_string(&mut answer);
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    assert_eq!(std::fs::read(dir.join("book.xlsx")).unwrap(), book);
+    // A version is one of the store's own, no other folder.
+    let elsewhere = dir.with_extension("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("secret.txt"), "secret").unwrap();
+    let store = api("open", json!({ "file": "book.xlsx" })).1["store"].as_str().unwrap().to_string();
+    for name in [elsewhere.to_str().unwrap(), "../../..", "..", ""] {
+        assert_eq!(api("restore", json!({ "store": store, "name": name })).0, 400, "{name}");
+    }
+    assert!(dir.join(&store).join("model.json").exists() && !dir.join(&store).join("secret.txt").exists());
+    // Taking back more than there is ends.
+    assert_eq!(api("undo", json!({ "store": store, "steps": 1_000_000_000_000_000_000u64 })).0, 200);
+    // Data without a workbook is described, and the folder of the machine is not told.
+    std::fs::write(dir.join("sales.csv"), "item,qty\na,1\nb,2\n").unwrap();
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "open_workbook", "arguments": { "path": "sales.csv" } } });
+    let (_, body) = http(&addr, "POST", &format!("/mcp/{token}"), call.to_string().as_bytes());
+    let r: J = serde_json::from_slice(&body).unwrap();
+    let text = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(r["result"]["isError"] == false && text.contains("qty") && !text.contains(dir.to_str().unwrap()), "{text}");
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+}
+
+/// The page on this machine answers to this machine's names alone.
+#[test]
+fn a_name_that_only_begins_like_this_machine_is_someone_elses() {
+    let dir = std::env::temp_dir().join(format!("xl-mcp-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = Command::new(program()).args(["--app", dir.to_str().unwrap(), "--port", "0"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let addr = line.split("http://").nth(1).unwrap_or_else(|| panic!("{line}")).trim().split('/').next().unwrap().to_string();
+    let port = addr.rsplit(':').next().unwrap();
+    let ask = |host: &str| common::raw(&addr, &format!("POST /api/local/workspace HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}"));
+    assert!(ask(&format!("localhost:{port}")).starts_with("HTTP/1.1 200"));
+    assert!(ask(&format!("127.0.0.1:{port}")).starts_with("HTTP/1.1 200"));
+    for host in ["localhost.evil.example", "127.0.0.1.evil.example", "localhostevil"] {
+        assert!(!ask(&format!("{host}:{port}")).starts_with("HTTP/1.1 200"), "{host}");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Several messages in one line are answered in one, and a line that is no text is said to be none.
+#[test]
+fn a_batch_and_a_broken_line_are_answered() {
+    let mut child = Command::new(program()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut ask = |bytes: &[u8]| -> J {
+        let stdin = child.stdin.as_mut().unwrap();
+        stdin.write_all(bytes).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    let r = ask(br#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"tools/list"}]"#);
+    assert_eq!(r.as_array().map(|a| a.iter().map(|m| m["id"].clone()).collect::<Vec<_>>()), Some(vec![json!(1), json!(2)]));
+    assert!(ask(b"\xff\xfe")["error"].is_object());
+    let r = ask(br#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#);
+    assert_ne!(r["result"]["protocolVersion"], "1999-01-01");
+    drop(child.stdin.take());
+    child.wait().unwrap();
 }

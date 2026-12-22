@@ -44,6 +44,125 @@ void main() {
     await after(() => app.screen.act(id).run!());
   }
 
+  /// A table of data alone, shown.
+  Future<void> made(String text, [String store = 'Neu']) async {
+    await app.backend.call('new_table', {'store': store, 'name': 'T', 'text': text});
+    await after(() => app.go(Place(store, Level.data, 'T')));
+  }
+
+  test('numbers are searched and replaced as they are written here', () async {
+    await made('a\tb\n1\tx\n1000\ty\n2,5\tz\n');
+    host.answers.addAll(['1.000', '1.500']);
+    await after(() => app.screen.act('replace').run!());
+    expect(app.screen.grid.column('a'), ['1', '1.500', '2,5']);
+    host.answers.addAll(['2,5', '3,5']);
+    await after(() => app.screen.act('replace').run!());
+    expect(app.screen.grid.column('a'), ['1', '1.500', '3,5']);
+  });
+
+  test('a file of a name that is there is not written over unasked', () async {
+    final mine = File('${server.workspace.path}/model.xlsx');
+    final before = mine.readAsBytesSync(), other = File('$root/app/core/test/data/months.xlsx').readAsBytesSync();
+    host
+      ..file = ('model.xlsx', other)
+      ..yes = false;
+    await after(() => app.screen.act('add.book').run!());
+    expect(host.asked.single, contains('model.xlsx'));
+    expect(mine.readAsBytesSync(), before);
+    expect(File('${server.workspace.path}/model (2).xlsx').readAsBytesSync(), other);
+    expect(app.place.store, contains('model (2)'));
+  });
+
+  test('what is typed while a new row is made belongs to it, and rows that moved are left alone', () async {
+    await made('a\tb\n1\tx\n2\ty\n');
+    // Two cells of the empty row, one after the other, before the first is done.
+    final grid = app.screen.grid;
+    await after(() {
+      grid.at(2, 'a').edit!('3');
+      grid.at(2, 'b').edit!('z');
+    });
+    expect([app.screen.grid.column('a'), app.screen.grid.column('b')], [['1', '2', '3'], ['x', 'y', 'z']]);
+
+    // A row is put above while a cell below is typed into: the cell meant is another now.
+    final now = app.screen.grid;
+    await after(() {
+      now.ofRow(0, W.rowAbove).run!();
+      now.at(1, 'b').edit!('falsch');
+    });
+    expect(app.screen.grid.column('b'), ['', 'x', 'y', 'z']);
+    expect(app.messages.any((m) => m.error && m.text.startsWith('Nicht übernommen')), isTrue);
+
+    // Rows picked by their numbers are picked no more once they have others.
+    app.screen.grid.head(3).pick!();
+    expect(app.screen.act('rows.drop').run, isNotNull);
+    await after(() => app.screen.grid.ofRow(0, W.rowAbove).run!());
+    expect(app.screen.act('rows.drop').run, isNull);
+  });
+
+  test('a long table: what is not loaded yet is copied, summed and filled too', () async {
+    await made('n\tt\n${[for (var k = 1; k <= 1000; k++) '$k\tz$k'].join('\n')}\n');
+    app.nav!.press(0, 0);
+    app.nav!.press(999, 0, more: true);
+    expect(app.screen.words, contains('Summe wird gerechnet'));
+    await app.settled;
+    expect(app.screen.words, contains('Summe 500.500 · Mittel 500,5 · Anzahl 1000'));
+
+    await after(() => app.go(const Place('Neu', Level.model, 'T')));
+    await after(() => app.go(const Place('Neu', Level.data, 'T')));
+    app.nav!.press(0, 1);
+    app.nav!.press(999, 1, more: true);
+    String? got;
+    await after(() => got = app.screen.grid.copied!());
+    expect(got, isNull);
+    expect(host.copied.single.split('\n').last, 'z1000');
+    expect(app.screen.grid.copied!(), host.copied.single, reason: 'at once now');
+
+    // A cell far down is changed: its page stays, the cell shows what was typed.
+    await after(() => app.screen.grid.at(900, 't').edit!('neu'));
+    app.nav!.press(900, 1);
+    await after(() => app.screen.grid.at(900, 't').edit!('noch neuer'));
+    expect(app.screen.grid.at(900, 't').text, 'noch neuer');
+
+    app.nav!.press(0, 1);
+    app.nav!.press(999, 1, more: true);
+    await after(() => app.screen.grid.clear!());
+    expect(app.screen.grid.at(0, 't').text, '');
+    await after(() => app.nav!.press(0, 0));
+  });
+
+  test('a value ticked is that value, and a filter follows its column', () async {
+    await made('plz\tort\n01067\tDresden\n1067\tAnders\n20095\tSalz und Pfeffer\n');
+    await after(() => app.backend.call('set_type', {'store': 'Neu', 'region': 'T', 'name': 'plz', 'dtype': 'String'}));
+    await app.backend.call('patch', {'store': 'Neu', 'region': 'T', 'patch': {'set': [{'row': 0, 'column': 'plz', 'value': '01067'}]}});
+    await after(app.start);
+    app.beside = 'card';
+    for (final (column, value, rows) in [('plz', '01067', 1), ('ort', 'Salz und Pfeffer', 1)]) {
+      app.pickedName = column;
+      await after(app.start);
+      await after(() => app.screen.act(value).run!());
+      expect(app.screen.grid.count, rows, reason: '$column $value: ${app.view.filter}');
+      expect(app.screen.act(value).on, isTrue);
+      if (column == 'plz') {
+        await after(() => app.screen.grid.cols[app.screen.grid.col('plz')].rename!('Postleitzahl'));
+        expect((app.screen.grid.count, app.view.filter.keys.single), (1, 'Postleitzahl'));
+        await after(() => app.screen.act('unfilter').run!());
+      }
+    }
+  });
+
+  test('the inspector on a cell of a list of choices', () async {
+    await made('a\nNord\nSüd\n');
+    await app.backend.call('set_type', {'store': 'Neu', 'region': 'T', 'name': 'a', 'dtype': 'Enum(Nord, Süd)'});
+    await after(app.start);
+    app
+      ..beside = 'inspect'
+      ..pickedCell = (0, 'a');
+    await after(app.start);
+    final pick = app.screen.parts.whereType<Pick>().firstWhere((p) => p.options.any((o) => o.$1 == 'Süd'));
+    await after(() => pick.pick('Süd'));
+    expect(app.screen.grid.column('a'), ['Süd', 'Süd']);
+  });
+
   test('two work on the same data: each sees what the other did, the history says who, and a change on an old state is refused', () async {
     app.me = 'Anna';
     await app.backend.call('new_table', {'store': 'Team', 'name': 'Tabelle1', 'text': 'region\tmenge\nnord\t2\nsüd\t3\nost\t4\n', 'by': 'Anna'});
@@ -183,9 +302,7 @@ void main() {
     await app.settled;
     expect(app.screen.grid.cell(299, 1).text, '598');
     expect(app.screen.grid.cell(0, 1).raw, '= n*2');
-    expect(app.screen.grid.cell(999, 1).text, '');
-    await app.settled;
-    expect(app.screen.grid.cell(999, 1).text, '1.998');
+    expect(app.screen.grid.cell(999, 1).text, '1.998', reason: 'the page of the picked cell is read along');
   });
 
   test('columns of Polars types and columns that are Polars expressions, in the app', () async {
@@ -1704,15 +1821,27 @@ void main() {
     expect(app.screen.sheet.cell(1, 1)!.picked, isTrue);
     expect(app.screen.words, contains('B2'));
     await after(() => app.screen.formula.done!('7'));
-    expect(app.screen.sheet.cell(1, 3)!.text, '16.66', reason: 'the sheet as the workbook formats it (stage 17)');
+    expect(app.screen.sheet.cell(1, 3)!.text, '16,66', reason: 'the sheet as the workbook formats it (stage 17)');
     await after(() => app.screen.sheet.cell(1, 3)!.tap!());
     expect(app.screen.formula.value, startsWith('=RUNDEN('), reason: 'as Excel in German writes it');
     // A formula typed in German into a cell is the workbook's, and read in German again.
     await after(() => app.screen.sheet.cell(1, 6)!.tap!());
     await after(() => app.screen.formula.done!('=RUNDEN(D2*0,5;1)'));
-    expect(app.screen.sheet.cell(1, 6)!.text, '8.3');
+    expect(app.screen.sheet.cell(1, 6)!.text, '8,3');
     await after(() => app.screen.sheet.cell(1, 6)!.tap!());
     expect(app.screen.formula.value, '=RUNDEN(D2*0,5;1)');
+  });
+
+  test('a number of the workbook is typed over in the form it is shown in', () async {
+    await open();
+    await after(() => app.go(Place(app.place.store, Level.book)));
+    final (r, c) = [for (var r = 0; r < 12; r++) for (var c = 0; c < 8; c++) (r, c)].firstWhere((x) => app.screen.sheet.cell(x.$1, x.$2)?.calc == false && RegExp(r'^\d').hasMatch(app.screen.sheet.cell(x.$1, x.$2)!.text));
+    await after(() => app.screen.sheet.cell(r, c)!.tap!());
+    await after(() => app.screen.formula.done!('1.234,5'));
+    expect(numberOf(app.screen.sheet.cell(r, c)!.text), closeTo(1234.5, 0.5));
+    expect(app.screen.formula.value, '1.234,5');
+    await after(() => app.screen.formula.done!('13%'));
+    expect(app.screen.formula.value, '0,13');
   });
 
   test('the workbook goes back to Excel with the data of now', () async {

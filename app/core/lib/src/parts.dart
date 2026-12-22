@@ -322,7 +322,7 @@ enum Ground {
 /// The rows of a table: columns with their sort and filter, rows by number, a foot of
 /// sums. Rows and cells are asked for when they are drawn.
 class DataGrid extends Part {
-  const DataGrid({required this.cols, required this.rows, required this.head, required this.cell, required this.foot, this.more, this.nav, this.copied, this.paste, this.fill, this.frozen = 0, this.fresh = false, this.menu, this.suggest, this.editing});
+  const DataGrid({required this.cols, required this.rows, required this.head, required this.cell, required this.foot, this.more, this.nav, this.copied, this.paste, this.fill, this.clear, this.frozen = 0, this.fresh = false, this.menu, this.suggest, this.editing});
   final List<Col> cols;
   final int rows;
 
@@ -347,7 +347,8 @@ class DataGrid extends Part {
 
   /// The picked cells as text for the clipboard: rows of values with tabs between, as
   /// Excel takes and gives them.
-  final String Function()? copied;
+  /// (Null: they are being read still, and go to the clipboard when they are there.)
+  final String? Function()? copied;
 
   /// Told by the surface whether a cell is being typed into (as it draws the grid): what
   /// others change is not shown meanwhile (the field would stand over another row).
@@ -358,6 +359,9 @@ class DataGrid extends Part {
 
   /// Fills the picked cells of each column with the value of the first of them (Ctrl+D).
   final void Function()? fill;
+
+  /// Empties the picked cells, where more than one is picked.
+  final void Function()? clear;
 
   /// How many of the first columns stay in sight when the grid is scrolled sideways.
   final int frozen;

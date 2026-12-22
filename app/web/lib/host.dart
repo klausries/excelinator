@@ -27,6 +27,8 @@ class PageHost implements Host {
   void Function()? changed;
 
   Future<String?> _put(Question q) {
+    // (One that is asked still is answered with no: else what asked it waits for ever.)
+    question?.done.complete(null);
     question = q;
     changed?.call();
     return q.done.future;
@@ -85,7 +87,11 @@ class PageHost implements Host {
 
   @override
   Future<void> copy(String text) async {
-    await web.window.navigator.clipboard.writeText(text).toDart;
+    try {
+      await web.window.navigator.clipboard.writeText(text).toDart;
+    } catch (_) {
+      throw 'Der Browser hat das Kopieren nicht zugelassen. Bitte noch einmal versuchen; über eine Adresse ohne https geht es nur mit Strg+C im Raster.';
+    }
   }
 
   @override

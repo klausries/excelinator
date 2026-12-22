@@ -213,8 +213,11 @@ fn golden_workbook_from_libreoffice() {
     let report = lift(&wb);
     assert_eq!(report.runs, 428, "{report:?}");
     assert!(report.unsupported.is_empty(), "{:?}", report.unsupported);
-    assert_eq!(report.mismatch_runs, 0, "{:#?}", report.examples);
-    assert_eq!(report.lifted_cells, report.run_cells);
+    // Where Excel gives an error and LibreOffice a value: 0^0, and dates after the year 9999.
+    let other = ["=A2^B2:", "=DATE(YEAR(A2),MONTH(A2)+1,1): stored Number(2958466.0)", "=DATE(YEAR(A2),B2,1): stored Number(2959013.0)"];
+    assert_eq!(report.mismatch_runs, other.len() as u64, "{:#?}", report.examples);
+    assert!(report.examples.iter().all(|e| other.iter().any(|o| e.contains(o)) && e.ends_with("computed None None")), "{:#?}", report.examples);
+    assert_eq!(report.run_cells - report.lifted_cells, 24, "the eight rows of each of these columns");
 }
 
 /// ISNA and ISERR tell #N/A from other errors; where an expression can give both,

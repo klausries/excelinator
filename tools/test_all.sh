@@ -3,6 +3,7 @@
 # root of the repository. One line per step at the end: passed or not, how long.
 #
 #   NO_DESKTOP=1   leave out the desktop app's flow (it needs a window and Flutter)
+#   NO_BINDINGS=1  leave out C, Dart and JavaScript (they need node and wasm-bindgen)
 #   NO_WASM=1      leave out the runs on the WebAssembly modules (they take a while to build)
 #   FROM=N         start with step N (the steps before it are taken as done)
 #
@@ -44,7 +45,7 @@ $n  $result  ${took} s  $name  $counted"
 web_module_stale() {
   m=app/web/web/xlcells.wasm
   [ -f "$m" ] || return 0
-  [ -n "$(find crates bindings/wasm/src bindings/web/Cargo.toml bindings/web/build.rs tools/polars-wasm -newer "$m" -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.patch' \) 2>/dev/null | head -1)" ]
+  [ -n "$(find crates skills/excel-port Cargo.lock bindings/wasm/src bindings/web/Cargo.toml bindings/web/build.rs tools/polars-wasm -newer "$m" -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.patch' -o -name '*.lock' -o -name '*.md' -o -name '*.py' \) 2>/dev/null | head -1)" ]
 }
 
 step "server program" "cargo build --profile quick -p xl-mcp"
@@ -56,6 +57,9 @@ if [ -z "$NO_WASM" ]; then
   step "wasm module (python)" "sh tools/build_wasm.sh"
   step "python tests on wasm" "XLCELLS_ENGINE=wasm uv run pytest bindings/python/tests -q -p no:cacheprovider"
   step "server tests on wasm" "XL_MCP=$PWD/tools/xl-mcp-wasm cargo test --profile quick -p xl-mcp"
+fi
+if [ -z "$NO_BINDINGS" ]; then
+  step "bindings (C, Dart, JavaScript)" "sh tools/test_bindings.sh"
 fi
 step "app page" "sh tools/build_app.sh && cargo build --profile quick -p xl-mcp"
 step "app core" "cd app/core && dart test"

@@ -139,16 +139,28 @@ fn stacked(a: &Frame, b: &Frame) -> Result<Frame, String> {
     Frame::new(a.height + b.height, columns)
 }
 
-/// A number as it is written here or as a program writes it (`1.234,5`, `1234.5`).
+/// A number as it is written here or as a program writes it (`1.234,5`, `1234.5`,
+/// `1,234.56`). One sign alone is the decimal sign; of both, the last is. What stands
+/// between thousands must do so: `01.02.2026` and `1.2.3` are no numbers.
 fn number(t: &str) -> Option<f64> {
     let t = t.trim();
-    if t.is_empty() {
+    let (points, commas) = (t.matches('.').count(), t.matches(',').count());
+    // (What separates thousands, what the fraction.)
+    let (thousands, fraction) = match (points, commas) {
+        (0 | 1, 0) => return t.parse::<f64>().ok().filter(|x| x.is_finite()),
+        (0, 1) => ('.', ','),
+        (_, 0) => ('.', ','),
+        (0, _) => (',', '.'),
+        _ if t.rfind(',') > t.rfind('.') => ('.', ','),
+        _ => (',', '.'),
+    };
+    let (whole, rest) = t.split_once(fraction).unwrap_or((t, ""));
+    let groups: Vec<&str> = whole.trim_start_matches(['-', '+']).split(thousands).collect();
+    let grouped = groups.len() == 1 || (groups.first().is_some_and(|g| (1..=3).contains(&g.len())) && groups.iter().skip(1).all(|g| g.len() == 3));
+    if !grouped || !groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_digit())) {
         return None;
     }
-    let plain = t.parse::<f64>().ok();
-    let german = || t.replace('.', "").replace(',', ".").parse::<f64>().ok();
-    let n = if t.contains(',') { german() } else { plain.or_else(german) };
-    n.filter(|x| x.is_finite())
+    format!("{}.{rest}", whole.replace(thousands, "")).parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
 /// The values of `data` as the type of `like` takes them, and how many values would be
@@ -323,13 +335,20 @@ pub fn take(b: &dyn Backend, dir: &Path, found: &[Found], how: &How, values: boo
                     return Err(format!("{name}: the key {c:?} is no column of data of the table"));
                 }
                 let key_of = |f: &Frame, r: usize| key.iter().map(|c| f.column(c).and_then(|x| x.data.text(r)).unwrap_or_default()).collect::<Vec<_>>().join("\u{1}");
+                // (A row without a key is none that is there.)
+                let keyed = |f: &Frame, r: usize| key.iter().any(|c| f.column(c).and_then(|x| x.data.text(r)).is_some_and(|t| !t.is_empty()));
                 let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-                for r in 0..mine.height {
+                for r in (0..mine.height).filter(|&r| keyed(&mine, r)) {
                     at.entry(key_of(&mine, r)).or_insert(r);
                 }
+                let mut came: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
                 let mut out = mine.clone();
                 let (mut changed, mut same, mut added, mut matched) = (0, 0, Vec::new(), std::collections::HashSet::new());
                 for r in 0..incoming.height {
+                    if !keyed(&incoming, r) {
+                        added.push(r);
+                        continue;
+                    }
                     match at.get(&key_of(&incoming, r)) {
                         Some(&row) => {
                             matched.insert(row);
@@ -345,7 +364,14 @@ pub fn take(b: &dyn Backend, dir: &Path, found: &[Found], how: &How, values: boo
                                 same += 1;
                             }
                         }
-                        None => added.push(r),
+                        // A new key that comes twice is one row: the later one holds.
+                        None => match came.get(&key_of(&incoming, r)).and_then(|&n: &usize| added.get_mut(n)) {
+                            Some(before) => *before = r,
+                            None => {
+                                came.insert(key_of(&incoming, r), added.len());
+                                added.push(r);
+                            }
+                        },
                     }
                 }
                 let new = added.len();

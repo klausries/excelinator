@@ -53,6 +53,7 @@ from xlframes.formula import (
     parse_cell_ref,
     unspaced,
 )
+from xlframes.model._rust import ascii_lower, ascii_upper
 from xlframes.regions import Region, regions
 from xlframes.xlsx import Book
 from xlframes.xlsx._cells import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT
@@ -161,16 +162,8 @@ class _List:
 _Val = _Row | _Scalar | _Cols | _List
 
 
-def _ascii_lower(s: str) -> str:
-    return "".join(c.lower() if c.isascii() else c for c in s)
-
-
-def _ascii_upper(s: str) -> str:
-    return "".join(c.upper() if c.isascii() else c for c in s)
-
-
 def _ieq(a: str, b: str) -> bool:
-    return _ascii_lower(a) == _ascii_lower(b)
+    return ascii_lower(a) == ascii_lower(b)
 
 
 def _unquoted(s: str) -> str:
@@ -524,7 +517,7 @@ class _Gen:
             case Binary(op=op, lhs=lhs, rhs=rhs):
                 return self.binary(op, lhs, rhs, ctx)
             case Call(name=name, args=args):
-                return self.call(_ascii_upper(name), args, ctx)
+                return self.call(ascii_upper(name), args, ctx)
             case Apply() | Array():
                 raise _no("an array or a call of a result")
             case _:  # pragma: no cover - every kind of node has its case

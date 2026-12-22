@@ -52,7 +52,8 @@ reads the object from stdin. The answer is printed; a failed tool ends with exit
 and says why.
 
 The first command starts a small service in the background and opens the page
-(`http://127.0.0.1:8790/`) in the person's browser; the very first time it also fetches
+in the person's browser (`http://127.0.0.1:8790/`, with a key in the address the first
+time: without it the service answers nobody); the very first time it also fetches
 the page from the project's release on GitHub (about 9 MB, kept afterwards). Tell the
 person that a browser tab will open and must stay open while you work.
 
@@ -66,7 +67,13 @@ person that a browser tab will open and must stay open while you work.
   with `set_logic`. Never edit the files of a store by hand.
 * **The page must be open.** If a command says no page is open, ask the person to open
   the address it names and leave the tab in front or in a window of its own (a browser
-  may put a hidden tab to sleep), then run the command again.
+  may put a hidden tab to sleep), then run the command again. `XL open` prints the
+  address and shows it. Of several tabs the last one opened does the work.
+* **"done, but not written"** means the change is made in the page but a file in the
+  folder could not be replaced (it is open in Excel, say): ask the person to close it,
+  then run the command again.
+* `undo` reaches back as far as the page has been open on this folder; what must stay is
+  kept with `save_version`.
 * Other folders work the same way (`--folder`), one at a time in the page.
 * If port 8790 is taken, use `--port N` on every command.
 * `XL stop` ends the background service; it also ends by itself half an hour after the

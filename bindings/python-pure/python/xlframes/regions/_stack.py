@@ -17,11 +17,12 @@ from collections.abc import Sequence
 import polars as pl
 from pydantic import BaseModel, ConfigDict
 
+from xlframes.model._rust import eq_ascii
 from xlframes.xlsx import Book
 
 from ._data import canon, concat, text
 from ._model import Region, RegionError
-from ._text import ascii_eq, debug, debug_list, is_alphabetic, trim
+from ._text import debug, debug_list, is_alphabetic, trim
 
 __all__ = ["SHEET", "Member", "Stack", "stacked", "stacks", "unstacked"]
 
@@ -135,7 +136,7 @@ def stacked(stack: Stack, parts: Sequence[pl.DataFrame]) -> pl.DataFrame:
     for name in stack.columns:
         pieces: list[pl.Series] = []
         for p in parts:
-            hit = next((c for c in p.columns if ascii_eq(c, name)), None)
+            hit = next((c for c in p.columns if eq_ascii(c, name)), None)
             pieces.append(pl.Series([None] * p.height, dtype=pl.Null) if hit is None else canon(p.get_column(hit)))
         columns.append(concat(pieces, name))
     return pl.DataFrame(columns)
@@ -160,14 +161,14 @@ def unstacked(stack: Stack, df: pl.DataFrame) -> list[tuple[str, pl.DataFrame]]:
             raise RegionError(
                 f"row {k + 1} names no sheet; the sheets of the stack {debug(stack.name)} are {debug_list(known)}"
             )
-        if not any(ascii_eq(m, s) for m in known):
+        if not any(eq_ascii(m, s) for m in known):
             raise RegionError(
                 f"row {k + 1} is of the sheet {debug(s)}, which the stack {debug(stack.name)} does not have; its "
                 f"sheets are {debug_list(known)} (a new sheet is made with add_sheet)"
             )
     out: list[tuple[str, pl.DataFrame]] = []
     for m in stack.members:
-        rows = [k for k in range(df.height) if ascii_eq(of[k] or "", m.sheet)]
+        rows = [k for k in range(df.height) if eq_ascii(of[k] or "", m.sheet)]
         if rows:
             out.append((m.region, pl.DataFrame([canon(df.get_column(c))[rows] for c in df.columns if c != SHEET])))
     return out

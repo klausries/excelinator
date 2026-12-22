@@ -24,14 +24,16 @@ cargo run --release -q -p xl-golden --bin xlg -- manifest
 # interface. Its example scripts are run by the tests; nothing of it is copied into
 # this repository.
 if [ ! -d corpus/ref-pyexcelerator ]; then
-  mkdir -p corpus/ref-pyexcelerator /tmp/pyx-dl
-  pip download pyExcelerator==0.6.4.1 -d /tmp/pyx-dl --no-deps --no-binary :all:
-  tar xjf /tmp/pyx-dl/pyexcelerator-0.6.4.1.tar.bz2 -C corpus/ref-pyexcelerator --strip-components=1
+  got=$(mktemp -d)
+  pip download pyExcelerator==0.6.4.1 -d "$got" --no-deps --no-binary :all:
+  mkdir -p corpus/ref-pyexcelerator
+  tar xjf "$got"/pyexcelerator-0.6.4.1.tar.bz2 -C corpus/ref-pyexcelerator --strip-components=1
 fi
 
 # ISO/IEC 29500-4 (transitional) XML schemas, for validating the parts we write.
 if [ ! -d corpus/ref-xsd ]; then
-  git clone -q --depth 1 --filter=blob:none --sparse https://github.com/python-openxml/python-docx /tmp/python-docx-xsd
-  (cd /tmp/python-docx-xsd && git sparse-checkout set ref/xsd)
-  mkdir -p corpus/ref-xsd && cp -r /tmp/python-docx-xsd/ref/xsd/. corpus/ref-xsd/
+  got=$(mktemp -d)
+  git clone -q --depth 1 --filter=blob:none --sparse https://github.com/python-openxml/python-docx "$got/docx"
+  (cd "$got/docx" && git sparse-checkout set ref/xsd)
+  mkdir -p corpus/ref-xsd && cp -r "$got"/docx/ref/xsd/. corpus/ref-xsd/
 fi

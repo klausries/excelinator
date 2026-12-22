@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use tools::{call, tools, INSTRUCTIONS};
 
 /// Where the server works: anywhere (stdio), or inside a workspace (HTTP).
+#[derive(Clone)]
 pub struct Config {
     pub(crate) workspace: Option<PathBuf>,
     /// The address agents and people reach the server at, with the secret: the base of
@@ -130,14 +131,20 @@ pub(crate) fn log_call(cfg: &Config, tool: &str, arguments: &J, answer: &Result<
     for p in &cfg.access {
         line = line.replace(&p.key, "***");
     }
+    // (Nor the token, which the links to files hold.)
+    if let Some((_, token)) = cfg.files_url.as_deref().and_then(|u| u.rsplit_once('/')).filter(|(_, t)| !t.is_empty() && *t != http::LOCAL) {
+        line = line.replace(token, "***");
+    }
+    line.push('\n');
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{line}");
+        // (In one go: several calls write at the same time.)
+        let _ = f.write_all(line.as_bytes());
     }
 }
 
 /// A name of the workspace: one path component, nothing that leads elsewhere.
 pub(crate) fn plain_name(name: &str) -> Result<&str, String> {
-    let bad = name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', '\0']) || name == ".." || name.contains("..");
+    let bad = name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', '\0']) || name == ".." || name.contains("..") || (cfg!(windows) && name.contains(':'));
     if bad {
         return Err(format!("{name:?} is not a name of the workspace: give the file's name only, without folders"));
     }
@@ -208,6 +215,9 @@ pub(crate) fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, Str
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("the call failed unexpectedly (a bug in xl-mcp)".to_string()))
 }
 
+/// The versions of the protocol the server speaks (they do not differ in what it uses).
+const PROTOCOLS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
 /// The answer to one message; `None` for a notification.
 pub(crate) fn answer(cfg: &Config, msg: &J) -> Option<J> {
     let id = msg.get("id")?.clone();
@@ -219,7 +229,8 @@ pub(crate) fn answer(cfg: &Config, msg: &J) -> Option<J> {
     }
     let result = match method {
         "initialize" => Ok(json!({
-            "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+            // (The version asked for where it is one we know, else the last one we do.)
+            "protocolVersion": msg["params"]["protocolVersion"].as_str().filter(|v| PROTOCOLS.contains(v)).unwrap_or("2025-06-18"),
             "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
             "serverInfo": { "name": "xl-mcp", "version": env!("CARGO_PKG_VERSION") },
             "instructions": INSTRUCTIONS,
@@ -266,6 +277,7 @@ pub fn answer_line(cfg: &Config, line: &str) -> Option<String> {
         return None;
     }
     let reply = match serde_json::from_str::<J>(line) {
+        Ok(J::Array(batch)) => Some(batch.iter().filter_map(|m| answer(cfg, m)).collect::<Vec<J>>()).filter(|r| !r.is_empty()).map(J::Array),
         Ok(msg) => answer(cfg, &msg),
         Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": format!("not JSON: {e}") } })),
     };
@@ -276,9 +288,10 @@ pub fn answer_line(cfg: &Config, line: &str) -> Option<String> {
 fn stdio(cfg: &Config) {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
+    // (Bytes, not `lines`: a line that is no UTF-8 gets an answer, too.)
+    for line in stdin.lock().split(b'\n') {
         let Ok(line) = line else { break };
-        if let Some(reply) = answer_line(cfg, &line) {
+        if let Some(reply) = answer_line(cfg, &String::from_utf8_lossy(&line)) {
             if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
                 break;
             }

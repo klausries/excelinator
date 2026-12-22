@@ -107,13 +107,6 @@ impl Args {
             _ => Err(format!("`{name}` of {} is a whole number", self.what)),
         }
     }
-    fn float(&self, k: usize, name: &str) -> R<f64> {
-        match self.need(k, name)? {
-            V::Int(x) => Ok(x as f64),
-            V::Float(x) => Ok(x),
-            _ => Err(format!("`{name}` of {} is a number", self.what)),
-        }
-    }
     fn bool(&self, k: usize, name: &str, default: bool) -> R<bool> {
         match self.take(k, name) {
             Some(V::Bool(b)) => Ok(b),
@@ -676,9 +669,15 @@ fn tokens(text: &str) -> R<Vec<(Tok, usize)>> {
     Ok(out)
 }
 
+/// How deep an expression may nest, and how many parts it may have: more than anyone writes,
+/// and little enough for the stack of a thread (reading, running and dropping it recurse).
+const MAX_DEPTH: usize = 100;
+const MAX_PARTS: usize = 5_000;
+
 struct Parser {
     t: Vec<(Tok, usize)>,
     i: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -748,7 +747,17 @@ impl Parser {
     fn product(&mut self) -> R<V> {
         self.rank(&["//", "*", "/", "%"], Parser::unary)
     }
+    /// (Every way an expression nests comes through here.)
     fn unary(&mut self) -> R<V> {
+        if self.depth >= MAX_DEPTH {
+            return Err(format!("the expression is nested more than {MAX_DEPTH} deep {}", self.at()));
+        }
+        self.depth += 1;
+        let out = self.signed();
+        self.depth -= 1;
+        out
+    }
+    fn signed(&mut self) -> R<V> {
         if self.sym("-") {
             return Ok(match self.unary()? {
                 V::Int(x) => V::Int(-x),
@@ -877,7 +886,10 @@ impl Parser {
 
 /// The expression a text writes (see the module).
 pub fn parse(text: &str) -> Result<Expr, String> {
-    let mut p = Parser { t: tokens(text)?, i: 0 };
+    let mut p = Parser { t: tokens(text)?, i: 0, depth: 0 };
+    if p.t.len() > MAX_PARTS {
+        return Err(format!("the expression has more than {MAX_PARTS} parts"));
+    }
     let v = p.compare()?;
     if p.i < p.t.len() {
         return Err(format!("what stands {} is not understood", p.at()));

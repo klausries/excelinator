@@ -9,13 +9,22 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: the tag is the version of the sources, and their tests passed (workflow ci)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "${{ github.ref_name }}" = "v$(cat packaging/VERSION)" || { echo "the tag ${{ github.ref_name }} is not v$(cat packaging/VERSION)"; exit 1; }
+          ok=$(gh run list --workflow ci --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          test "$ok" -gt 0 || { echo "ci has not passed on this commit (yet): run the release again when it has"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
@@ -153,6 +162,8 @@ jobs:
     needs: [windows, others, site, bridge]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

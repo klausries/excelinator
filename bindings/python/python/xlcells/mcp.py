@@ -27,6 +27,10 @@ def _stdio():
             sys.stdout.flush()
 
 
+class _Refused(Exception):
+    """A request that cannot be answered as asked: its status and why."""
+
+
 def _http(how):
     host, port = how["addr"].rsplit(":", 1)
     largest = how["max_body"]
@@ -35,49 +39,67 @@ def _http(how):
         protocol_version = "HTTP/1.1"
 
         def _body(self):
-            """The body: by its length, or in chunks (as some clients send it)."""
+            """The body: by its length, or in chunks (as some clients send it). What breaks off
+            is refused: half a file must never be stored as a whole one."""
+
+            def taken(size):
+                if size > largest:
+                    raise _Refused(413, "the body is larger than the server takes")
+                data = self.rfile.read(size) if size else b""
+                if len(data) < size:
+                    raise _Refused(400, "the request broke off")
+                return data
+
+            def number(text, base):
+                if not text or text.strip("0123456789abcdefABCDEF" if base == 16 else "0123456789"):
+                    raise _Refused(400, "the length of the body is not understood")
+                return int(text, base)
+
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
                 parts, total = [], 0
                 while True:
-                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    size = number(self.rfile.readline(1024).split(b";")[0].strip().decode("latin-1"), 16)
                     if size == 0:
                         while self.rfile.readline() not in (b"\r\n", b"\n", b""):
                             pass
                         return b"".join(parts)
                     total += size
                     if total > largest:
-                        return None
-                    parts.append(self.rfile.read(size))
-                    self.rfile.readline()
-            size = int(self.headers.get("Content-Length") or 0)
-            if size > largest:
-                return None
-            return self.rfile.read(size) if size else b""
+                        raise _Refused(413, "the body is larger than the server takes")
+                    parts.append(taken(size))
+                    self.rfile.readline(1024)
+            return taken(number((self.headers.get("Content-Length") or "0").strip(), 10))
 
-        def _answer(self):
-            # Turned away before the body is read (a stranger sends none of it here).
-            refused = call("mcp_admit", self.command, self.path, dict(self.headers.items()))
-            if refused is not None:
-                data = refused["body"]
-                self.send_response(refused["status"])
-                for name, value in refused["headers"]:
-                    self.send_header(name, value)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-                return
-            body = self._body()
-            if body is None:
-                self.send_error(413, "the body is larger than the server takes")
-                return
-            reply = call("mcp_http", self.command, self.path, dict(self.headers.items()), body)
+        def _reply(self, reply, last=False):
             data = reply["body"]
             self.send_response(reply["status"])
             for name, value in reply["headers"]:
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(data)))
+            if last:
+                # (Sets `close_connection` too: what follows on it is never read as a request.)
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(data)
+
+        def _answer(self):
+            # (Of a header sent twice the first counts, as in the program `xl-mcp`.)
+            headers = {}
+            for name, value in self.headers.items():
+                if name.lower() not in {n.lower() for n in headers}:
+                    headers[name] = value
+            try:
+                # Turned away before the body is read. The body may hold what looks like a
+                # request of its own: the connection ends with the answer.
+                refused = call("mcp_admit", self.command, self.path, headers)
+                if refused is not None:
+                    self._reply(refused, last=True)
+                    return
+                self._reply(call("mcp_http", self.command, self.path, headers, self._body()))
+            except _Refused as e:
+                self.send_error(*e.args)
+            except (RuntimeError, ValueError) as e:
+                self.send_error(500, "the server failed", str(e))
 
         do_GET = do_POST = do_PUT = do_DELETE = _answer
 

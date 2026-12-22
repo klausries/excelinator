@@ -121,6 +121,17 @@ class App {
   /// the page »Datei«.
   final rowCounts = <String, int>{};
   final picked = <int>{};
+
+  /// Counts the changes after which a row may have another number: what was meant for a row by
+  /// its number before is not done after (see `_atRows`).
+  int _moves = 0;
+
+  /// The row made last by typing into the empty one below the table: the version shown then,
+  /// where it stood, its number. What was typed beside it meanwhile belongs to it.
+  (Object?, int, int)? _madeRow;
+
+  /// Rows that are being read for the sum of the picked cells.
+  (int, int)? _summing;
   String? pickedName;
 
   /// The cell picked last: its row in the view and its column. Where it holds a table
@@ -337,6 +348,10 @@ class App {
     try {
       // (What was changed meanwhile by someone else is seen first: `seen`.)
       r = await _api(op, {'store': place.store, if (along) 'then': 'run', 'seen': ?info?['version'], ...args});
+      if (_moving(op, args)) {
+        _moves++;
+        picked.clear();
+      }
       say(done != null ? done(r) : outcome(r));
       if (along && clock.elapsedMilliseconds > slowBook) {
         _keep('slow', place.store!, true);
@@ -350,6 +365,20 @@ class App {
     await _show();
     return r;
   }
+
+  /// Whether after a change the rows of the table may have other numbers.
+  static bool _moving(String op, Json args) {
+    if (const {'set_column', 'set_format', 'set_table', 'set_type', 'set_logic', 'set_measure', 'set_relation', 'drop_relation', 'set_key', 'rename_column', 'move_column', 'add_column', 'drop_column', 'lookup_column', 'replace', 'rename'}.contains(op)) return false;
+    final patch = args['patch'];
+    return op != 'patch' || patch is! Map || patch['delete'] != null || (patch['insert'] is Map && (patch['insert'] as Map)['at'] != null);
+  }
+
+  /// Does what was meant for rows by the numbers they had at `moves`; not where they moved
+  /// since: it would be done to others.
+  void _atRows(int moves, Future<void> Function() f) => _do(() async {
+    if (moves != _moves) throw 'Nicht übernommen: Die Zeilen der Tabelle sind inzwischen andere. Bitte noch einmal.';
+    await f();
+  });
 
   void start() => _do(_show);
 
@@ -385,6 +414,7 @@ class App {
       // What was picked by its row number may be another row by now; a history looked at
       // is another one.
       picked.clear();
+      _moves++;
       pickedCell = at = null;
       if (back != null) {
         back = null;
@@ -428,6 +458,8 @@ class App {
     final stores = list(ws!['stores']);
     if (place.store == null && stores.isNotEmpty && !home) place = Place(stores.first['name'] as String);
     if (place != _shown) {
+      _moves++;
+      _madeRow = null;
       view = RowView();
       _pages.clear();
       _asked.clear();
@@ -441,7 +473,12 @@ class App {
       draft = seen = card = back = then = _put = null;
     }
     _shown = place;
-    info = place.store == null ? null : await _api('tables', {'store': place.store});
+    try {
+      info = place.store == null ? null : await _api('tables', {'store': place.store});
+    } catch (_) {
+      info = null; // (Not what is known of the store shown before.)
+      rethrow;
+    }
     // (A server of before does not know the call: then nothing is proposed.)
     if (info != null && _lexicon == null) {
       _lexicon = await _api('words').catchError((Object _) => <String, dynamic>{});

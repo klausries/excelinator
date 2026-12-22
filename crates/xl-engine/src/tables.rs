@@ -217,6 +217,11 @@ pub fn adopt(b: &dyn Backend, dir: &Path) -> Result<Vec<String>, String> {
         if known.contains(&name.to_lowercase()) || taken.iter().any(|t: &String| t.eq_ignore_ascii_case(&name)) {
             return Err(format!("{} would be the table {name:?}, which there is already", path.display()));
         }
+        // Under the name of its table (the file as it was stays if that is another).
+        let to = home.join(format!("{name}.parquet"));
+        if to != path && to.exists() {
+            return Err(format!("{} would be the table {name:?}, but there is a file {} already: give one of them another name", path.display(), to.display()));
+        }
         let frame = store::read_parquet(b, &path)?;
         let types = b.types(&path)?;
         let columns: Vec<J> = (frame.columns.iter())
@@ -229,8 +234,6 @@ pub fn adopt(b: &dyn Backend, dir: &Path) -> Result<Vec<String>, String> {
             })
             .collect();
         let note = json!({ "version": 2, "region": name, "kind": "table", "columns": columns, "plans": [] });
-        // Under the name of its table (the file as it was stays if that is another).
-        let to = home.join(format!("{name}.parquet"));
         b.write_parquet(&path, &frame, Some(&note.to_string()))?;
         if to != path {
             std::fs::rename(&path, &to).map_err(|e| format!("cannot name {} anew: {e}", path.display()))?;
@@ -605,9 +608,11 @@ fn noted(note: &mut J, mut entry: J, plan: Option<J>) {
     let mut columns = note["columns"].as_array().cloned().unwrap_or_default();
     match columns.iter_mut().find(|c| c["name"] == column) {
         Some(c) => {
-            // How its numbers are shown stays the column's.
-            if entry["format"].is_null() && !c["format"].is_null() {
-                entry["format"] = c["format"].clone();
+            // How its numbers are shown and what it says beside its data stay the column's.
+            for key in COLUMN_PROPS.iter().chain(&["format"]) {
+                if entry[key].is_null() && !c[key].is_null() {
+                    entry[key] = c[key].clone();
+                }
             }
             *c = entry
         }
@@ -746,6 +751,20 @@ fn recalculating(b: &dyn Backend, dir: &Path, derived_only: bool) -> Result<Reca
 /// it keeps the values it has). A column the table does not have yet is added. All that
 /// is calculated in the directory is calculated anew.
 pub fn set_formula(b: &dyn Backend, dir: &Path, table: &str, column: &str, formula: Option<&str>) -> Result<Recalculation, String> {
+    formula_set(b, dir, table, column, formula, noted_new)
+}
+
+/// The formula a column has, translated anew (what it names is another now): the rows that
+/// are not as the column is stay what they are.
+pub(crate) fn formula_again(b: &dyn Backend, dir: &Path, table: &str, column: &str, formula: &str) -> Result<Recalculation, String> {
+    formula_set(b, dir, table, column, Some(formula), noted_again)
+}
+
+fn noted_new(note: &mut J, entry: J, plan: J) {
+    noted(note, entry, Some(plan));
+}
+
+fn formula_set(b: &dyn Backend, dir: &Path, table: &str, column: &str, formula: Option<&str>, put: fn(&mut J, J, J)) -> Result<Recalculation, String> {
     let mut files = store::noted_files(b, dir)?;
     let at = files.iter().position(|(_, n)| n["region"] == table).ok_or_else(|| crate::said::said("no_table", &[table], format!("no table named {table:?}; the tables are {:?}", files.iter().filter_map(|(_, n)| n["region"].as_str()).collect::<Vec<_>>())))?;
     changeable(dir, &files[at].1)?;
@@ -772,7 +791,7 @@ pub fn set_formula(b: &dyn Backend, dir: &Path, table: &str, column: &str, formu
         }
         Some(f) => {
             let (entry, plan) = planned(b, &read_all(b, &files)?, table, column, f)?;
-            noted(&mut files[at].1, entry, Some(plan));
+            put(&mut files[at].1, entry, plan);
             if frame.column(column).is_none() {
                 frame.columns.push(Column::new(column, Data::Null(frame.height)));
             }
@@ -993,6 +1012,25 @@ pub const COLUMN_PROPS: &[&str] = &["about", "align", "wrap", "check", "rules"];
 /// What a table says beside its data: `about`, `style` (`{"header": true, "banded": true}`)
 /// and `row_rules` (rows marked by a condition).
 pub const TABLE_PROPS: &[&str] = &["about", "style", "row_rules"];
+
+/// What was said of a region of a workbook beside the workbook (its key, relations and
+/// measures, the properties of table and columns), from its note `old` into the one made
+/// from the workbook anew.
+pub(crate) fn said_before(note: &mut J, old: &J) {
+    fn over(new: &mut J, old: &J, keys: &mut dyn Iterator<Item = &&str>) {
+        for key in keys {
+            if let (Some(v), None) = (old.get(*key).filter(|v| !v.is_null()), new.get(*key)) {
+                new[*key] = v.clone();
+            }
+        }
+    }
+    over(note, old, &mut TABLE_PROPS.iter().chain(&["key", "relations", "measures"]));
+    for c in note.get_mut("columns").and_then(J::as_array_mut).into_iter().flatten() {
+        if let Some(was) = old["columns"].as_array().into_iter().flatten().find(|o| o["name"] == c["name"]) {
+            over(c, was, &mut COLUMN_PROPS.iter());
+        }
+    }
+}
 
 /// Sets what a column says beside its data ([`COLUMN_PROPS`]); a key with `null` goes.
 pub fn set_column_props(b: &dyn Backend, dir: &Path, table: &str, column: &str, props: &J) -> Result<(), String> {
@@ -1341,6 +1379,20 @@ fn rename_column_only(b: &dyn Backend, dir: &Path, table: &str, column: &str, to
         }
     }
     let items = read_all(b, &files)?;
+    // (Measures, checks and rules are formulas too.)
+    for k in 0..files.len() {
+        let home = files[k].1["region"].as_str().unwrap_or_default().to_string();
+        let changed = said_anew(&mut files[k].1, &|formula| {
+            let mut new: Option<String> = None;
+            for t in &passed {
+                new = renamed(new.as_deref().unwrap_or(formula), &home, t, column, to).or(new);
+            }
+            new
+        }, &|e| (home == table).then(|| crate::query::expr_renamed(e, column, to)));
+        if changed {
+            store::write_parquet(b, &files[k].0, &items[k].1, Some(&files[k].1))?;
+        }
+    }
     for (k, name, formula) in again {
         let home = files[k].1["region"].as_str().unwrap_or_default().to_string();
         let (entry, plan) = planned(b, &items, &home, &name, &formula)?;
@@ -1348,6 +1400,51 @@ fn rename_column_only(b: &dyn Backend, dir: &Path, table: &str, column: &str, to
         store::write_parquet(b, &files[k].0, &items[k].1, Some(&files[k].1))?;
     }
     settle(b, dir)
+}
+
+/// The formulas a note says beside those of its columns (its measures, the `when` of its
+/// checks and rules) written anew: `formula` gives the new text of one, or `None` where it
+/// stays, `polars` that of an expression of Polars. Whether any changed.
+fn said_anew(note: &mut J, formula: &dyn Fn(&str) -> Option<String>, polars: &dyn Fn(&str) -> Option<String>) -> bool {
+    let mut changed = false;
+    let mut one = |v: &mut J| {
+        let Some(text) = v.as_str() else { return };
+        let body = text.trim_start();
+        let new = match body.starts_with("pl.") || body.starts_with("(pl.") {
+            true => polars(text),
+            false => {
+                let bare = body.trim_start_matches('=');
+                formula(bare).map(|f| format!("{}{f}", if bare.len() < body.len() { "=" } else { "" }))
+            }
+        };
+        if let Some(new) = new.filter(|n| n != text) {
+            *v = json!(new);
+            changed = true;
+        }
+    };
+    for m in note["measures"].as_array_mut().into_iter().flatten() {
+        one(&mut m["formula"]);
+    }
+    for r in note["row_rules"].as_array_mut().into_iter().flatten() {
+        if r["when"].is_string() {
+            one(&mut r["when"]);
+        }
+    }
+    for c in note["columns"].as_array_mut().into_iter().flatten() {
+        if c["check"]["when"].is_string() {
+            one(&mut c["check"]["when"]);
+        }
+        for r in c.get_mut("rules").and_then(J::as_array_mut).into_iter().flatten() {
+            if r["when"].is_string() {
+                one(&mut r["when"]);
+            }
+        }
+    }
+    // (Indexing made the keys; a note without them has none.)
+    if let Some(o) = note.as_object_mut() {
+        o.retain(|k, v| !(v.is_null() && matches!(k.as_str(), "measures" | "row_rules")));
+    }
+    changed
 }
 
 /// Put a column where the column number `at` of its table is now (counted from 0; past
@@ -1427,6 +1524,11 @@ fn rename_table_only(b: &dyn Backend, dir: &Path, table: &str, to: &str) -> Resu
         }
     }
     let items = read_all(b, &files)?;
+    for k in 0..files.len() {
+        if said_anew(&mut files[k].1, &|formula| renamed_table(formula, table, to), &|_| None) {
+            store::write_parquet(b, &files[k].0, &items[k].1, Some(&files[k].1))?;
+        }
+    }
     for (k, name, formula) in again {
         let home = files[k].1["region"].as_str().unwrap_or_default().to_string();
         let (entry, plan) = planned(b, &items, &home, &name, &formula)?;
@@ -1505,7 +1607,7 @@ pub fn rows_moved(b: &dyn Backend, dir: &Path, table: &str, to: &[Option<usize>]
 /// is, how its number is shown).
 fn noted_again(note: &mut J, mut entry: J, plan: J) {
     if let Some(old) = note["columns"].as_array().into_iter().flatten().find(|c| c["name"] == entry["name"]) {
-        for key in ["exceptions", "cell", "shown"] {
+        for key in ["exceptions", "cell", "shown", "via"] {
             if !old[key].is_null() {
                 entry[key] = old[key].clone();
             }
@@ -1587,7 +1689,7 @@ fn differing(b: &dyn Backend, items: &[(J, Frame)], notes: &[J], names: &[(usize
         return out;
     }
     // Single values are one row with a column per value to the plans.
-    let before: Result<Vec<Frame>, String> = items.iter().map(|(n, f)| if n["kind"] == "cells" && crate::long::is_long(f) { store::wide(f.clone()) } else { Ok(f.clone()) }).collect();
+    let before: Result<Vec<Frame>, String> = items.iter().map(|(n, f)| if n["kind"] == "cells" && crate::long::holds_cells(f) { store::wide(f.clone()) } else { Ok(f.clone()) }).collect();
     let Ok(before) = before else {
         return names.iter().map(|(k, n)| (*k, n.clone(), "the data cannot be read as it is".to_string())).collect();
     };
@@ -1904,7 +2006,16 @@ fn from_text(text: &str, by: char, comma: bool, named: bool) -> Result<Frame, St
         };
         // (A point that is no point between thousands makes no number here: 31.01.2026.)
         let grouped = |v: &str| !comma || !v.contains('.') || thousands(v.split(',').next().unwrap_or(""));
-        let data = if all(&|v| number(v).is_some_and(|x| x.fract() == 0.0 && x.abs() < 9e15) && !v.contains([',', 'e', 'E']) && grouped(v)) {
+        // Digits that say which one, not how many (01067, +49 30…, a card number): as a number
+        // they would lose what a zero in front, a sign or the sixteenth digit says.
+        let code = |v: &str| {
+            let v = v.trim();
+            let digits = v.trim_start_matches(['-', '+']);
+            digits.bytes().all(|b| b.is_ascii_digit()) && (v.starts_with('+') || digits.len() > 15 || (digits.len() > 1 && digits.starts_with('0')))
+        };
+        let data = if values.iter().flatten().any(|v| code(v)) {
+            Data::String(values.iter().map(|v| v.map(str::to_string)).collect())
+        } else if all(&|v| number(v).is_some_and(|x| x.fract() == 0.0 && x.abs() < 9e15) && !v.contains([',', 'e', 'E']) && grouped(v)) {
             Data::Int64(values.iter().map(|v| v.and_then(number).map(|x| x as i64)).collect())
         } else if all(&|v| number(v).is_some() && grouped(v)) {
             Data::Float64(values.iter().map(|v| v.and_then(number)).collect())

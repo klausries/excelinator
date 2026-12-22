@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from typing import SupportsFloat, TypedDict
 
 from xlframes.model import is_date_format
@@ -31,7 +32,8 @@ from ._fresh import invalid, write_bytes
 from ._onto import update_bytes_report
 from ._xml import Attrs, read_part, unescape_xstring
 
-__all__ = ["Table", "Writer", "formula_text", "read", "read_table", "rich_text", "unsigned"]
+__all__ = ["Table", "Writer", "formula_text", "read", "read_table", "read_xlsx", "rich_text",
+           "table_of", "unsigned"]  # fmt: skip
 
 #: Largest text buffer the Rust table can address.
 _MAX_TEXT = 2**32 - 1
@@ -93,9 +95,18 @@ def read(data: bytes) -> dict[str, object]:
 
 def read_table(data: bytes) -> Table:
     """`read`, typed."""
+    return table_of(read_xlsx(data))
+
+
+def read_xlsx(data: bytes) -> Book:
+    """`read_book`, with a word of its own for the old format."""
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         raise ValueError("invalid workbook: Excel 97-2003 files (.xls) are not read by the pure Python reader")
-    wb = read_book(bytes(data))
+    return read_book(bytes(data))
+
+
+def table_of(wb: Book) -> Table:
+    """The columns and lists of a workbook that was read; they are its own, not to be changed."""
     c = wb.cells
     # Sum first: one shared string referenced by many cells can stand for far more text than the file holds.
     sizes: dict[int, int] = {}
@@ -292,6 +303,8 @@ class Writer:
     def __init__(self) -> None:
         """An empty workbook."""
         self.wb = Book(sheets=[], styles=[Style()])
+        #: The merged ranges once more, to find a repeated one without a search.
+        self._merged: set[tuple[int, int, int, int, int]] = set()
 
     def _sheet(self, sheet: int) -> SheetInfo | None:
         return self.wb.sheets[sheet] if 0 <= unsigned(sheet, 2**64) < len(self.wb.sheets) else None
@@ -376,7 +389,8 @@ class Writer:
         if s is not None:
             m = (min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2))
             # Merging the same range again is harmless and happens in existing scripts.
-            if m not in s.merges:
+            if (sheet, *m) not in self._merged:
+                self._merged.add((sheet, *m))
                 s.merges.append(m)
 
     def set_col_width(self, sheet: int, col: int, width: int) -> None:
@@ -510,8 +524,10 @@ class Writer:
         """A row's height in points."""
         s = self._sheet(sheet)
         row = unsigned(row, _U32)
-        r = next((x for x in s.rows if x.row == row), None) if s is not None else None
-        base = RowInfo(row=row) if r is None else r
+        base = RowInfo(row=row)
+        if s is not None:
+            at = bisect_left(s.rows, row, key=lambda x: x.row)
+            base = s.rows[at] if at < len(s.rows) and s.rows[at].row == row else base
         self._put_row(sheet, base.model_copy(update={"height": float(height), "custom_height": True}))
 
     def set_row(
@@ -548,7 +564,8 @@ class Writer:
     def _put_row(self, sheet: int, r: RowInfo) -> None:
         s = self._sheet(sheet)
         if s is not None:
-            s.rows = sorted([x for x in s.rows if x.row != r.row] + [r], key=lambda x: x.row)
+            at = bisect_left(s.rows, r.row, key=lambda x: x.row)
+            s.rows[at : at + (at < len(s.rows) and s.rows[at].row == r.row)] = [r]
 
     def set_columns(
         self,
@@ -573,6 +590,9 @@ class Writer:
         )  # fmt: skip
         s = self._sheet(sheet)
         if s is None:
+            return
+        if not s.columns or s.columns[-1].last < c.first:
+            s.columns.append(c)
             return
         # Ranges reaching into the new one keep their parts outside it.
         out: list[ColumnInfo] = []
@@ -606,9 +626,12 @@ class Writer:
         """Use the 1904 date system."""
         self.wb.date1904 = bool(on)
 
-    def to_bytes_onto(self, original: bytes) -> tuple[bytes, bool]:
-        """The file written onto `original` (the file it was loaded from); true when the original was kept."""
-        return update_bytes_report(bytes(original), self.wb)
+    def to_bytes_onto(self, original: bytes, old: Book | None = None) -> tuple[bytes, bool]:
+        """The file written onto `original` (the file it was loaded from); true when the original was kept.
+
+        `old` is `original` as `read_book` gives it, if it is at hand.
+        """
+        return update_bytes_report(bytes(original), self.wb, old)
 
     def to_bytes(self) -> bytes:
         """The xlsx file."""

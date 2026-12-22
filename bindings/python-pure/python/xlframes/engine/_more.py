@@ -34,6 +34,7 @@ from xlframes.formula import (
 )
 from xlframes.formula import Expr as Fx
 from xlframes.model import parse_u32
+from xlframes.model._rust import ascii_lower, ascii_upper, eq_ascii
 from xlframes.xlsx import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT, CellColumns
 
 from ._core import (
@@ -98,18 +99,6 @@ def _series(name: str, kind: _SeriesKind, values: Iterable[float | int | str | b
 def _bits(v: float) -> int:
     """`f64::to_bits`."""
     return int.from_bytes(struct.pack("<d", v), "little")
-
-
-def _ascii_lower(s: str) -> str:
-    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
-
-
-def _ascii_upper(s: str) -> str:
-    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in s)
-
-
-def _eq_ignore_ascii_case(a: str, b: str) -> bool:
-    return _ascii_lower(a) == _ascii_lower(b)
 
 
 def _as_int(x: float, low: int, high: int) -> int:
@@ -571,7 +560,7 @@ def is_na_entry(self: Context, b: Block, k: float) -> bool:
     if i is None:
         return False
     text = self.wb.cells.text[i]
-    return self.wb.cells.kind[i] == KIND_ERROR and text is not None and _eq_ignore_ascii_case(text, "#N/A")
+    return self.wb.cells.kind[i] == KIND_ERROR and text is not None and eq_ascii(text, "#N/A")
 
 
 def kept(self: Context, b: Block) -> None:
@@ -795,17 +784,12 @@ def table(self: Context, e: Fx) -> Block | None:
         last_col = max((cc + 1 for cc, s in zip(cells.col, cells.sheet, strict=False) if s == sheet), default=1)
         last_row = max(self.extent(sheet), 1)
         return Block(sheet, min(r1, r2), min(max(r1, r2), last_row), 1, last_col)
-    if (
-        isinstance(c, Call)
-        and _eq_ignore_ascii_case(c.name, "CHOOSE")
-        and len(c.args) > 1
-        and self.is_fixed(c.args[0], 0)
-    ):
+    if isinstance(c, Call) and eq_ascii(c.name, "CHOOSE") and len(c.args) > 1 and self.is_fixed(c.args[0], 0):
         v = self.fixed_number(c.args[0])
         if v is not None and v >= 1.0 and _as_usize(v) < len(c.args):
             return self.table(c.args[_as_usize(v)])
         return None
-    if isinstance(c, Call) and _eq_ignore_ascii_case(c.name, "OFFSET"):
+    if isinstance(c, Call) and eq_ascii(c.name, "OFFSET"):
         target = self.offset(c.args)
         if target.kind == "fixed" and target.block is not None:
             return target.block
@@ -1650,7 +1634,7 @@ def more_subtotal(self: Context, args: Sequence[Fx]) -> T:
                 else:
                     i = self.peek((b.sheet, r - 1, c - 1))
                     f = None if i is None else self.wb.cells.formula[i]
-                    skip = f is not None and "SUBTOTAL(" in _ascii_upper(f)
+                    skip = f is not None and "SUBTOTAL(" in ascii_upper(f)
                 if not skip and start is None:
                     start = r
                 elif skip and start is not None:
@@ -1794,7 +1778,7 @@ def more_cell(self: Context, name: str, args: Sequence[Fx]) -> T:
     a0 = core(args[0])
     if not isinstance(a0, Str):
         raise Unsupported("CELL with a computed kind of information")
-    info = _ascii_lower(unquote(a0.text))
+    info = ascii_lower(unquote(a0.text))
     if len(args) < 2:
         raise Unsupported("CELL about the cell last changed")
     r = args[1]
@@ -1841,9 +1825,9 @@ def more_normdist(self: Context, name: str, args: Sequence[Fx]) -> T:
         _arity(name, args, 4, 4)
         a = core(args[3])
         if isinstance(a, Bool):
-            cumulative = _eq_ignore_ascii_case(a.text, "TRUE")
+            cumulative = eq_ascii(a.text, "TRUE")
         elif isinstance(a, Call) and not a.args:
-            cumulative = _eq_ignore_ascii_case(a.name, "TRUE")
+            cumulative = eq_ascii(a.name, "TRUE")
         elif self.is_fixed(a, 0):
             v = self.fixed_number(a)
             cumulative = v is not None and v != 0.0
@@ -2055,7 +2039,7 @@ def cells_of_in(self: Context, e: Fx) -> list[T]:
         return [self.constant(b.sheet, r, cc) for r in range(b.r1, b.r2 + 1) for cc in range(b.c1, b.c2 + 1)]
     # resolve() has already made every OFFSET whose block is fixed (or nowhere) that block (or #REF!);
     # for the others table() raises. Kept as in Rust.
-    if isinstance(c, Call) and _eq_ignore_ascii_case(c.name, "OFFSET"):  # pragma: no cover - see above
+    if isinstance(c, Call) and eq_ascii(c.name, "OFFSET"):  # pragma: no cover - see above
         b = self.table(e)
         if b is None:
             return [TNum(null_num())]
@@ -2094,7 +2078,7 @@ def holds_subtotal(self: Context, e: Fx) -> bool:
                 i = self.peek((b.sheet, r - 1, cc - 1))
                 if i is not None:
                     f = self.wb.cells.formula[i]
-                    if f is not None and "SUBTOTAL(" in _ascii_upper(f):
+                    if f is not None and "SUBTOTAL(" in ascii_upper(f):
                         return True
     return False
 
@@ -2131,7 +2115,7 @@ def serial_of(self: Context, days: Expr) -> Expr:
 
 def date_text(self: Context, x: Expr, fmt: str) -> Expr:
     """A date written out by a format such as `mm/dd/yyyy` or `ddd`."""
-    lower = _ascii_lower(fmt)
+    lower = ascii_lower(fmt)
     if any(c in lower for c in '0#?@["\\;%.ea') or not lower:
         raise Unsupported("TEXT with a format other than a date")
     # The value to the second (as Excel shows it), then day and time of day.
@@ -2371,7 +2355,7 @@ def date_value(self: Context, text: Expr) -> Expr:
     dmy = r"^(\d{1,2})[- ]([a-z]{3,9})[- ](\d{1,4})$"
 
     def month_of(e: Expr) -> Expr:
-        keys = _series("k", "str", (_ascii_lower(n[:3]) for n in MONTH_NAMES))
+        keys = _series("k", "str", (ascii_lower(n[:3]) for n in MONTH_NAMES))
         values = _series("v", "f64", (float(v) for v in range(1, 13)))
         return full(e.str_("head", lit(3))).replace_strict(lit(keys), lit(values), null_num(), DataType.FLOAT64)
 

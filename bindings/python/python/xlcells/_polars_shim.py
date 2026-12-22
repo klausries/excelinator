@@ -5,7 +5,9 @@ The engine is written in Rust and translates formulas into plans of column expre
 Polars: every node becomes the Polars operation of the same name. Rust calls `run` with
 a plan and an input table (as an Arrow stream) and takes the result back as one.
 """
+import itertools
 import json
+import math
 import os
 
 import polars as pl
@@ -125,6 +127,12 @@ def build(nodes):
 
 
 _prepared = {}
+_PLANS = 32
+
+
+def has(key):
+    """Whether the plan of a key is kept (see `run`)."""
+    return key in _prepared
 
 
 def run(key, plan, table):
@@ -140,7 +148,9 @@ def run(key, plan, table):
             [n for n, _ in spec["outputs"]],
             spec["broadcast"],
         )
-        _prepared.clear()
+        # (Those of other threads stay: each runs its plan again without sending it.)
+        for k in list(_prepared)[:-_PLANS]:
+            _prepared.pop(k, None)
         _prepared[key] = p
     steps, outputs, names, broadcast = p
     lf = pl.DataFrame(table).lazy()
@@ -155,10 +165,10 @@ def run(key, plan, table):
 # categories, bytes, lists, structs as text), and its own type stands in the note of the
 # file as `polars` of the column, written as `type_text` writes it.
 
-_UNITS = {"ns", "us", "ms"}
+_UNITS = {"ns": "ns", "us": "us", "μs": "us", "ms": "ms"}
 _SIMPLE = {
     "Boolean": pl.Boolean, "Int8": pl.Int8, "Int16": pl.Int16, "Int32": pl.Int32, "Int64": pl.Int64, "Int128": pl.Int128,
-    "UInt8": pl.UInt8, "UInt16": pl.UInt16, "UInt32": pl.UInt32, "UInt64": pl.UInt64, "Float32": pl.Float32, "Float64": pl.Float64,
+    "UInt8": pl.UInt8, "UInt16": pl.UInt16, "UInt32": pl.UInt32, "UInt64": pl.UInt64, "UInt128": pl.UInt128, "Float32": pl.Float32, "Float64": pl.Float64,
     "String": pl.String, "Binary": pl.Binary, "Date": pl.Date, "Time": pl.Time, "Null": pl.Null, "Categorical": pl.Categorical,
 }
 
@@ -216,7 +226,8 @@ def type_of(text):
     if name == "Decimal" and len(args) == 2:
         return pl.Decimal(int(args[0]), int(args[1]))
     if name in ("Datetime", "Duration") and args and args[0] in _UNITS:
-        return pl.Datetime(args[0], args[1] if len(args) > 1 else None) if name == "Datetime" else pl.Duration(args[0])
+        unit = _UNITS[args[0]]
+        return pl.Datetime(unit, args[1] if len(args) > 1 else None) if name == "Datetime" else pl.Duration(unit)
     if name == "List" and len(args) == 1:
         return pl.List(type_of(args[0]))
     if name == "Array" and len(args) == 2:
@@ -252,6 +263,22 @@ def kind_of(text):
     return _kind(type_of(text))
 
 
+def _plain_json(v):
+    """A value inside a list, an array or a struct as JSON has it: bytes as hexadecimal
+    digits, a number that is none as null, dates and decimals as text."""
+    if v is None or isinstance(v, (bool, int, str)):
+        return v
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, bytes):
+        return v.hex()
+    if isinstance(v, dict):
+        return {k: _plain_json(x) for k, x in v.items()}
+    if isinstance(v, (list, pl.Series)):
+        return [_plain_json(x) for x in v]
+    return str(v)
+
+
 def _cells(s):
     """A column as the engine holds it (see above)."""
     d = s.dtype
@@ -268,50 +295,68 @@ def _cells(s):
     if d == pl.Binary:
         return s.bin.encode("hex")
     if isinstance(d, (pl.List, pl.Array, pl.Struct)):
-        return pl.Series(s.name, [None if v is None else json.dumps(v, separators=(",", ":"), default=str) for v in s.to_list()], dtype=pl.String)
+        return pl.Series(s.name, [None if v is None else json.dumps(_plain_json(v), separators=(",", ":"), ensure_ascii=False) for v in s.to_list()], dtype=pl.String)
     return s.cast(pl.String)
 
 
-def _nested_ok(v, d):
-    """Whether a value read from JSON is one of the nested type `d`, by the same rules as
-    the engine's own Polars (crates/xl-polars/src/types.rs, any_of): no number becomes
-    text, no text a number. Raises ValueError saying what is not."""
+def _nested(v, d):
+    """A value read from JSON as one of the nested type `d`, by the same rules as the
+    engine's own Polars (crates/xl-polars/src/types.rs, any_of): no number becomes text, no
+    text a number, and none becomes null. Raises ValueError saying what is not."""
     if v is None:
-        return
-    no = ValueError("{0} is no {1}".format(json.dumps(v), type_text(d)))
+        return None
+    no = ValueError("{0} is no {1}".format(json.dumps(v, ensure_ascii=False), type_text(d)))
     if d == pl.Boolean:
         if not isinstance(v, bool):
             raise no
-    elif d == pl.String:
+        return v
+    if d == pl.String:
         if not isinstance(v, str):
             raise no
-    elif d in (pl.Float32, pl.Float64):
+        return v
+    if d in (pl.Float32, pl.Float64):
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             raise no
-    elif d.is_integer():
-        if isinstance(v, bool) or not isinstance(v, int):
+        return float(v)
+    if d.is_integer():
+        name = type_text(d)
+        bits = int(name.rsplit("t", 1)[1])
+        low, high = (0, 2**bits) if name.startswith("U") else (-(2 ** (bits - 1)), 2 ** (bits - 1))
+        if isinstance(v, bool) or not isinstance(v, int) or not low <= v < high:
             raise no
-    elif isinstance(d, pl.List):
+        return v
+    if isinstance(d, pl.List):
         if not isinstance(v, list):
             raise no
-        for x in v:
-            _nested_ok(x, d.inner)
-    elif isinstance(d, pl.Array):
+        return [_nested(x, d.inner) for x in v]
+    if isinstance(d, pl.Array):
         if not isinstance(v, list) or len(v) != d.size:
-            raise ValueError("{0} is no array of {1} values".format(json.dumps(v), d.size))
-        for x in v:
-            _nested_ok(x, d.inner)
-    elif isinstance(d, pl.Struct):
+            raise ValueError("{0} is no array of {1} values".format(json.dumps(v, ensure_ascii=False), d.size))
+        return [_nested(x, d.inner) for x in v]
+    if isinstance(d, pl.Struct):
         if not isinstance(v, dict):
             raise no
         names = [f.name for f in d.fields]
         other = next((k for k in v if k not in names), None)
         if other is not None:
             raise ValueError("the struct has no field {0!r}; its fields are {1}".format(other, names))
-        for f in d.fields:
-            _nested_ok(v.get(f.name), f.dtype)
-    elif not isinstance(v, str):
+        return {f.name: _nested(v.get(f.name), f.dtype) for f in d.fields}
+    # What is written as text in JSON is read as a column of its type would be.
+    if not isinstance(v, str):
         raise no
+    try:
+        return _typed(pl.Series("", [v]), type_text(d))[0]
+    except ValueError:
+        raise no from None
+
+
+def _from_text(s, d):
+    """Texts as dates, times or date times (a cast does not read them since Polars 2)."""
+    if d == pl.Date:
+        return s.str.to_date(strict=True)
+    if d == pl.Time:
+        return s.str.to_time("%H:%M:%S%.f", strict=True)
+    return s.str.to_datetime(time_unit=d.time_unit, strict=True)
 
 
 def _typed(s, text):
@@ -319,14 +364,14 @@ def _typed(s, text):
     d = type_of(text)
     try:
         if d == pl.Binary:
-            made = s.cast(pl.String).str.decode("hex")
+            made = s.cast(pl.String).str.replace_all(r"\s", "").str.decode("hex")
         elif isinstance(d, (pl.List, pl.Array, pl.Struct)):
-            for v in s.cast(pl.String).to_list():
-                if v is not None:
-                    _nested_ok(json.loads(v), d)
-            made = s.cast(pl.String).str.json_decode(d)
+            made = pl.Series(s.name, [None if v is None else _nested(json.loads(v), d) for v in s.cast(pl.String).to_list()], dtype=d)
+        elif s.dtype == pl.String and (d in (pl.Date, pl.Time) or isinstance(d, pl.Datetime) and not d.time_zone):
+            made = _from_text(s, d)
         elif isinstance(d, pl.Datetime) and d.time_zone:
-            made = s.cast(pl.Datetime(d.time_unit)).dt.replace_time_zone(d.time_zone, ambiguous="earliest", non_existent="null")
+            plain = pl.Datetime(d.time_unit)
+            made = (_from_text(s, plain) if s.dtype == pl.String else s.cast(plain)).dt.replace_time_zone(d.time_zone, ambiguous="earliest", non_existent="null")
         else:
             made = s.cast(d, strict=True)
     except Exception as e:  # in the words of the type, with what Polars says
@@ -341,35 +386,71 @@ def _noted(note):
     return {c["name"]: c["polars"] for c in (json.loads(note).get("columns") or []) if c.get("polars")} if note else {}
 
 
-def _write(path, df, key, note):
-    """Beside its place first, then into it in one step: what holds the file as it was
-    (a state kept for undo, which shares its files with the store) keeps it."""
-    import os
+_made = itertools.count(1)
 
-    beside = "{0}.new~".format(path)
-    df.write_parquet(beside, metadata=None if note is None else {key: note})
-    os.replace(beside, path)
+
+def _write(path, df, key, note):
+    """Beside its place first (each write under a name of its own), then into it in one
+    step: what holds the file as it was (a state kept for undo, which shares its files with
+    the store) keeps it."""
+    beside = "{0}.new~{1}-{2}".format(path, os.getpid(), next(_made))
+    try:
+        with open(beside, "wb") as f:
+            df.write_parquet(f, metadata=None if note is None else {key: note})
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(beside, path)
+    except BaseException:
+        if os.path.exists(beside):
+            os.remove(beside)
+        raise
+
+
+def _kept(old, new):
+    """For each row of a new state of a column the row of the state before it that holds the
+    same, or None (as `kept_rows` in crates/xl-polars/src/types.rs)."""
+    if len(old) == len(new):
+        return [k if same else None for k, same in enumerate(old.eq_missing(new))]
+    most = min(len(old), len(new))
+
+    def alike(a, b):
+        other = (~a.eq_missing(b)).arg_true()
+        return most if other.is_empty() else other[0]
+
+    head = alike(old.head(most), new.head(most))
+    tail = alike(old.tail(most).reverse(), new.tail(most).reverse())
+    from_end = len(new) - tail
+    # Rows that could be either's: values that look alike beside the change.
+    return [k if k < head and k < from_end else k + len(old) - len(new) if k >= head and k >= from_end else None for k in range(len(new))]
 
 
 def write_parquet(path, table, key=None, note=None):
     """Write a table as a Parquet file; `note` goes into the metadata of the file under
-    `key`. A column the note gives a type of its own is written as that type; one whose
-    values are those the file holds already is written as it is, to the last digit."""
+    `key`. A column the note gives a type of its own is written as that type; the rows whose
+    values the file holds already keep them, to the last digit."""
     df = pl.DataFrame(table)
     typed = _noted(note)
     if typed:
-        import os
-
-        old = pl.read_parquet(path) if os.path.exists(path) else None
+        try:
+            old = pl.read_parquet(path) if os.path.exists(path) else None
+        except Exception:  # (a file that cannot be read has nothing to keep)
+            old = None
         columns = []
         for s in df:
             text = typed.get(s.name)
             if text is None:
                 columns.append(s)
-            elif old is not None and s.name in old.columns and type_text(old[s.name].dtype) == text and old.height == df.height and _cells(old[s.name]).equals(s, null_equal=True):
-                columns.append(old[s.name])
-            else:
+                continue
+            was = old[s.name] if old is not None and s.name in old.columns and type_text(old[s.name].dtype) == text else None
+            now = None if was is None else _cells(was)
+            if now is None or now.dtype != s.dtype or not len(was):
                 columns.append(_typed(s, text))
+            elif now.equals(s, null_equal=True):
+                columns.append(was)
+            else:
+                rows = _kept(now, s)
+                kept = was.gather([k or 0 for k in rows])
+                columns.append(kept.zip_with(pl.Series([k is not None for k in rows], dtype=pl.Boolean), _typed(s, text)).alias(s.name))
         df = pl.DataFrame(columns)
     _write(path, df, key, note)
 
@@ -394,9 +475,13 @@ def retype(path, column, dtype, key, note):
     old = df[column]
     if isinstance(old.dtype, (pl.Categorical, pl.Enum)):
         old = old.cast(pl.String)
+    to = type_of(dtype)
     try:
-        new = old.cast(type_of(dtype), strict=True)
+        # (Polars' cast would make each text a list of itself; it is read as JSON.)
+        new = None if to.is_nested() and old.dtype == pl.String else old.cast(to, strict=True)
     except Exception:
+        new = None
+    if new is None:
         new = _typed(_cells(old), dtype)
     _write(path, df.with_columns(new.alias(column)), key, note)
 
@@ -414,7 +499,11 @@ def misfits(dtype, path, column):
             continue
         one = old.slice(k, 1)
         try:
-            if one.cast(to, strict=True).null_count() == 0:
+            # (Polars' cast to a whole number cuts a fraction off.)
+            if to.is_integer() and one.dtype.is_float() and one[0] % 1 != 0:
+                out.append(k)
+                continue
+            if not to.is_nested() and one.cast(to, strict=True).null_count() == 0:
                 continue
         except Exception:
             pass
@@ -543,34 +632,80 @@ def _reshaped(df, spec):
 
 
 # Expressions of Polars as a person writes them (`pl.col("a").rolling_mean(3)`), from a
-# note: built from their syntax, not run as Python. Only `pl`, its functions and types,
-# methods of what they give, numbers, texts, True, False, None, lists and the operators
-# are taken; nothing that runs code of the note's own (map_elements, pipe, …).
+# note: built from their syntax, not run as Python. A note may come from anyone, so only
+# what stands in these lists is taken, the same as the engine's own reader takes
+# (crates/xl-polars/src/expr.rs): `pl` itself leads to modules of Python and to files.
 
-_NOT_READ = {"map_elements", "map_batches", "pipe", "apply", "map", "deserialize", "from_json", "meta", "register_plugin", "inspect"}
+_READ_FUNCTIONS = set("""
+    col lit when len sum mean median min max first last count n_unique concat_str coalesce max_horizontal min_horizontal sum_horizontal
+    mean_horizontal struct concat_list int_range all_horizontal any_horizontal
+""".split())
+_READ_TYPES = set("""
+    Utf8 String Boolean Int8 Int16 Int32 Int64 Int128 UInt8 UInt16 UInt32 UInt64 Float32 Float64 Binary Date Time Null Categorical Datetime Duration
+    Decimal List Array Struct Enum
+""".split())
+_SPACES = ("str", "dt", "list", "arr", "struct", "cat")
+# As `space.name` (the space empty for the methods of an expression itself).
+_READ_METHODS = set("""
+    .alias .cast .sum .mean .median .min .max .std .var .count .len .n_unique .null_count .first .last .product .quantile .mode .any .all .abs .sqrt
+    .cbrt .exp .log .log10 .log1p .pow .sign .round .round_sig_figs .floor .ceil .clip .sin .cos .tan .arcsin .arccos .arctan .sinh .cosh .tanh
+    .degrees .radians .is_null .is_not_null .is_nan .is_not_nan .is_finite .is_infinite .is_in .is_between .is_duplicated .is_unique
+    .is_first_distinct .is_last_distinct .not_ .eq .ne .lt .le .gt .ge .and_ .or_ .xor .add .sub .mul .truediv .floordiv .mod .neg .fill_null
+    .fill_nan .forward_fill .backward_fill .interpolate .replace .replace_strict .shift .diff .pct_change .cum_sum .cum_prod .cum_min .cum_max
+    .cum_count .rolling_mean .rolling_sum .rolling_min .rolling_max .rolling_std .rolling_var .rolling_median .ewm_mean .rank .over .sort .reverse
+    .skew .kurtosis .rle_id .when .then .otherwise str.len_chars str.len_bytes str.to_uppercase str.to_lowercase str.strip_chars
+    str.strip_chars_start str.strip_chars_end str.strip_prefix str.strip_suffix str.starts_with str.ends_with str.contains str.find str.replace
+    str.replace_all str.slice str.head str.tail str.split str.zfill str.pad_start str.pad_end str.extract str.extract_all str.count_matches
+    str.reverse str.to_integer str.to_date str.to_datetime str.to_time str.strptime str.to_decimal str.join str.json_decode dt.year dt.month dt.day
+    dt.hour dt.minute dt.second dt.millisecond dt.microsecond dt.nanosecond dt.weekday dt.week dt.ordinal_day dt.quarter dt.iso_year dt.is_leap_year
+    dt.days_in_month dt.date dt.time dt.to_string dt.strftime dt.truncate dt.round dt.offset_by dt.month_start dt.month_end dt.total_days
+    dt.total_hours dt.total_minutes dt.total_seconds dt.total_milliseconds dt.timestamp dt.epoch dt.cast_time_unit dt.replace_time_zone
+    dt.convert_time_zone list.len list.sum list.mean list.median list.min list.max list.std list.var list.get list.first list.last list.join
+    list.sort list.slice list.head list.tail list.contains list.arg_min list.arg_max list.to_array arr.len arr.sum arr.mean arr.median arr.min
+    arr.max arr.std arr.var arr.get arr.join arr.sort arr.to_list arr.arg_min arr.arg_max struct.field cat.get_categories cat.len_chars cat.len_bytes
+""".split())
+
+
+def _like(name, among):
+    near = [m for m in among if name in m or m.lstrip(".") in name or len(os.path.commonprefix([m, name])) >= 4][:8]
+    return "; like it there are " + ", ".join(near) if near else ""
 
 
 def expression(text):
     import ast
     import operator as op
 
+    from polars.expr.whenthen import ChainedWhen, When
+
     binary = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.FloorDiv: op.floordiv, ast.Mod: op.mod, ast.Pow: op.pow, ast.BitAnd: op.and_, ast.BitOr: op.or_, ast.BitXor: op.xor}
     compare = {ast.Eq: op.eq, ast.NotEq: op.ne, ast.Lt: op.lt, ast.LtE: op.le, ast.Gt: op.gt, ast.GtE: op.ge}
     unary = {ast.USub: op.neg, ast.UAdd: op.pos, ast.Invert: op.invert}
 
+    def attribute(of, name):
+        if isinstance(of, ast.Name) and of.id in ("pl", "polars"):
+            if name not in _READ_FUNCTIONS and name not in _READ_TYPES:
+                raise ValueError("pl.{0} is not read here{1}".format(name, _like(name, sorted(_READ_FUNCTIONS))))
+            return getattr(pl, name)
+        space = ""
+        if isinstance(of, ast.Attribute) and of.attr in _SPACES and not (isinstance(of.value, ast.Name) and of.value.id in ("pl", "polars")):
+            space, of = of.attr, of.value
+        full = "{0}.{1}".format(space, name)
+        if full not in _READ_METHODS:
+            raise ValueError("the method {0} is not read here{1}".format(full, _like(full, sorted(_READ_METHODS))))
+        e = value(of)
+        if not isinstance(e, (pl.Expr, When, ChainedWhen)):
+            raise ValueError("{0} is a method of a column, not of {1!r}".format(full, e))
+        return getattr(getattr(e, space) if space else e, name)
+
     def value(n):
         if isinstance(n, ast.Constant) and (n.value is None or isinstance(n.value, (bool, int, float, str))):
             return n.value
-        if isinstance(n, ast.Name) and n.id in ("pl", "polars"):
-            return pl
         if isinstance(n, ast.Name):
             raise ValueError("{0!r} is not understood: a column is written pl.col({0!r})".format(n.id))
         if isinstance(n, ast.List):
             return [value(x) for x in n.elts]
         if isinstance(n, ast.Attribute):
-            if n.attr.startswith("_") or n.attr in _NOT_READ:
-                raise ValueError(".{0} is not read here".format(n.attr))
-            return getattr(value(n.value), n.attr)
+            return attribute(n.value, n.attr)
         if isinstance(n, ast.Call):
             if any(k.arg is None for k in n.keywords) or any(isinstance(a, ast.Starred) for a in n.args):
                 raise ValueError("arguments are given one by one")
@@ -587,15 +722,12 @@ def expression(text):
         made = value(ast.parse(text.strip(), mode="eval").body)
     except SyntaxError as e:
         raise ValueError("the expression is not understood: {0}".format(e.msg)) from None
-    except AttributeError as e:
-        # As the engine's own Polars says it: the names that are like the one written.
-        name = getattr(e, "name", None) or str(e).rsplit("'", 2)[-2]
-        among = [m for m in dir(pl.Expr) if not m.startswith("_")]
-        near = [m for m in among if name in m or m in name or len(os.path.commonprefix([m, name])) >= 4][:8]
-        raise ValueError("the method .{0} is not read here{1}".format(name, "; like it there are " + ", ".join("." + m for m in near) if near else "")) from None
-    if not isinstance(made, pl.Expr):
-        made = pl.lit(made)
-    return made
+    if isinstance(made, pl.Expr):
+        return made
+    try:
+        return pl.lit(made)
+    except TypeError:
+        raise ValueError("the expression gives no value") from None
 
 
 def expressions(path, columns, key, note):
@@ -751,12 +883,8 @@ def derive(spec, sources, path, key, note):
     `sources` are [name, file] of the tables it names. Columns the note says are
     calculated stay, to be calculated. Returns whether the table is another than it
     was, and the note as it is written."""
-    import os
 
     spec, noted, files = json.loads(spec), json.loads(note), dict(sources)
-
-    def said(what, text, e):
-        return ValueError("{0} {1}: {2}".format(what, text, str(e).splitlines()[0]))
 
     try:
         df = run_steps(_steps_of(spec), spec.get("upto"), lambda name: pl.read_parquet(files[name]))

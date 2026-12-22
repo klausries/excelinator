@@ -98,7 +98,7 @@ pub(crate) fn tools(remote: bool) -> J {
           "inputSchema": { "type": "object", "properties": { "store": store }, "required": ["store"] } },
         { "name": "recalculate", "description": "Work out the calculated columns and cells again from the data alone, without the workbook: fast, and what a database application built on these files does. The answer counts the columns and cells worked out (`done`), lists those it cannot work out that way with the reason (`kept`: they keep their values; run works them out, but for volatile functions such as TODAY and what else it names), and counts those worked out from something kept (`from_kept`).",
           "inputSchema": { "type": "object", "properties": { "store": store }, "required": ["store"] } },
-        { "name": "undo", "description": "Take back the last change of the store (rows, values, logic, a name, a run; the answer says which): data, model and workbook are as before it. Can be called again for the change before; the last 20 are kept.",
+        { "name": "undo", "description": "Take back the last change of the store (rows, values, logic, a name, a run; the answer says which): data, model and workbook are as before it. Can be called again for the change before; the last 200 are kept (while they take at most 2 GB).",
           "inputSchema": { "type": "object", "properties": { "store": store }, "required": ["store"] } },
         { "name": "read_range", "description": "The cells of a range of a sheet of the store's workbook by address (e.g. sheet `Sales`, range `A1:E10`): value and formula of every cell that holds something. For cells outside the regions, or to see a region as it lies in the sheet. At most 500 cells.",
           "inputSchema": { "type": "object", "properties": { "store": store, "sheet": { "type": "string" }, "range": { "type": "string" } }, "required": ["store", "sheet", "range"] } },
@@ -149,13 +149,13 @@ fn items_of(r: &J) -> &[J] {
 /// and columns (type, formula, checks, rules, format), key, relations, measures, and how a
 /// query is made. Parquet files another program put there are taken in first.
 fn describe_data(cfg: &Config, dir: &Path, region: Option<&str>) -> Result<String, String> {
-    let shown = crate::api::call(cfg, "tables", &json!({ "store": dir.to_string_lossy() }))?;
+    // (The call takes in Parquet files another program put there.)
+    crate::api::call(cfg, "tables", &json!({ "store": cfg.shown(dir) }))?;
     let tables = store::tables(dir)?;
-    let mut out = format!("A database (a folder of data without a workbook): {}\n", dir.display());
+    let mut out = format!("A database (a folder of data without a workbook): {}\n", cfg.shown(dir));
     if tables.is_empty() {
         out.push_str("no tables yet: new_table makes one, or put Parquet files (with or without notes) into the folder\n");
     }
-    let _ = shown;
     for t in tables.iter().filter(|t| region.is_none_or(|r| t["name"] == r)) {
         let name = t["name"].as_str().unwrap_or("");
         let rows = store::read_region(dir, name).map(|f| f.height).unwrap_or(0);
@@ -305,6 +305,7 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
         "lookup_column" => through("lookup_column", args.clone()),
         "set_measure" => through("set_measure", args.clone()),
         "set_relation" => match (args["drop"].as_str(), args["key"].as_array()) {
+            (_, Some(_)) if args["drop"].is_string() || args["relation"].is_object() => Err("give one of `key`, `relation` and `drop` in a call".to_string()),
             (Some(_), _) => through("drop_relation", json!({ "store": args["store"], "region": args["region"], "name": args["drop"] })),
             (None, Some(_)) => through("set_key", json!({ "store": args["store"], "region": args["region"], "columns": args["key"] })),
             (None, None) => through("set_relation", args.clone()),
@@ -428,12 +429,12 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
         "read_region" => {
             let whole = store::read_region(&dir()?, text_arg(args, "region")?)?;
             let index = crate::engine::view::rows(&whole, &view_of(args))?;
-            let viewed = index.len() < whole.height || !args["sort"].is_null();
+            let viewed = !args["filter"].is_null() || !args["search"].is_null() || !args["sort"].is_null();
             let df = if viewed { crate::engine::view::taken(&whole, &index) } else { whole };
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
             let limit = args["limit"].as_u64().unwrap_or(100) as usize;
             let asked: Option<Vec<String>> = args["columns"].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
-            if crate::engine::long::is_long(&df) {
+            if crate::engine::long::holds_cells(&df) {
                 // Single cells: a row each, the ones asked for by name.
                 let mut rows = cells_json(&df)?;
                 if let Some(names) = &asked {
@@ -472,7 +473,7 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
         "write_region" => {
             let (dir, region) = (dir()?, text_arg(args, "region")?);
             let like = store::read_region(&dir, region)?;
-            if crate::engine::long::is_long(&like) {
+            if crate::engine::long::holds_cells(&like) {
                 // Single cells: rows of name and value, or one row with a field per cell.
                 let rows = args["rows"].as_array().ok_or("rows must be a list of objects")?;
                 let by_name = !rows.is_empty() && rows.iter().all(|r| r["name"].is_string() && r.get("value").is_some());
@@ -641,7 +642,8 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
                     left = format!("\n{open} of {} formula cells were not calculated and keep the value the file had (run says which and why).", r.formula_cells);
                 }
             }
-            std::fs::copy(&workbook, &path).map_err(|e| format!("cannot write {arg}: {e}"))?;
+            // (Read first: the path may be the workbook's own.)
+            std::fs::read(&workbook).and_then(|bytes| store::put(&path, bytes)).map_err(|e| format!("cannot write {arg}: {e}"))?;
             let mut out = format!("written: {arg}{}{}", if replaced { " (the file of that name was replaced)" } else { "" }, if ran { " (data or logic had changed: the store was run first)" } else { "" }) + &left;
             if let Some(base) = &cfg.files_url {
                 out.push_str(&format!("\ndownload: {base}/{}", crate::http::encode(arg)));
@@ -680,8 +682,9 @@ fn tool(cfg: &Config, name: &str, args: &J) -> Result<String, String> {
                 out.push_str(&format!("  {:6} {}[{}]  ={}  (port/calc.py:{}){}\n", i.how, i.region, i.name, i.logic.as_deref().unwrap_or(&i.formula), i.line, i.reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default()));
             }
             if cfg.workspace.is_some() {
-                let name = format!("{}.zip", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-                zip_folder(&dest, &dest.with_file_name(&name))?;
+                let top = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = format!("{top}.zip");
+                std::fs::write(dest.with_file_name(&name), crate::api::zipped(&dest, &format!("{top}/"))?).map_err(|e| format!("cannot write {name}: {e}"))?;
                 if let Some(base) = &cfg.files_url {
                     out.push_str(&format!("download: {base}/{}\n", crate::http::encode(&name)));
                 }
@@ -707,37 +710,22 @@ const GUIDE_LAYOUT: &str = include_str!("../../../skills/excel-port/reference/la
 const GUIDE_POLARS: &str = include_str!("../../../skills/excel-port/reference/excel-to-polars.md");
 const GUIDE_HOSTS: &str = include_str!("../../../skills/excel-port/reference/hosts.md");
 
-/// A folder as a zip file (its files under its name, `/` between parts).
-fn zip_folder(folder: &Path, target: &Path) -> Result<(), String> {
-    use std::io::Write;
-    let file = std::fs::File::create(target).map_err(|e| format!("cannot write {}: {e}", crate::engine::outbound(target)))?;
-    let mut zip = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let top = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut stack = vec![folder.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let rel = path.strip_prefix(folder).map_err(|e| e.to_string())?;
-            let name = std::iter::once(top.clone()).chain(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned())).collect::<Vec<_>>().join("/");
-            zip.start_file(name, options).map_err(|e| e.to_string())?;
-            zip.write_all(&std::fs::read(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        }
-    }
-    zip.finish().map_err(|e| e.to_string())?;
-    Ok(())
+/// The name of a store's data without its endings (`plan.xlsx.store` → `plan`), for the
+/// files made from it; with them (`plan.xlsx`) where a store beside it is named alike
+/// (`plan.csv.store`), so that one does not write over the other's.
+pub(crate) fn own_stem(dir: &Path) -> String {
+    let full = |p: &Path| p.file_name().map(|n| n.to_string_lossy().trim_end_matches(".store").to_string()).unwrap_or_default();
+    let bare = |name: &str| name.rsplit_once('.').map_or(name, |x| x.0).to_string();
+    let name = full(dir);
+    let alike = |p: &Path| p != dir && p.extension().is_some_and(|x| x == "store") && bare(&full(p)).eq_ignore_ascii_case(&bare(&name));
+    let taken = dir.parent().and_then(|p| std::fs::read_dir(p).ok()).is_some_and(|entries| entries.flatten().any(|e| alike(&e.path())));
+    if taken { name } else { bare(&name) }
 }
 
 /// Where the port of a store is written unless told otherwise: beside the store, named
 /// after its workbook (`plan.xlsx.store` → `plan-port`).
 pub(crate) fn port_folder(dir: &Path) -> PathBuf {
-    let stem = dir.file_name().map(|n| n.to_string_lossy().trim_end_matches(".store").to_string()).unwrap_or_default();
-    let stem = stem.rsplit_once('.').map_or(stem.as_str(), |x| x.0).to_string();
+    let stem = own_stem(dir);
     dir.with_file_name(format!("{stem}-port"))
 }
 
@@ -778,5 +766,19 @@ mod schema_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod stem_tests {
+    #[test]
+    fn stores_named_alike_do_not_share_the_names_of_their_files() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("xl-mcp-stem-{}", std::process::id()));
+        let (a, b) = (dir.join("plan.xlsx.store"), dir.join("Plan.csv.store"));
+        std::fs::create_dir_all(&a)?;
+        assert_eq!(super::own_stem(&a), "plan");
+        std::fs::create_dir_all(&b)?;
+        assert_eq!((super::own_stem(&a), super::own_stem(&b)), ("plan.xlsx".to_string(), "Plan.csv".to_string()));
+        std::fs::remove_dir_all(&dir)
     }
 }

@@ -18,6 +18,10 @@ impl std::error::Error for ParseError {}
 
 /// Parse a formula as stored in a file (no leading `=`).
 pub fn parse(text: &str) -> Result<Expr, ParseError> {
+    // (Excel takes 8 192 characters. A longer chain of operators makes a tree too deep to walk.)
+    if text.len() > MAX_LENGTH {
+        return Err(ParseError { pos: MAX_LENGTH, message: "formula is too long".to_string() });
+    }
     let mut p = Parser { s: text, pos: 0, depth: 0 };
     let e = p.expr(0, true)?;
     if p.pos < text.len() {
@@ -27,6 +31,7 @@ pub fn parse(text: &str) -> Result<Expr, ParseError> {
 }
 
 const MAX_DEPTH: usize = 200;
+const MAX_LENGTH: usize = 32_768;
 const MAX_COL: u32 = 16_384; // XFD
 const MAX_ROW: u64 = 1_048_576;
 
@@ -214,7 +219,7 @@ impl<'a> Parser<'a> {
     }
 
     fn postfix(&mut self, mut e: Expr) -> Result<Expr, ParseError> {
-        loop {
+        for _ in 0..MAX_DEPTH {
             match self.peek() {
                 Some('%') => {
                     self.pos += 1;
@@ -232,6 +237,7 @@ impl<'a> Parser<'a> {
                 _ => return Ok(e),
             }
         }
+        Err(self.err("formula is nested too deeply"))
     }
 
     fn error_at(&self, pos: usize) -> Option<&'static str> {

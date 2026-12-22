@@ -1,11 +1,42 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Rust's `{:?}` of a string, as the engine writes it in its messages (`<str as Debug>`)."""
+"""Text as Rust treats it: ASCII case, and `{:?}` of a string as the engine writes it in its messages."""
 
 from __future__ import annotations
 
 import bisect
+from collections.abc import Iterable
+from functools import lru_cache
 
-__all__ = ["debug_str"]
+__all__ = ["ascii_lower", "ascii_upper", "debug_str", "eq_ascii", "place_of"]
+
+_UPPER, _LOWER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+_TO_LOWER, _TO_UPPER = str.maketrans(_UPPER, _LOWER), str.maketrans(_LOWER, _UPPER)
+
+
+def ascii_lower(s: str) -> str:
+    """Rust's `to_ascii_lowercase`: only ASCII letters change."""
+    return s.lower() if s.isascii() else s.translate(_TO_LOWER)
+
+
+def ascii_upper(s: str) -> str:
+    """Rust's `to_ascii_uppercase`: only ASCII letters change."""
+    return s.upper() if s.isascii() else s.translate(_TO_UPPER)
+
+
+@lru_cache(64)
+def _places(names: tuple[str, ...]) -> dict[str, int]:
+    return {ascii_lower(n): i for i, n in reversed(list(enumerate(names)))}
+
+
+def place_of(names: Iterable[str], name: str) -> int | None:
+    """The place of the first of `names` that equals `name`, ASCII letters in either case."""
+    return _places(tuple(names)).get(ascii_lower(name))
+
+
+def eq_ascii(a: str, b: str) -> bool:
+    """Rust's `eq_ignore_ascii_case`."""
+    return a == b or (len(a) == len(b) and ascii_lower(a) == ascii_lower(b))
+
 
 #: The characters from U+0020 up that Rust's `{:?}` writes as `\\u{…}` (not printable, or
 #: extending a grapheme), as ranges in hex: taken from the Rust engine's own output for every

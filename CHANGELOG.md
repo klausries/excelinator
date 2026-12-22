@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+Security:
+- The Python shim of the engine (WebAssembly and the Polars of the environment) read a
+  Polars expression kept in a file's note with too much of Python within its reach: a
+  store made by someone else could run code when it was recalculated. Only the functions
+  and methods of a fixed list are read now, the same as in the Rust engine.
+- The server of the Python package (`xlcells.mcp --http`) went on reading a connection
+  after it had refused a request: what stood in the refused body was taken as the next
+  request. Refused connections are closed, broken bodies answered with 400.
+- The bridge (`skills/excel-bridge/xl.py`) serves only who has its key: the user's own
+  programs and the browser opened by them. Before, any account of the same machine could
+  read, change and delete the files of the folder.
+
+Fixed, after a review of the whole system:
+- Calculation: cases that gave a wrong value now give Excel's or are left to the workbook.
+- Bridge: a file that could not be written is said (it was reported as written); an upload
+  that breaks off replaces nothing; a path in a cell stays as it is; `save_version` lasts;
+  of several tabs the last one opened does the work.
+- App: numbers are read and shown the German way everywhere, filters quote what they
+  compare, replace works in stores without a workbook, changes that arrive while one
+  types go to the rows they were meant for.
+- `xlcells.openpyxl`: `load_workbook` reads a file object from its beginning; error
+  values, time zones, copied links and comments as openpyxl has them.
+- CI: the app's tests fail the job when they fail; xlframes and the bindings for C, Dart
+  and JavaScript are tested; a release needs a green run and the right tag.
+
 ## 0.1.0.dev2 (pre-alpha)
 
 - The folder tells other programs what it holds: `catalog.json` (every table with its

@@ -125,7 +125,7 @@ fn dispatch(name: &str, a: &In, out: &mut Out) -> Result<J, String> {
             let Object::Looker(l) = o else { return Err("not a looker".into()) };
             l.looks(rest)
         }),
-        "looks" => engine::Looker::new(a.bytes(0)?)?.looks(&In { args: a.args[1..].to_vec(), blobs: Vec::new() }),
+        "looks" => engine::Looker::new(a.bytes(0)?)?.looks(&In { args: a.args[1..].to_vec(), blobs: Default::default() }),
         // The server: its arguments; how it runs.
         "mcp_launch" => {
             let args: Vec<String> = a.arg(0).as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn xl_call(ptr: *mut u8, len: u32) -> u64 {
         Err(e) => json!({ "err": e }),
         Ok(m) => {
             let name = m.json["fn"].as_str().unwrap_or("").to_string();
-            let a = In { args: m.json["args"].as_array().cloned().unwrap_or_default(), blobs: m.blobs };
+            let a = In { args: m.json["args"].as_array().cloned().unwrap_or_default(), blobs: m.blobs.into() };
             match dispatch(&name, &a, &mut out) {
                 Ok(v) => json!({ "ok": v }),
                 Err(e) => json!({ "err": e }),

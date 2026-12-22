@@ -78,6 +78,8 @@ pub fn parse(xml: &str) -> Result<Node, String> {
     let mut stack = vec![Node { name: "#root".into(), ..Node::default() }];
     loop {
         match reader.read_event().map_err(|e| e.to_string())? {
+            // (Themes and formats nest a few levels; dropping the tree recurses.)
+            Event::Start(_) if stack.len() > 200 => return Err("XML nested too deeply".into()),
             Event::Start(e) => stack.push(node_of(&e)),
             Event::Empty(e) => {
                 let n = node_of(&e);
@@ -109,5 +111,15 @@ pub fn parse(xml: &str) -> Result<Node, String> {
     match (stack.pop(), stack.is_empty()) {
         (Some(root), true) => Ok(root),
         _ => Err("unclosed element".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn endless_nesting_is_an_error() {
+        let deep = |n: usize| super::parse(&format!("{}{}", "<a>".repeat(n), "</a>".repeat(n)));
+        assert!(deep(50).is_ok());
+        assert!(deep(100_000).is_err());
     }
 }

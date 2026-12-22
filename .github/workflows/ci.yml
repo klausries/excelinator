@@ -7,6 +7,8 @@
 #          the smallest and the largest Python it supports
 # app      the app's core against the real server, the page in Chrome, and that the page
 #          kept in the repository is the page of its sources
+# pure     xlframes (pure Python and Polars): its whole gate, tools/verify_pure.sh
+# bindings C, Dart and JavaScript: tools/test_bindings.sh
 # web      the module the page runs on without a server, built, and its tests; the page
 #          (tools/build_site.sh) for the bridge's tests on Windows
 # windows  the package, the server and the bridge (with the page built by web) on Windows
@@ -14,6 +16,11 @@ name: ci
 on:
   push:
   pull_request:
+
+# (With pipefail: a step whose tests fail before a pipe fails.)
+defaults:
+  run:
+    shell: bash
 
 jobs:
   rust:
@@ -51,6 +58,30 @@ jobs:
           uv pip install --python /tmp/check dist/*.whl pytest hypothesis openpyxl xlsxwriter python-calamine fastexcel xlrd xlwt lxml pillow pyarrow numpy
       - run: /tmp/check/bin/python -m pytest bindings/python/tests -q -p no:cacheprovider
       - run: /tmp/check/bin/python tools/smoke_release.py --mcp /tmp/check/bin/xlcells-mcp
+
+  pure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sh tools/verify_pure.sh
+
+  bindings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.2
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: sh tools/test_bindings.sh
 
   app:
     runs-on: ubuntu-latest

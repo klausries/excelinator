@@ -134,12 +134,21 @@ fn arrow_select_concat(parts: &[&dyn Array]) -> Result<ArrayRef, String> {
 }
 
 fn to(a: &ArrayRef, t: &DataType) -> Result<ArrayRef, String> {
-    arrow_cast::cast::cast(a, t).map_err(|e| e.to_string())
+    // (A value the type cannot hold is an error, not null without a word.)
+    let options = arrow_cast::cast::CastOptions { safe: false, ..Default::default() };
+    arrow_cast::cast::cast_with_options(a, t, &options).map_err(|e| e.to_string())
 }
 
-/// Physical values of a temporal array in another unit (truncated toward zero, as Polars casts).
-fn rescale(v: impl Iterator<Item = Option<i64>>, from: i64, to_per: i64) -> Vec<Option<i64>> {
-    v.map(|x| x.map(|x| if from >= to_per { x * (from / to_per) } else { x / (to_per / from) })).collect()
+/// Physical values of a temporal array in another unit, both in ticks per second; one the
+/// unit cannot hold becomes null. As Polars casts: a moment is rounded down, a span
+/// (`toward_zero`) loses what is too fine.
+fn rescale(v: impl Iterator<Item = Option<i64>>, from: i64, to: i64, toward_zero: bool) -> Vec<Option<i64>> {
+    let one = |x: i64| match (from >= to, toward_zero) {
+        (true, false) => Some(x.div_euclid(from / to)),
+        (true, true) => Some(x / (from / to)),
+        (false, _) => x.checked_mul(to / from),
+    };
+    v.map(|x| x.and_then(one)).collect()
 }
 
 fn per_second(u: &TimeUnit) -> i64 {
@@ -175,21 +184,21 @@ pub fn data_of(name: &str, a: &ArrayRef) -> Result<Data, String> {
                 TimeUnit::Microsecond => a.as_primitive::<TimestampMicrosecondType>().iter().collect(),
                 TimeUnit::Nanosecond => a.as_primitive::<TimestampNanosecondType>().iter().collect(),
             };
-            Data::Datetime(rescale(raw.into_iter(), per_second(u), 1000))
+            Data::Datetime(rescale(raw.into_iter(), per_second(u), 1000, false))
         }
         DataType::Time32(u) => {
             let raw: Vec<Option<i64>> = match u {
                 TimeUnit::Second => a.as_primitive::<Time32SecondType>().iter().map(|v| v.map(i64::from)).collect(),
                 _ => a.as_primitive::<Time32MillisecondType>().iter().map(|v| v.map(i64::from)).collect(),
             };
-            Data::Time(rescale(raw.into_iter(), per_second(u), 1_000_000_000))
+            Data::Time(rescale(raw.into_iter(), per_second(u), 1_000_000_000, false))
         }
         DataType::Time64(u) => {
             let raw: Vec<Option<i64>> = match u {
                 TimeUnit::Microsecond => a.as_primitive::<Time64MicrosecondType>().iter().collect(),
                 _ => a.as_primitive::<Time64NanosecondType>().iter().collect(),
             };
-            Data::Time(rescale(raw.into_iter(), per_second(u), 1_000_000_000))
+            Data::Time(rescale(raw.into_iter(), per_second(u), 1_000_000_000, false))
         }
         DataType::Duration(u) => {
             let raw: Vec<Option<i64>> = match u {
@@ -198,7 +207,7 @@ pub fn data_of(name: &str, a: &ArrayRef) -> Result<Data, String> {
                 TimeUnit::Microsecond => a.as_primitive::<DurationMicrosecondType>().iter().collect(),
                 TimeUnit::Nanosecond => a.as_primitive::<DurationNanosecondType>().iter().collect(),
             };
-            Data::Duration(rescale(raw.into_iter(), per_second(u), 1000))
+            Data::Duration(rescale(raw.into_iter(), per_second(u), 1000, true))
         }
         other => return Err(format!("column {name:?} has the type {other}, which a cell cannot hold")),
     })
@@ -303,6 +312,16 @@ mod tests {
         // SAFETY: `s` is a stream just made by frame_to_stream, read once.
         let back = unsafe { frame_from_stream(&mut s) }.unwrap();
         assert_eq!(back, f);
+    }
+
+    #[test]
+    fn times_in_other_units_are_as_polars_casts_them() {
+        let some = |v: &[i64]| v.iter().map(|x| Some(*x)).collect::<Vec<_>>();
+        // Microseconds to milliseconds, also before 1970; seconds to milliseconds.
+        assert_eq!(rescale(some(&[1500, -1, -1000, -1001]).into_iter(), 1_000_000, 1_000, false), some(&[1, -1, -1, -2]));
+        assert_eq!(rescale(some(&[1500, -1, -1000, -1001]).into_iter(), 1_000_000, 1_000, true), some(&[1, 0, -1, -1]));
+        assert_eq!(rescale(some(&[2, -3]).into_iter(), 1, 1_000, false), some(&[2000, -3000]));
+        assert_eq!(rescale([Some(i64::MAX), None].into_iter(), 1, 1_000, false), [None, None]);
     }
 
     #[test]

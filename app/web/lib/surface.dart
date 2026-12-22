@@ -85,7 +85,7 @@ class _SurfaceState extends State<Surface> {
       setState(() => menu = (x, y, lines));
       Future.microtask(() => (web.document.querySelector('.menu button:not([disabled])') as web.HTMLElement?)?.focus());
     };
-    // The keys of Excel (Strg/⌘ S, T, H, Strg+Umschalt+L, F9, Alt+F1: see `keysOf`); not
+    // The keys of Excel (Strg/⌘ S, T, H, Z, Y, Strg+Umschalt+L, F9, Alt+F1: see `keysOf`); not
     // while a field is typed into, but for saving.
     web.document.addEventListener('keydown', ((web.KeyboardEvent k) {
       final field = web.document.activeElement?.tagName == 'INPUT';
@@ -671,9 +671,12 @@ const _grounds = {Ground.plain: '', Ground.calc: 'calc', Ground.kept: 'kept', Gr
 /// The style of a cell's mark: its fill (or its bar), the colour and weight of its text.
 String? _marked(CellMark? m) {
   if (m == null) return null;
+  // (A rule may come with a file of someone else: nothing but a colour gets into the style.)
+  String? colour(String? c) => c != null && RegExp(r'^#(?:[0-9A-Fa-f]{3}){1,2}$').hasMatch(c) ? c : null;
+  final fill = colour(m.fill), color = colour(m.color);
   final out = [
-    if (m.bar != null) 'background-image:linear-gradient(to right,${m.fill ?? '#9ecae1'} ${(m.bar! * 100).round()}%,transparent ${(m.bar! * 100).round()}%)' else if (m.fill != null) 'background:${m.fill}',
-    if (m.color != null) 'color:${m.color}',
+    if (m.bar != null) 'background-image:linear-gradient(to right,${fill ?? '#9ecae1'} ${(m.bar! * 100).round()}%,transparent ${(m.bar! * 100).round()}%)' else if (fill != null) 'background:$fill',
+    if (color != null) 'color:$color',
     if (m.bold) 'font-weight:600',
     if (m.align != null) 'text-align:${m.align}',
   ];
@@ -748,7 +751,7 @@ class _GridState extends State<Grid> {
       _edit(nav.at);
     } else if (k.key == 'Delete' || k.key == 'Backspace') {
       k.preventDefault();
-      cell!.edit!('');
+      nav.anchor != null && nav.anchor != nav.at && g.clear != null ? g.clear!() : cell!.edit!('');
     } else if (k.key.length == 1 && !k.ctrlKey && !k.metaKey && !k.altKey) {
       // Typing begins the cell anew, as in Excel.
       k.preventDefault();
@@ -970,7 +973,7 @@ class _GridState extends State<Grid> {
         if (g.copied != null)
           'copy': (e) {
             if (editing != null || (e.target as web.Element).tagName == 'INPUT') return;
-            (e as web.ClipboardEvent).clipboardData?.setData('text/plain', g.copied!());
+            if (g.copied!() case final text?) (e as web.ClipboardEvent).clipboardData?.setData('text/plain', text);
             e.preventDefault();
           },
         if (g.paste != null)

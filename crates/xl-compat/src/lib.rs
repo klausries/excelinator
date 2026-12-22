@@ -10,7 +10,7 @@
 //! The same calls are exposed to Python, JavaScript/TypeScript and Dart by the
 //! bindings; this crate is the single implementation behind all of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use xl_cells::{Column, Row, Sheet, Style};
 pub use xl_cells as cells;
 pub use xl_cells::{Error, Kind, Result, Value};
@@ -138,7 +138,12 @@ pub fn time_serial(hour: u32, minute: u32, second: u32, microsecond: u32) -> f64
 #[derive(Debug, Clone, Default)]
 pub struct Workbook {
     wb: xl_cells::Workbook,
+    /// The merged ranges of each sheet once more, to find a repeated one without a search.
+    merged: HashMap<usize, HashSet<Range>>,
 }
+
+/// First row, first column, last row, last column.
+type Range = (u32, u32, u32, u32);
 
 impl Workbook {
     pub fn new() -> Self {
@@ -185,7 +190,11 @@ impl Workbook {
         if let Some(s) = self.wb.sheets.get_mut(sheet) {
             let m = (r1.min(r2), c1.min(c2), r1.max(r2), c1.max(c2));
             // Merging the same range again is harmless and happens in existing scripts.
-            if !s.merges.contains(&m) {
+            let known = self.merged.entry(sheet).or_default();
+            if known.len() != s.merges.len() {
+                *known = s.merges.iter().copied().collect(); // changed through `cells_mut`
+            }
+            if known.insert(m) {
                 s.merges.push(m);
             }
         }
@@ -210,6 +219,10 @@ impl Workbook {
     /// Set the attributes of the columns `c.first..=c.last`, replacing what they had.
     pub fn set_columns(&mut self, sheet: usize, c: Column) {
         if let Some(s) = self.wb.sheets.get_mut(sheet) {
+            if s.columns.last().is_none_or(|w| w.last < c.first) {
+                s.columns.push(c);
+                return;
+            }
             // Ranges reaching into the new one keep their parts outside it.
             let mut out = Vec::with_capacity(s.columns.len() + 2);
             for old in s.columns.drain(..) {
@@ -296,6 +309,17 @@ impl Workbook {
         }
     }
 
+    /// Whether a sheet is shown: 0 visible, 1 hidden, 2 very hidden.
+    pub fn set_sheet_state(&mut self, sheet: usize, state: u8) {
+        if let Some(s) = self.wb.sheets.get_mut(sheet) {
+            s.visibility = match state {
+                0 => xl_cells::Visibility::Visible,
+                1 => xl_cells::Visibility::Hidden,
+                _ => xl_cells::Visibility::VeryHidden,
+            };
+        }
+    }
+
     /// The cell table itself, for what has no method here (defined names,
     /// hyperlinks, auto filters, data validations).
     pub fn cells_mut(&mut self) -> &mut xl_cells::Workbook {
@@ -320,9 +344,14 @@ impl Workbook {
     /// Set the attributes of a row, replacing what it had.
     pub fn set_row(&mut self, sheet: usize, r: Row) {
         if let Some(s) = self.wb.sheets.get_mut(sheet) {
-            s.rows.retain(|x| x.row != r.row);
-            s.rows.push(r);
-            s.rows.sort_by_key(|r| r.row);
+            match s.rows.binary_search_by_key(&r.row, |x| x.row) {
+                Ok(i) => {
+                    if let Some(x) = s.rows.get_mut(i) {
+                        *x = r;
+                    }
+                }
+                Err(i) => s.rows.insert(i, r),
+            }
         }
     }
 
@@ -455,6 +484,8 @@ pub struct Table {
     pub iso: Vec<(u32, u8)>,
     /// Per sheet: 0 worksheet, 1 chart sheet, 2 other.
     pub sheet_kind: Vec<u8>,
+    /// Per sheet: 0 visible, 1 hidden, 2 very hidden.
+    pub sheet_state: Vec<u8>,
     /// Every style in the `key=value` form of [`xl_cells::Style::to_spec`].
     pub style_spec: Vec<String>,
     /// (name, format as a style spec, builtin id or -1, hidden, custom builtin, outline level or -1) of the named styles.
@@ -535,6 +566,11 @@ pub fn read_table(bytes: Vec<u8>) -> Result<Table> {
             xl_cells::SheetKind::Worksheet => 0,
             xl_cells::SheetKind::Chartsheet => 1,
             xl_cells::SheetKind::Other => 2,
+        }).collect(),
+        sheet_state: wb.sheets.iter().map(|s| match s.visibility {
+            xl_cells::Visibility::Visible => 0,
+            xl_cells::Visibility::Hidden => 1,
+            xl_cells::Visibility::VeryHidden => 2,
         }).collect(),
         style_spec: wb.styles.iter().map(Style::to_spec).collect(),
         named_styles: wb

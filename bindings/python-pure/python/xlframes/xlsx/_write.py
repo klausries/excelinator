@@ -24,7 +24,7 @@ from ._book import Book, WorkbookPart, read_book
 from ._cells import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT, CellColumns, parse_a1
 from ._package import Package, Relationship, Relationships, TargetMode, normalize_key, rels_part_for, resolve_target
 from ._styles import read_styles
-from ._xml import Attrs, decode, escape_attr_plain, read_part, rust_trim
+from ._xml import Attrs, XmlError, decode, escape_attr_plain, read_part, rust_trim, tag_end
 
 __all__ = ["SaveError", "SharedStrings", "cell_xml", "new_workbook", "update_bytes"]
 
@@ -143,22 +143,12 @@ class Spans:
     prefixed: bool = False
 
 
-def _tag_end(xml: str, i: int) -> int:
+def _end_of(xml: str, i: int) -> int:
     """The index after the `>` closing the tag that starts at `i`, quotes respected."""
-    n = len(xml)
-    j = i + 1
-    quote = ""
-    while j < n:
-        ch = xml[j]
-        if quote:
-            if ch == quote:
-                quote = ""
-        elif ch in "\"'":
-            quote = ch
-        elif ch == ">":
-            return j + 1
-        j += 1
-    raise SaveError("unclosed tag")
+    try:
+        return tag_end(xml, i)
+    except XmlError as e:
+        raise SaveError(str(e)) from None
 
 
 def _skip_special(xml: str, i: int) -> int:
@@ -169,7 +159,7 @@ def _skip_special(xml: str, i: int) -> int:
             if end < 0:
                 raise SaveError("unclosed " + opener)
             return end + len(closer)
-    return _tag_end(xml, i)  # <!DOCTYPE …>
+    return _end_of(xml, i)  # <!DOCTYPE …>
 
 
 def _local(tag: str) -> str:
@@ -177,18 +167,28 @@ def _local(tag: str) -> str:
     return name.rsplit(":", 1)[-1]
 
 
+def _close_of(xml: str, tag: str, end: int) -> int:
+    """The index after the end tag of the element whose start tag ends at `end`; -1 if that needs counting."""
+    name = tag[1:-1].split(None, 1)[0]
+    close = xml.find(f"</{name}>", end)
+    # An element inside may have the same name (or one that starts like it).
+    return -1 if close < 0 or xml.find(f"<{name}", end, close) >= 0 else close + len(name) + 3
+
+
 def spans(xml: str, *, prefixed: bool = False) -> Spans | None:
     """The root's children; None if the root has a namespace prefix and `prefixed` does not allow it."""
     out = Spans(0, [])
     depth = 0
     current: tuple[str, int] | None = None
+    # Without comments and the like, `</name` is always an end tag.
+    plain = "<!" not in xml and xml.find("<?", 1) < 0
     i = xml.find("<")
     while 0 <= i < len(xml):
         nxt = xml[i + 1 : i + 2]
         if nxt in ("!", "?"):
             i = xml.find("<", _skip_special(xml, i))
             continue
-        end = _tag_end(xml, i)
+        end = _end_of(xml, i)
         tag = xml[i:end]
         if nxt == "/":
             depth -= 1
@@ -209,7 +209,12 @@ def spans(xml: str, *, prefixed: bool = False) -> Spans | None:
                     out.prefixed = True
                 out.root_open_end = end
             elif depth == 2:
-                current = (_local(tag), i)
+                close = _close_of(xml, tag, end) if plain else -1
+                if close >= 0:
+                    out.children.append((_local(tag), i, close))
+                    depth, end = 1, close
+                else:
+                    current = (_local(tag), i)
         i = xml.find("<", end)
     return out
 

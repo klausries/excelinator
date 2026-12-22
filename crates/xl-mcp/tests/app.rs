@@ -194,7 +194,7 @@ fn an_excel_tool_is_moved_into_data_worked_on_and_given_back() {
     let sheets = app.call("sheets", json!({ "store": s }));
     assert_eq!(sheets["sheets"][0]["regions"][0], json!({ "name": "Orders", "kind": "table", "ref": "A2:D6" }));
     let part = app.call("cells", json!({ "store": s, "sheet": "Report", "top": 5, "rows": 2 }));
-    assert_eq!(part["cells"], json!([[5, 0, "d", null, 0], [5, 1, "4", null, 0], [5, 2, "5", null, 0], [5, 3, "40", "=B6*C6*'Rates'!$B$1*2", 0], [6, 0, "Total", null, 0], [6, 3, "100", "=SUM(D3:D6)", 0]]));
+    assert_eq!(part["cells"], json!([[5, 0, "d", null, 0, null], [5, 1, "4", null, 0, 4.0], [5, 2, "5", null, 0, 5.0], [5, 3, "40", "=B6*C6*'Rates'!$B$1*2", 0, 40.0], [6, 0, "Total", null, 0, null], [6, 3, "100", "=SUM(D3:D6)", 0, 100.0]]));
     app.call("set_cells", json!({ "store": s, "sheet": "Report", "cells": [{ "cell": "B3", "value": 1 }, { "cell": "D4", "value": "=B4*100" }] }));
     assert_eq!(app.column(s, "Orders", "amount"), vec![json!(4), json!(200), json!(12), json!(40)]);
     // The row with a formula of its own is an exception of its column.

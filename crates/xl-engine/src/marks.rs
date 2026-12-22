@@ -82,10 +82,10 @@ fn between(colors: &[&str], t: f64) -> Option<String> {
     Some(format!("#{:02x}{:02x}{:02x}", mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2)))
 }
 
-fn truth(data: &Data, k: usize) -> bool {
+fn truths(data: &Data) -> Vec<bool> {
     match data {
-        Data::Bool(v) => v.get(k).copied().flatten().unwrap_or(false),
-        other => other.numbers().get(k).copied().flatten().is_some_and(|x| x != 0.0),
+        Data::Bool(v) => v.iter().map(|x| x.unwrap_or(false)).collect(),
+        other => other.numbers().iter().map(|x| x.is_some_and(|x| x != 0.0)).collect(),
     }
 }
 
@@ -108,8 +108,8 @@ pub fn marks(frame: &Frame, note: &J, page: &[usize], when: &dyn Fn(&str) -> Res
     }
     for rule in note["row_rules"].as_array().into_iter().flatten() {
         let Some(formula) = rule["when"].as_str() else { continue };
-        let held = when(formula)?;
-        for &k in page.iter().filter(|&&k| truth(&held, k)) {
+        let held = truths(&when(formula)?);
+        for &k in page.iter().filter(|&&k| held.get(k) == Some(&true)) {
             for n in &names {
                 paint(cell(&mut out, k, n), rule);
             }
@@ -145,8 +145,8 @@ pub fn marks(frame: &Frame, note: &J, page: &[usize], when: &dyn Fn(&str) -> Res
                 }
                 Some("when") => {
                     let Some(formula) = rule["when"].as_str() else { continue };
-                    let held = when(formula)?;
-                    for &k in page.iter().filter(|&&k| truth(&held, k)) {
+                    let held = truths(&when(formula)?);
+                    for &k in page.iter().filter(|&&k| held.get(k) == Some(&true)) {
                         paint(cell(&mut out, k, name), rule);
                     }
                 }

@@ -12,6 +12,7 @@ extension _File on App {
       if (!rowCounts.containsKey(key)) rowCounts[key] = ((await _api('rows', {'store': place.store, 'region': t['name'], 'offset': 0, 'limit': 0}))['all'] as num).toInt();
     }
     filePage = true;
+    _changed();
   });
 
   String _rowsKey(Json t) => '${place.store}|${info?['version']}|${t['name']}';
@@ -90,7 +91,7 @@ extension _File on App {
               const Words(''),
           ]),
       ]),
-      if (folder.isNotEmpty) Act(W.showFolder, id: 'show.folder', () => host.deliver({'file': folder}), tip: 'Der Ordner mit den Dateien der Tabellen'),
+      if (folder.isNotEmpty && backend.local) Act(W.showFolder, id: 'show.folder', () => host.deliver({'file': folder}), tip: 'Der Ordner mit den Dateien der Tabellen'),
     ];
   }
 

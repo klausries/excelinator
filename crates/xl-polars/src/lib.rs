@@ -177,9 +177,17 @@ impl xl_engine::store::Backend for Polars {
                 None => types::plain_series(&c.name, &c.data).map_err(|e| e.to_string())?,
                 Some((_, text)) => {
                     let dtype = types::type_of(text)?;
-                    let kept = old.as_ref().and_then(|df| df.column(&c.name).ok()).map(|o| o.as_materialized_series()).filter(|o| types::type_text(o.dtype()) == *text && o.len() == frame.height);
-                    match kept.filter(|o| types::data_of(o).is_ok_and(|d| d == c.data)) {
-                        Some(o) => o.clone(),
+                    let kept = old.as_ref().and_then(|df| df.column(&c.name).ok()).map(|o| o.as_materialized_series()).filter(|o| types::type_text(o.dtype()) == *text);
+                    match kept.and_then(|o| types::data_of(o).ok().map(|d| (o, d))) {
+                        Some((o, d)) if d == c.data => o.clone(),
+                        // Rows that did not change keep what they have beyond what a cell holds.
+                        Some((o, d)) => {
+                            let made = types::series_of(&c.name, &c.data, &dtype)?;
+                            let rows = types::kept_rows(&d, &c.data);
+                            let mask: BooleanChunked = rows.iter().map(|r| Some(r.is_some())).collect();
+                            let from: IdxCa = rows.iter().map(|r| r.map(|r| r as IdxSize)).collect();
+                            o.take(&from).and_then(|was| was.zip_with(&mask, &made)).map_err(|e| e.to_string())?.with_name(c.name.as_str().into())
+                        }
                         None => types::series_of(&c.name, &c.data, &dtype)?,
                     }
                 }
@@ -217,6 +225,10 @@ impl xl_engine::store::Backend for Polars {
             .filter(|&k| data.text(k).is_some())
             .filter(|&k| {
                 let one = data.take(&[k]);
+                // (Polars' cast to a whole number cuts a fraction off.)
+                if to.is_integer() && matches!(&one, xl_engine::data::Data::Float64(v) if v.iter().flatten().any(|x| x.fract() != 0.0)) {
+                    return true;
+                }
                 let fits = !nested(&to) && types::series_of("v", &one, &types::type_of(one.type_name()).unwrap_or(DataType::String)).ok().and_then(|s| s.strict_cast(&to).ok()).is_some_and(|s| s.null_count() == 0);
                 !fits && types::series_of("v", &one, &to).is_err()
             })

@@ -5,6 +5,7 @@
 #
 #   tools/measure.sh            all
 #   tools/measure.sh notes      only one: notes, shape, golden, big, editor, pure
+#   ACCEPT=1                    keep the new figures although a gate failed
 #   NO_CORPUS=1                 measure without the corpus (only tests/m365); otherwise a
 #                               missing corpus is an error, not a silent skip
 #
@@ -35,11 +36,20 @@ machine=$(sysctl -n hw.model 2>/dev/null || uname -m)
 status=0
 
 compare() {
-  # compare NEW OLD: shows what changed, keeps NEW.
+  # compare NEW OLD: shows what changed and keeps NEW, unless a gate failed.
   if [ -f "$2" ]; then
     diff -u "$2" "$1" | grep '^[+-][^+-]' | grep -v '^[+-]#' | head -40
   fi
-  mv "$1" "$2"
+  if [ "$status" != 0 ] && [ -z "$ACCEPT" ]; then
+    echo "$2 is left as it was; the new figures are in $1 (ACCEPT=1 keeps them)" >&2
+  else
+    mv "$1" "$2"
+  fi
+}
+
+same_scope() {
+  # Whether two files were measured on the same workbooks (their first lines say on which).
+  [ -f "$2" ] && [ "$(head -1 "$1")" = "$(head -1 "$2")" ]
 }
 
 if [ "$what" = all ] || [ "$what" = notes ]; then
@@ -47,13 +57,25 @@ if [ "$what" = all ] || [ "$what" = notes ]; then
   TSV=out/measure/notes.tsv ./target/quick/examples/notes_check $corpus tests/m365 1 2>out/measure/notes.why >out/measure/notes.txt
   cat out/measure/notes.txt | head -12
   different=$(awk -F'\t' '$1=="different"{print $2}' out/measure/notes.tsv)
-  [ "$different" = 0 ] || { echo "T2: $different cells DIFFERENT" >&2; status=1; }
+  [ "$different" = 0 ] || { echo "T2: ${different:-no figure of} cells DIFFERENT" >&2; status=1; }
+  if same_scope out/measure/notes.tsv measure/notes_check.tsv; then
+    awk -F'\t' 'NR==FNR {was[$1]=$2; next} {now[$1]=$2}
+      END {
+        if (now["workbooks"] < was["workbooks"]) {print "T2: " now["workbooks"] " workbooks, before " was["workbooks"]; bad=1}
+        if (now["done"] * was["cells"] < was["done"] * now["cells"]) {print "T3: the share calculated from the notes is lower than before"; bad=1}
+        exit bad
+      }' measure/notes_check.tsv out/measure/notes.tsv >&2 || status=1
+  fi
   compare out/measure/notes.tsv measure/notes_check.tsv
 fi
 if [ "$what" = all ] || [ "$what" = shape ]; then
   cargo build --profile quick -p xl-polars --example shape_check || exit 1
   TSV=out/measure/shape.tsv ./target/quick/examples/shape_check $corpus tests/m365 1 >out/measure/shape.txt 2>&1
   grep -v '^done' out/measure/shape.tsv
+  if same_scope out/measure/shape.tsv measure/shape_check.tsv; then
+    awk -F'\t' 'NR==FNR {if ($2 ~ /NOT|OTHER/) was+=$1; next} $2 ~ /NOT|OTHER/ {now+=$1}
+      END {if (now > was) {print "T6: " now " lines NOT or OTHER, before " was + 0; exit 1}}' measure/shape_check.tsv out/measure/shape.tsv >&2 || status=1
+  fi
   compare out/measure/shape.tsv measure/shape_check.tsv
 fi
 if [ "$what" = all ] || [ "$what" = golden ]; then
@@ -69,6 +91,8 @@ if [ "$what" = all ] || [ "$what" = big ]; then
   # Fixed limits since stage 20 (on the machine the figures are kept for): a run of
   # 500 000 rows at most 50 s, of 100 000 at most 9 s; the server at most 5 GB.
   awk -F'\t' '($1=="500000" && $2=="run_s" && $3>50) || ($1=="100000" && $2=="run_s" && $3>9) || ($1=="500000" && $2=="server_peak_mb" && $3>5000) {print "T4: " $1 " rows " $2 " " $3 " over its limit"; bad=1} END {exit bad}' out/measure/big.tsv >&2 || status=1
+  [ -f "measure/big_time-$machine.tsv" ] && { awk -F'\t' 'NR==FNR {was[$1 FS $2]=$3; next}
+      $2 ~ /_s$/ && was[$1 FS $2] >= 1 && $3 > 1.1 * was[$1 FS $2] {print "T4: " $1 " rows " $2 " " $3 ", before " was[$1 FS $2]; bad=1} END {exit bad}' "measure/big_time-$machine.tsv" out/measure/big.tsv >&2 || status=1; }
   compare out/measure/big.tsv "measure/big_time-$machine.tsv"
 fi
 if [ "$what" = all ] || [ "$what" = editor ]; then
@@ -83,17 +107,20 @@ if [ "$what" = all ] || [ "$what" = pure ]; then
   for check in cells read looks calc regions notes program store; do
     limit=100000
     [ "$check" = store ] && limit=100  # a store per workbook on both sides: the first hundred
-    line=$(uv run python "bindings/python-pure/tests_rust/${check}_vs_rust.py" $limit 'src-*/**/*.xlsx' 2>&1 | grep -E '^[0-9]+ files' | tail -1)
+    log=out/measure/pure-$check.txt
+    uv run python "bindings/python-pure/tests_rust/${check}_vs_rust.py" $limit 'src-*/**/*.xlsx' >"$log" 2>&1 || { echo "X1: $check ended with an error or a difference ($log)" >&2; status=1; }
+    line=$(grep -E '^[1-9][0-9]* files' "$log" | tail -1)
+    [ -n "$line" ] || { echo "X1: $check compared nothing ($log)" >&2; status=1; }
     # (the seconds at the end of a line are left out: they are not what is compared)
     printf '%s\t%s\n' "$check" "$(echo "$line" | sed -E 's/[;,]? [0-9.]+ s$//')" >>out/measure/pure.tsv
   done
   cat out/measure/pure.tsv
-  if grep -Eq "[1-9][0-9]* differ|BAD [1-9]|'differs'|[1-9][0-9]* failed" out/measure/pure.tsv; then
+  if grep -Eq "[1-9][0-9]* differ|BAD [1-9]|'differs'|python fails|[1-9][0-9]* failed" out/measure/pure.tsv; then
     echo "X1: xlframes differs from the Rust engine (out/measure/pure.tsv)" >&2
     status=1
   fi
   compare out/measure/pure.tsv measure/pure.tsv
-  uv run python bindings/python-pure/tests_rust/speed_vs_rust.py 20 'src-*/**/*.xlsx' --tsv out/measure/pure_speed.tsv
+  uv run python bindings/python-pure/tests_rust/speed_vs_rust.py 20 'src-*/**/*.xlsx' --tsv out/measure/pure_speed.tsv || { echo "X1: the times could not be taken" >&2; status=1; }
   compare out/measure/pure_speed.tsv "measure/pure_speed-$machine.tsv"
 fi
 exit $status

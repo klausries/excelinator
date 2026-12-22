@@ -141,7 +141,7 @@ fn every_method_named_is_read() {
     };
     for m in xl_polars::expr::METHODS {
         let text = with(m);
-        parse(&text).unwrap_or_else(|why| panic!("{text}: {why}"));
+        let _ = parse(&text).unwrap_or_else(|why| panic!("{text}: {why}"));
     }
     assert!(xl_polars::expr::METHODS.len() > 200, "{} methods", xl_polars::expr::METHODS.len());
 }
@@ -209,4 +209,11 @@ fn a_column_is_a_polars_expression_beside_columns_that_are_excel_formulas() {
     assert!(b.read_parquet(&dir.join("Sales.parquet")).unwrap().column("bad").is_none());
     let why = tables::set_formula(&b, &dir, "Sales", "bad", Some("pl.col('qty').unique()")).unwrap_err();
     assert!(why.contains("unique"), "{why}");
+}
+
+#[test]
+fn an_expression_nested_without_end_is_refused() {
+    for text in [format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000)), format!("{}1", "-".repeat(100_000)), format!("pl.col(\"a\"){}", " + 1".repeat(50_000))] {
+        assert!(parse(&text).is_err());
+    }
 }

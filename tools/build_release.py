@@ -183,7 +183,7 @@ def build_skills():
             for f in sorted(folder.rglob("*")):
                 if f.name == "xl.py":
                     z.writestr(str(Path(folder.name) / f.relative_to(folder)), re.sub(r'(?m)^VERSION = "[^"]*"', 'VERSION = "{0}"'.format(version()), f.read_text(), count=1))
-                elif f.is_file() and "__pycache__" not in f.parts:
+                elif f.is_file() and "__pycache__" not in f.parts and f.name != ".DS_Store":
                     z.write(f, Path(folder.name) / f.relative_to(folder))
         say("  ", target.name)
 

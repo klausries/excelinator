@@ -436,16 +436,36 @@ pub(crate) fn set_attr(tag: &str, name: &str, value: &str) -> Option<String> {
         if let Some(start) = tag.find(&key) {
             let from = start + key.len();
             let len = tag[from..].find(quote)?;
+            let value = if quote == '\'' { value.replace('\'', "&apos;") } else { value.to_string() };
             return Some(format!("{}{}{}", &tag[..from], value, &tag[from + len..]));
         }
     }
     None
 }
 
+/// A `<sheet>` element that says whether the sheet is shown.
+fn with_state(tag: &str, v: Visibility) -> String {
+    let wanted = crate::write::state_attr(v);
+    let mut out = tag.to_string();
+    if !wanted.is_empty() && out.contains(wanted) {
+        return out;
+    }
+    for quote in ['"', '\''] {
+        if let Some(start) = out.find(&format!(" state={quote}")) {
+            if let Some(len) = out[start + 8..].find(quote) {
+                out.replace_range(start..start + 8 + len + 1, "");
+            }
+        }
+    }
+    let at = out.find(|c: char| c.is_whitespace()).unwrap_or(out.len());
+    out.insert_str(at, wanted);
+    out
+}
+
 /// The workbook part with its sheet list replaced, names local to sheets renumbered,
 /// and the active tab reset if sheets went away. `order[j]` is the original position
 /// of the sheet now at `j` (`None` for a new sheet, then `added[j]` is its element).
-fn splice_workbook(xml: &str, wb: &Workbook, order: &[Option<usize>], added: &[Option<String>], old_count: usize, names: Option<&[DefinedName]>) -> Result<Option<String>> {
+fn splice_workbook(xml: &str, wb: &Workbook, order: &[Option<usize>], added: &[Option<String>], old_count: usize, names: Option<(&[DefinedName], &[DefinedName])>) -> Result<Option<String>> {
     let Some(sp) = spans(xml)? else { return Ok(None) };
     let Some(sheets) = sp.children.iter().find(|c| c.0 == "sheets") else { return Ok(None) };
     let segment = &xml[sheets.1..sheets.2];
@@ -459,7 +479,7 @@ fn splice_workbook(xml: &str, wb: &Workbook, order: &[Option<usize>], added: &[O
             Some(o) => {
                 let c = &inner.children[o];
                 let Some(tag) = set_attr(&segment[c.1..c.2], "name", &crate::xml::escape_attr(&sheet.name)) else { return Ok(None) };
-                list.push_str(&tag);
+                list.push_str(&with_state(&tag, sheet.visibility));
             }
             None => list.push_str(added[j].as_deref().unwrap_or("")),
         }
@@ -508,8 +528,15 @@ fn splice_workbook(xml: &str, wb: &Workbook, order: &[Option<usize>], added: &[O
             _ => {}
         }
     }
-    if let Some(names) = names {
-        let xml = if names.is_empty() { String::new() } else { format!("<definedNames>{}</definedNames>", names.iter().map(crate::write::defined_name_xml).collect::<String>()) };
+    if let Some((old, names)) = names {
+        // A name that is as it was keeps its element, with what is not read here (a comment, a shortcut).
+        let seg = sp.children.iter().find(|c| c.0 == "definedNames").map_or("", |c| &xml[c.1..c.2]);
+        let kept = if seg.is_empty() { None } else { spans(seg)? }.filter(|inner| inner.children.len() == old.len());
+        let element = |n: &DefinedName| {
+            let at = old.iter().position(|o| o == n).and_then(|k| kept.as_ref()?.children.get(k));
+            at.map_or_else(|| crate::write::defined_name_xml(n), |c| seg[c.1..c.2].to_string())
+        };
+        let xml = if names.is_empty() { String::new() } else { format!("<definedNames>{}</definedNames>", names.iter().map(element).collect::<String>()) };
         replace.push(("definedNames", xml));
     }
     let replace: Vec<(&str, &str)> = replace.iter().map(|(n, x)| (*n, x.as_str())).collect();
@@ -536,9 +563,13 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
             _ => order.push(o),
         }
     }
-    let structure_same = order.len() == old.sheets.len() && order.iter().enumerate().all(|(j, o)| *o == Some(j)) && old.sheets.iter().zip(&wb.sheets).all(|(a, b)| a.name == b.name);
+    let structure_same = order.len() == old.sheets.len() && order.iter().enumerate().all(|(j, o)| *o == Some(j)) && old.sheets.iter().zip(&wb.sheets).all(|(a, b)| a.name == b.name && a.visibility == b.visibility);
     if !structure_same {
         crate::write::check_sheets(wb)?;
+        let none_shown = |w: &Workbook| w.sheets.iter().all(|s| s.visibility != Visibility::Visible);
+        if none_shown(wb) && !none_shown(&old) {
+            return Err(Error::Invalid("at least one sheet must be visible".into()));
+        }
     }
     let new_order = by_sheet(wb);
 
@@ -577,6 +608,8 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
     let mut changed = !structure_same;
     let mut content_types = None;
     let mut added: Vec<Option<String>> = vec![None; wb.sheets.len()];
+    // Whether a formula was written without its value: Excel is told to calculate then.
+    let mut needs_calc = false;
     for (j, sheet) in wb.sheets.iter().enumerate() {
         if sheet.kind != SheetKind::Worksheet {
             continue;
@@ -584,7 +617,6 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
         let Some(o) = order[j] else {
             // A new sheet: its own part, relationship, content type and list entry.
             check_cells(wb, &new_order[j])?;
-            let mut needs_calc = false;
             let body = sheet_body(wb, sheet, &new_order[j], Strings::Inline, &mut needs_calc)?;
             let dir = wb_part.rsplit_once('/').map(|d| format!("{}/", d.0)).unwrap_or_default();
             let Some(n) = (1..100_000).find(|n| !pkg.contains(&format!("{dir}worksheets/sheet{n}.xml"))) else { return Ok(None) };
@@ -627,7 +659,7 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
         };
         let before = &old.sheets[o];
         let cells_same = before.rows == sheet.rows && same_cells(&old.cells, &old_order[o], &wb.cells, &new_order[j]);
-        let rest_same = before.merges == sheet.merges && before.columns == sheet.columns && before.auto_filter == sheet.auto_filter && before.validations == sheet.validations && before.hyperlinks == sheet.hyperlinks && before.cond_formats == sheet.cond_formats && before.comments == sheet.comments && before.drawings == sheet.drawings && same_extra(&before.extra, &sheet.extra);
+        let rest_same = before.merges == sheet.merges && before.freeze == sheet.freeze && before.columns == sheet.columns && before.auto_filter == sheet.auto_filter && before.validations == sheet.validations && before.hyperlinks == sheet.hyperlinks && before.cond_formats == sheet.cond_formats && before.comments == sheet.comments && before.drawings == sheet.drawings && same_extra(&before.extra, &sheet.extra);
         if cells_same && rest_same && before.tables == sheet.tables {
             continue;
         }
@@ -636,8 +668,8 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
         }
         let Some(part) = part_of(&rels, o) else { return Ok(None) };
         check_cells(wb, &new_order[j])?;
-        let mut needs_calc = false;
-        let body = sheet_body(wb, sheet, &new_order[j], Strings::Inline, &mut needs_calc)?;
+        let mut whole_needs_calc = false;
+        let body = sheet_body(wb, sheet, &new_order[j], Strings::Inline, &mut whole_needs_calc)?;
         let sheet_xml = xl_opc::decode_xml(&pkg.read(&part)?)?;
         let mut replace: Vec<(&str, String)> = Vec::new();
         if !cells_same {
@@ -648,6 +680,7 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
                     data = patch_cells(&sheet_xml[c.1..c.2], &old.cells, &old_order[o], wb, &new_order[j], &mut needs_calc)?;
                 }
             }
+            needs_calc |= data.is_none() && whole_needs_calc;
             replace.push(("sheetData", data.unwrap_or(body.data)));
         }
         if before.columns != sheet.columns {
@@ -660,6 +693,9 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
         if before.auto_filter != sheet.auto_filter && !has_extra(sheet, "autoFilter") {
             replace.push(("autoFilter", crate::write::auto_filter_xml(sheet)));
         }
+        if before.freeze != sheet.freeze && !has_extra(before, "sheetViews") && !has_extra(sheet, "sheetViews") {
+            replace.push(("sheetViews", crate::write::freeze_views_xml(sheet.freeze).unwrap_or_default()));
+        }
         // Elements kept as XML: the ones that changed, came or went.
         let mut names: Vec<&str> = before.extra.iter().chain(sheet.extra.iter()).map(|e| e.0.as_str()).collect();
         names.sort();
@@ -668,7 +704,13 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
             let old_x: Vec<&String> = before.extra.iter().filter(|e| e.0 == name).map(|e| &e.1).collect();
             let new_x: Vec<&String> = sheet.extra.iter().filter(|e| e.0 == name).map(|e| &e.1).collect();
             if old_x != new_x {
-                replace.push((name, new_x.into_iter().cloned().collect::<String>()));
+                // (Without a view or filter of its own, what the model says of them.)
+                let own = match name {
+                    "sheetViews" if new_x.is_empty() => crate::write::freeze_views_xml(sheet.freeze).unwrap_or_default(),
+                    "autoFilter" if new_x.is_empty() => crate::write::auto_filter_xml(sheet),
+                    _ => new_x.into_iter().cloned().collect::<String>(),
+                };
+                replace.push((name, own));
             }
         }
         if before.cond_formats != sheet.cond_formats {
@@ -727,7 +769,15 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
             }
             // The drawing part may also hold form controls; it is only rewritten or
             // removed when it holds nothing but comment boxes.
-            let old_vml = sheet_rels.items.iter().find(|r| r.rel_type.ends_with("/vmlDrawing")).cloned();
+            // (The one <legacyDrawing> names: a picture in the header has a part like it.)
+            let mut legacy = None;
+            walk(&sheet_xml, &mut |ev| {
+                if let Ev::Start("legacyDrawing", a) = ev {
+                    legacy = a.get("id").map(str::to_string);
+                }
+                Ok(())
+            })?;
+            let old_vml = legacy.and_then(|id| sheet_rels.by_id(&id).cloned());
             let old_vml_part = old_vml.as_ref().and_then(|r| resolve_target(&part, &r.target)).filter(|p| pkg.contains(p));
             let only_notes = match &old_vml_part {
                 Some(p) => {
@@ -779,7 +829,7 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
     }
     let names_changed = old.defined_names != wb.defined_names;
     if !structure_same || names_changed {
-        let names = names_changed.then_some(wb.defined_names.as_slice());
+        let names = names_changed.then_some((old.defined_names.as_slice(), wb.defined_names.as_slice()));
         let Some(xml) = splice_workbook(&wb_xml, wb, &order, &added, old.sheets.len(), names)? else { return Ok(None) };
         pkg.set(&wb_part, xml.into_bytes());
     }
@@ -787,18 +837,18 @@ fn patch(mut pkg: Package, old: Workbook, wb: &Workbook) -> Result<Option<Vec<u8
         return Ok(None); // every date cell would change its meaning
     }
     // Children of <workbook> kept as XML: the ones that changed, came or went.
-    if !same_extra(&old.extra, &wb.extra) {
+    if needs_calc || !same_extra(&old.extra, &wb.extra) {
         let xml = xl_opc::decode_xml(&pkg.read(&wb_part)?)?;
         let Some(sp) = spans(&xml)? else { return Ok(None) };
-        let mut names: Vec<&str> = old.extra.iter().chain(wb.extra.iter()).map(|e| e.0.as_str()).collect();
+        let mut names: Vec<&str> = old.extra.iter().chain(wb.extra.iter()).map(|e| e.0.as_str()).chain(["calcPr"]).collect();
         names.sort();
         names.dedup();
-        let now = crate::write::workbook_extra_xml(wb, false);
+        let now = crate::write::workbook_extra_xml(wb, needs_calc);
         let mut replace: Vec<(&str, String)> = Vec::new();
         for name in names {
             let old_x: Vec<&String> = old.extra.iter().filter(|e| e.0 == name).map(|e| &e.1).collect();
             let new_x: Vec<&String> = wb.extra.iter().filter(|e| e.0 == name).map(|e| &e.1).collect();
-            if old_x != new_x {
+            if old_x != new_x || (name == "calcPr" && needs_calc) {
                 replace.push((name, now.iter().filter(|e| e.0 == name).map(|e| e.1.as_str()).collect::<String>()));
             }
         }

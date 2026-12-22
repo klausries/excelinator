@@ -122,7 +122,7 @@ impl Idents {
             base.insert(0, '_');
         }
         // Names the program itself uses.
-        const USED: [&str; 20] = ["results", "problems", "math", "datetime", "sum", "min", "max", "abs", "len", "str", "round", "float", "int", "bool", "print", "list", "dict", "name", "frame", "isinstance"];
+        const USED: [&str; 23] = ["results", "problems", "math", "datetime", "sum", "min", "max", "abs", "len", "str", "round", "float", "int", "bool", "print", "list", "dict", "name", "frame", "isinstance", "range", "repr", "zip"];
         if KEYWORDS.contains(&base.as_str()) || USED.contains(&base.as_str()) {
             base.push('_');
         }
@@ -644,11 +644,23 @@ struct Planned {
     /// What the translation took for granted about its inputs (their kinds), as conditions:
     /// if one does not hold, the engine's values are taken instead.
     guard: Vec<String>,
+    /// The last statement: the result put where it belongs.
+    result: String,
+    /// The columns of `_out` that mark the rows the translation does not hold for: if
+    /// there is one, the engine's values are taken too.
+    uncovered: Vec<String>,
+}
+
+impl Planned {
+    /// Whether the program may need the engine's values after all.
+    fn may_fall_back(&self) -> bool {
+        !self.guard.is_empty() || !self.uncovered.is_empty()
+    }
 }
 
 impl Gen<'_> {
     fn mapper(&self) -> Mapper<'_> {
-        Mapper { wb: self.wb, regions: self.regions, at: &self.at, last_rows: &self.last_rows, cell_at: &self.cell_at, calculated: &self.calculated, ex: self.ex, mixed: false, guarded: false }
+        Mapper { wb: self.wb, regions: self.regions, at: &self.at, last_rows: &self.last_rows, cell_at: &self.cell_at, calculated: &self.calculated, ex: self.ex, mixed: false, guarded: false, checked: true }
     }
 
     /// A cell's value as a Python value.
@@ -729,8 +741,8 @@ impl Gen<'_> {
         lines.push(format!("_in = pl.DataFrame({{{}: range({}, {})}}){}", py_str(ROW), m.rows.0 + 1, m.rows.1 + 2, if columns.is_empty() { String::new() } else { format!(".with_columns(\n{}\n)", columns.join("\n")) }));
         lines.extend(code);
         let is_bool = if m.is_bool { "True" } else { "False" };
-        match r.kind {
-            RegionKind::Cells => lines.push(format!("{} = _scalar(_out, {is_bool})", self.scalars[&(k, name.to_string())])),
+        let result = match r.kind {
+            RegionKind::Cells => format!("{} = _scalar(_out, {is_bool})", self.scalars[&(k, name.to_string())]),
             _ => {
                 // A column the workbook shows as dates or times is one here, not serial numbers.
                 let dtype = r.columns.iter().find(|c| c.name == name).map(|c| c.dtype.as_str()).filter(|d| matches!(*d, "Date" | "Datetime" | "Time" | "Duration"));
@@ -738,12 +750,13 @@ impl Gen<'_> {
                     Some(d) => format!(", {}{}", py_str(d), if self.wb.date1904 { ", True" } else { "" }),
                     None => String::new(),
                 };
-                lines.push(format!("{0} = {0}.with_columns(_result(_out, {is_bool}{typed}).alias({1}))", self.frames[k], py_str(name)));
+                format!("{0} = {0}.with_columns(_result(_out, {is_bool}{typed}).alias({1}))", self.frames[k], py_str(name))
             }
-        }
+        };
         guard.sort();
         guard.dedup();
-        Ok(Planned { lines, deps: m.deps, guard })
+        let uncovered = (0..m.guards.len()).map(|g| format!("_g{g}")).collect();
+        Ok(Planned { lines, deps: m.deps, guard, result, uncovered })
     }
 }
 
@@ -894,7 +907,7 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
             left.retain(|&x| x != i);
         }
     }
-    let uses_engine = steps.iter().any(|s| s.polars.is_err() && !matches!(&s.plan, Some(Ok(p)) if p.guard.is_empty()));
+    let uses_engine = steps.iter().any(|s| s.polars.is_err() && !matches!(&s.plan, Some(Ok(p)) if !p.may_fall_back()));
     let uses_plan = steps.iter().any(|s| s.polars.is_err() && matches!(s.plan, Some(Ok(_))));
     let mut src = String::new();
     let mut items = Vec::new();
@@ -962,7 +975,13 @@ pub fn polars_program_of(wb: &Workbook, found: &[Region], file: &str, accuracy: 
                     if !p.guard.is_empty() {
                         body.push_str(&format!("if {}:  # what the translation was made for\n", p.guard.join(" and ")));
                     }
-                    for line in &p.lines {
+                    let last = if p.uncovered.is_empty() {
+                        p.result.clone()
+                    } else {
+                        let marks = p.uncovered.iter().map(|g| format!("_out[{}].any()", py_str(g))).collect::<Vec<_>>().join(" or ");
+                        format!("if {marks}:  # rows the translation does not hold for\n    {fallback}\nelse:\n    {}", p.result)
+                    };
+                    for line in p.lines.iter().chain([&last]) {
                         for part in line.split('\n') {
                             body.push_str(indent);
                             body.push_str(part);
@@ -1132,10 +1151,10 @@ def _scalar(out, is_bool=False):
 fn balanced(s: &str) -> bool {
     let mut depth = 0i32;
     let mut quote = false;
-    let mut prev = ' ';
+    let mut escaped = false;
     for ch in s.chars() {
         match ch {
-            '"' if prev != '\\' => quote = !quote,
+            '"' if !escaped => quote = !quote,
             '(' if !quote => depth += 1,
             ')' if !quote => {
                 depth -= 1;
@@ -1145,7 +1164,7 @@ fn balanced(s: &str) -> bool {
             }
             _ => {}
         }
-        prev = ch;
+        escaped = ch == '\\' && !escaped;
     }
     depth == 0
 }
@@ -1155,16 +1174,16 @@ fn wrap_for_alias(s: &str) -> String {
     let mut depth = 0i32;
     let mut quote = false;
     let mut bare = false;
-    let mut prev = ' ';
+    let mut escaped = false;
     for ch in s.chars() {
         match ch {
-            '"' if prev != '\\' => quote = !quote,
+            '"' if !escaped => quote = !quote,
             '(' | '[' if !quote => depth += 1,
             ')' | ']' if !quote => depth -= 1,
             ' ' if !quote && depth == 0 => bare = true,
             _ => {}
         }
-        prev = ch;
+        escaped = ch == '\\' && !escaped;
     }
     if bare || s.starts_with('-') || s.starts_with('~') {
         format!("({s})")

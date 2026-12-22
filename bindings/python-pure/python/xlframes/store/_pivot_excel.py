@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from xlframes.regions._text import ascii_eq, debug, is_alphanumeric
+from xlframes.model._rust import eq_ascii
+from xlframes.regions._text import debug, is_alphanumeric
 
 from . import _marks, _measures
 from ._query import array, at, obj
@@ -50,7 +51,7 @@ def formulas(steps: list[object], note: object, table: str) -> Formulas:
     columns = [n for n in (at(c, "name") for c in array(at(note, "columns"))) if isinstance(n, str)]
 
     def column(c: str) -> str:
-        name = next((x for x in columns if ascii_eq(x, c)), None)
+        name = next((x for x in columns if eq_ascii(x, c)), None)
         if name is None:
             raise StoreError(f"{c} is no column of {table}")
         if any(x in name for x in "[]#'"):

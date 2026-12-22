@@ -255,6 +255,14 @@ pub fn column_renamed(steps: &[J], table: &str, from: &str, to: &str) -> Vec<J> 
                     s[key] = json!(expr_renamed(e, from, to));
                 }
             }
+            // A step that gathers or chooses leaves only what it names; a value of a group
+            // that is given the old name is another column.
+            let there = |list: &J, key: &str| list.as_array().is_some_and(|a| a.iter().any(|v| *v == to || (v["name"].is_null() && v[key] == to)));
+            match s["op"].as_str() {
+                Some("group") => own = there(&s["by"], "column") || (there(&s["values"], "column") && !s["values"].as_array().is_some_and(|a| a.iter().any(|v| v["name"] == from))),
+                Some("select") if s["columns"].is_array() => own = there(&s["columns"], "column"),
+                _ => {}
+            }
             // A step that renames it ends what is renamed here.
             if s["op"] == "rename" && s["columns"].as_object().is_some_and(|o| o.contains_key(to)) {
                 own = false;

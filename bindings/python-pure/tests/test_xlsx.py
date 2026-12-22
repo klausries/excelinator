@@ -278,11 +278,11 @@ def test_xml_helpers() -> None:
     assert decode(b"\xfe\xff\x00c") == "c"
     with pytest.raises(XmlError):
         decode(b"\xff")
-    a = Attrs([("x", "1"), ("val", "0")], [False, True])
+    a = Attrs(["x", "1", "n:val", "0"])
     assert a.own() == [("x", "1")]
     assert a.all() == [("x", "1"), ("val", "0")]
     assert not a.flag()
-    assert Attrs([], []).flag()
+    assert Attrs([]).flag()
 
     class Echo:
         def __init__(self) -> None:
@@ -309,15 +309,15 @@ def test_xml_helpers() -> None:
     ]
     c = Capture()
     c.begin()
-    c.start("r", Attrs([("a", '"')], [False]))
-    c.start("extLst", Attrs([], []))
-    c.start("ext", Attrs([], []))
+    c.start("r", Attrs(["a", '"']))
+    c.start("extLst", Attrs([]))
+    c.start("ext", Attrs([]))
     c.text("hidden")
     assert not c.end("ext")
     assert not c.end("extLst")
     c.text("<&>")
     assert not c.end("r")
-    c.start("e", Attrs([], []))
+    c.start("e", Attrs([]))
     assert not c.end("e")
     assert c.end("si")
     assert c.take() == '<r a="&quot;">&lt;&amp;&gt;</r><e/>'

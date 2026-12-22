@@ -190,9 +190,13 @@ pub unsafe extern "C" fn xl_bytes_free(b: *mut XlBytes) {
 
 /// Read a workbook. On failure returns null and stores the message in `*error`.
 /// # Safety
-/// `data` must point to `len` bytes; `error` null or a valid place for a pointer.
+/// `data` must be null (an error) or point to `len` bytes; `error` null or a valid place for a pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xl_read(data: *const u8, len: usize, error: *mut *mut XlBytes) -> *mut XlTable {
+    if data.is_null() {
+        set_error(error, "no data to read".into());
+        return std::ptr::null_mut();
+    }
     let bytes = std::slice::from_raw_parts(data, len).to_vec();
     match catch_unwind(|| xl_compat::read_table(bytes)) {
         Ok(Ok(t)) => Box::into_raw(Box::new(XlTable { t })),

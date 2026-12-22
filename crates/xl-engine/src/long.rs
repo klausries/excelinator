@@ -32,6 +32,12 @@ pub fn is_long(df: &Frame) -> bool {
     matches!(df.column(NAME).map(|c| &c.data), Some(Data::String(_) | Data::Null(_))) && (df.column(NUMBER).is_some() || df.column(TEXT).is_some())
 }
 
+/// Whether a frame is that of a region of single cells, as its file holds it: with the
+/// address and the type of each. (A table may well have the columns `name` and `number`.)
+pub fn holds_cells(df: &Frame) -> bool {
+    is_long(df) && df.column(CELL).is_some() && df.column(DTYPE).is_some()
+}
+
 /// One row with a column per cell as rows. `cells` are the names and addresses, in the
 /// order of the rows to be; a cell the frame has no column for is a row without a value.
 pub fn to_long(wide: &Frame, cells: &[(String, String)]) -> Frame {

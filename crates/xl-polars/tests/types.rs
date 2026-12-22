@@ -178,3 +178,28 @@ fn columns_of_any_type_are_made_and_a_type_is_changed() {
     let twice = b.read_parquet(&dir.join("T.parquet")).unwrap();
     assert_eq!(twice.column("twice").unwrap().data.numbers(), vec![Some(2.0), Some(4.0), Some(600.0)]);
 }
+
+/// Rows nobody touched keep what a cell does not hold (microseconds), a struct its dates.
+#[test]
+fn rows_not_touched_keep_their_values_to_the_last_digit() {
+    let dir = dir("kept");
+    let stamps = [1_700_000_000_123_456i64, -1_500, 1_700_000_000_654_321];
+    let since = Series::new("since".into(), [19_000i32, 19_001, 19_002]).cast(&DataType::Date).unwrap();
+    let mut df = DataFrame::new(3, vec![
+        Series::new("n".into(), [1i64, 2, 3]).into(),
+        Series::new("at".into(), stamps).cast(&DataType::Datetime(TimeUnit::Microseconds, None)).unwrap().into(),
+        since.into(),
+    ]).unwrap().lazy().with_column(as_struct(vec![col("n").alias("a"), col("since").alias("since")]).alias("s")).collect().unwrap();
+    let path = dir.join("t.parquet");
+    ParquetWriter::new(std::fs::File::create(&path).unwrap()).finish(&mut df).unwrap();
+    let b = Polars::default();
+    tables::adopt(&b, &dir).unwrap();
+    xl_polars::store::patch(&dir, "t", &json!({ "delete": [0] })).unwrap();
+    let left = read(&path);
+    let physical = left.column("at").unwrap().as_materialized_series().to_physical_repr().into_owned();
+    assert_eq!(physical.i64().unwrap().iter().collect::<Vec<_>>(), [Some(stamps[1]), Some(stamps[2])]);
+    assert_eq!(left.column("s").unwrap().as_materialized_series(), df.slice(1, 2).column("s").unwrap().as_materialized_series());
+    // A number the field cannot hold is refused, not made nothing; a fraction is no whole number.
+    let float = xl_engine::data::Data::Float64(vec![Some(19.9), Some(2.0), None]);
+    assert_eq!(b.misfits(&path, "n", "Int64", &float).unwrap(), [0]);
+}

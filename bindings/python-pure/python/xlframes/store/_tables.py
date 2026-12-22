@@ -37,13 +37,14 @@ import polars as pl
 from xlframes.engine._core import Unsupported
 from xlframes.formula import Expr, FormulaError, Name, Ref, RefKind, Structured, parse, rebuilt, to_text, walk
 from xlframes.frame._typed import Area
+from xlframes.model._rust import eq_ascii
 from xlframes.regions import NamedCell, Region, RegionColumn, RegionError, RowException, is_long, unstructured
 from xlframes.regions import written_name as _written_name_of
 from xlframes.regions._apply import puts
 from xlframes.regions._data import parse_datetime
 from xlframes.regions._data import text as _text_at
 from xlframes.regions._find import dtype_name
-from xlframes.regions._text import ascii_eq, debug, debug_list, is_alphanumeric
+from xlframes.regions._text import debug, debug_list, is_alphanumeric
 from xlframes.xlsx import KIND_BLANK, KIND_BOOL, KIND_NUMBER, KIND_TEXT, Book, SheetInfo
 
 from . import _backend, _checks, _excel, _marks, _measures, _plans, _query, _relations, _store
@@ -389,8 +390,8 @@ def free_name(b: _backend.Backend, dir_: Path, name: str) -> None:
         stacks = _store.stacks(dir_)
     except StoreError:
         stacks = []
-    taken = any(ascii_eq(r, name) for r in (text(n.get("region")) for _, n in _noted(b, dir_)) if r is not None)
-    if taken or file(dir_, name).exists() or any(ascii_eq(s.name, name) for s in stacks):
+    taken = any(eq_ascii(r, name) for r in (text(n.get("region")) for _, n in _noted(b, dir_)) if r is not None)
+    if taken or file(dir_, name).exists() or any(eq_ascii(s.name, name) for s in stacks):
         raise StoreError(said("table_exists", [name], f"there is a table {debug(name)} already"))
     if not _name_ok(name):
         raise StoreError(
@@ -505,7 +506,7 @@ def adopt(b: _backend.Backend, dir_: Path) -> list[str]:
         name = "".join(c if is_alphanumeric(c) or c == "_" else "_" for c in path.stem)
         if not name or "0" <= name[0] <= "9":
             name = "T" + name
-        if name.lower() in known or any(ascii_eq(t, name) for t in taken):
+        if name.lower() in known or any(eq_ascii(t, name) for t in taken):
             raise StoreError(f"{path} would be the table {debug(name)}, which there is already")
         frame = _store.read_parquet(b, path)
         types = b.types(path)
@@ -1196,7 +1197,7 @@ def names_first(formula: str, own: list[str], *, table: bool) -> str:
     def one(x: Expr) -> Expr | None:
         nonlocal hit
         if isinstance(x, Ref) and x.prefix is None and x.ref_kind is RefKind.CELL:
-            n = next((n for n in own if ascii_eq(n, x.text)), None)
+            n = next((n for n in own if eq_ascii(n, x.text)), None)
             if n is not None:
                 hit = True
                 return Structured(table=None, spec=f"[@{n}]") if table else Name(prefix=None, text=n)
@@ -1252,14 +1253,14 @@ def renamed(formula: str, home: str, table: str, old: str, new: str) -> str | No
     hit = False
 
     def same_(a: str) -> bool:
-        return ascii_eq(a, old)
+        return eq_ascii(a, old)
 
     def one(x: Expr) -> Expr | None:
         nonlocal hit
         if _bare(x) and home == table and same_(x.text):
             hit = True
             return Name(prefix=None, text=new)
-        if isinstance(x, Structured) and (home == table if x.table is None else ascii_eq(x.table, table)):
+        if isinstance(x, Structured) and (home == table if x.table is None else eq_ascii(x.table, table)):
             # Each name between brackets, with or without the @ of the own row.
             to: list[str] = []
             rest = x.spec
@@ -1301,11 +1302,11 @@ def readers(files: Files, table: str, column: str | None) -> list[tuple[str, str
                 continue
             if column is not None:
                 reads = any(
-                    ascii_eq(n, column) and (home == table if t is None else ascii_eq(t, table))
+                    eq_ascii(n, column) and (home == table if t is None else eq_ascii(t, table))
                     for t, n in names(formula)
                 )
             else:
-                reads = any(t is not None and ascii_eq(t, table) for t, _ in names(formula))
+                reads = any(t is not None and eq_ascii(t, table) for t, _ in names(formula))
             if reads and not (home == table and column == name):
                 out.append((home, name))
     return out
@@ -1797,7 +1798,7 @@ def renamed_table(formula: str, old: str, new: str) -> str | None:
 
     def one(x: Expr) -> Expr | None:
         nonlocal hit
-        if isinstance(x, Structured) and x.table is not None and ascii_eq(x.table, old):
+        if isinstance(x, Structured) and x.table is not None and eq_ascii(x.table, old):
             hit = True
             return Structured(table=new, spec=x.spec)
         return None

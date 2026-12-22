@@ -247,7 +247,10 @@ fn layout(dir: &Path) -> J {
 /// Replace `find` by `with` in the data of a table (not in what is calculated): in text
 /// wherever it stands, in numbers where the whole number is it. In one column, or in
 /// all. Returns how many values changed.
-fn replace(dir: &Path, region: &str, find: &str, with: &str, column: Option<&str>) -> Result<usize, String> {
+/// Finds and replaces in the columns of data: in texts wherever it stands, of numbers the
+/// whole number (`numbers`: what is looked for and what comes there, where the caller read
+/// them; a page in German knows `1.000` for a thousand).
+fn replace(dir: &Path, region: &str, (find, with): (&str, &str), numbers: (Option<f64>, Option<f64>), column: Option<&str>) -> Result<usize, String> {
     use crate::engine::data::Data;
     if find.is_empty() {
         return Err("what to look for is empty".into());
@@ -258,11 +261,11 @@ fn replace(dir: &Path, region: &str, find: &str, with: &str, column: Option<&str
         return Err(format!("{region:?} is single values: they are set one by one"));
     }
     let calculated: Vec<&str> = table["columns"].as_array().into_iter().flatten().filter(|c| !c["logic"].is_null()).filter_map(|c| c["name"].as_str()).collect();
-    let mut frame = store::read_frame(dir, region)?;
+    let mut frame = store::read_region(dir, region)?;
     if let Some(c) = column.filter(|c| frame.column(c).is_none()) {
         return Err(format!("{region:?} has no column {c:?}"));
     }
-    let (number, to) = (find.trim().parse::<f64>().ok(), with.trim().parse::<f64>().ok());
+    let (number, to) = (numbers.0.or_else(|| find.trim().parse::<f64>().ok()), numbers.1.or_else(|| with.trim().parse::<f64>().ok()));
     let mut changed = 0;
     for c in frame.columns.iter_mut().filter(|c| column.is_none_or(|n| n == c.name) && !calculated.contains(&c.name.as_str())) {
         match &mut c.data {
@@ -363,7 +366,7 @@ fn whole(dir: &Path, region: &str) -> Result<Whole, String> {
     // formulas of checks and rules worked out together, once.
     let files = xl_engine::store::noted_files(&*b, dir).unwrap_or_default();
     let broken = match files.iter().find(|(_, n)| n["region"] == region) {
-        Some((_, note)) if !crate::engine::long::is_long(&frame) => {
+        Some((_, note)) if !crate::engine::long::holds_cells(&frame) => {
             let formulas = xl_engine::checks::formulas_of(note);
             let asked: Vec<&str> = formulas.iter().map(String::as_str).collect();
             if let (false, Ok(values), Ok(mut m)) = (asked.is_empty(), xl_engine::tables::evaluate_all(&*b, dir, region, &asked, Some(&frame)), whens.lock()) {
@@ -405,7 +408,7 @@ pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
     let (offset, limit) = (args["offset"].as_u64().unwrap_or(0) as usize, args["limit"].as_u64().unwrap_or(200) as usize);
     let page: Vec<usize> = keep.iter().skip(offset).take(limit).copied().collect();
     let mut part = view::taken(df, &page);
-    let rows = if crate::engine::long::is_long(df) {
+    let rows = if crate::engine::long::holds_cells(df) {
         cells_of(&part)?
     } else {
         if let Some(names) = args["columns"].as_array() {
@@ -435,7 +438,7 @@ pub(crate) fn rows(dir: &Path, args: &J) -> Result<J, String> {
         out["measures"] = m.clone();
     }
     // How the cells shown are marked by rules (crate::marks): `marks` by row of the table.
-    if !crate::engine::long::is_long(df) {
+    if !crate::engine::long::holds_cells(df) {
         let b = crate::engine::backend();
         let region = text_arg(args, "region")?;
         if let Some((_, note)) = xl_engine::store::noted_files(&*b, dir).unwrap_or_default().into_iter().find(|(_, n)| n["region"] == region) {
@@ -568,7 +571,15 @@ fn cells(dir: &Path, args: &J) -> Result<J, String> {
         if let (Some(st), false) = (wb.styles.get(style as usize), styles.contains_key(&style.to_string())) {
             styles.insert(style.to_string(), json!({ "bold": st.bold, "italic": st.italic, "fill": css(&st.fill), "color": css(&st.font_color), "align": st.h_align, "format": st.num_format }));
         }
-        cells.push(json!([c.row[i], c.col[i], shown(&wb, i), c.formula[i].as_ref().map(|f| format!("={f}")), style]));
+        // What it holds: a number and a truth as they are (a date is its text), for a page that
+        // writes numbers in its own way.
+        let format = wb.styles.get(style as usize).map_or("General", |s| s.num_format.as_str());
+        let held = match c.kind[i] {
+            Kind::Number if !xl_cells::is_date_format(format) => json!(c.num[i]),
+            Kind::Bool => json!(c.num[i] != 0.0),
+            _ => J::Null,
+        };
+        cells.push(json!([c.row[i], c.col[i], shown(&wb, i), c.formula[i].as_ref().map(|f| format!("={f}")), style, held]));
     }
     let sheet = &wb.sheets[s];
     let merges: Vec<_> = sheet.merges.iter().filter(|m| m.0 < bottom && m.2 >= top && m.1 < right && m.3 >= left).collect();
@@ -618,7 +629,7 @@ fn csv_for_excel(df: &crate::engine::data::Frame) -> String {
 }
 
 /// The files of a store's folder in a Zip file (not the history kept for undo).
-fn zipped(dir: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn zipped(dir: &Path, top: &str) -> Result<Vec<u8>, String> {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -635,7 +646,7 @@ fn zipped(dir: &Path) -> Result<Vec<u8>, String> {
             if path.is_dir() {
                 todo.push(path);
             } else {
-                zip.start_file(name, options).map_err(|e| e.to_string())?;
+                zip.start_file(format!("{top}{name}"), options).map_err(|e| e.to_string())?;
                 zip.write_all(&std::fs::read(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             }
         }
@@ -657,7 +668,7 @@ fn export(cfg: &Config, dir: &Path, args: &J) -> Result<J, String> {
     let stem = cfg.shown(dir).trim_end_matches(".store").rsplit(['/', '\\']).next().unwrap_or("data").to_string();
     let what = args["what"].as_str().unwrap_or("workbook");
     let region = || text_arg(args, "region");
-    let bare = stem.rsplit_once('.').map_or(stem.as_str(), |x| x.0).to_string();
+    let bare = crate::tools::own_stem(dir);
     let default = match what {
         "workbook" => format!("{bare}.new.xlsx"),
         "xlsx" => format!("{bare}.{}.xlsx", region()?),
@@ -704,7 +715,7 @@ fn export(cfg: &Config, dir: &Path, args: &J) -> Result<J, String> {
             write(&bytes)?;
             out["values"] = values_json(&values);
         }
-        "zip" => write(&zipped(dir)?)?,
+        "zip" => write(&zipped(dir, "")?)?,
         "csv" => {
             let df = store::read_region(dir, region()?)?;
             write(csv(&view::taken(&df, &view::rows(&df, &args["view"])?)).as_bytes())?;
@@ -823,7 +834,9 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
     }
     // A reading while another call changes the store reads the last whole state instead of
     // waiting for the change (which may take long: a large workbook calculating).
-    if access == store::Access::Read {
+    // (Only what reads the data alone: the state kept knows neither the history nor the files
+    // beside the store, and is reached by a path no caller may name.)
+    if matches!(op, "tables" | "rows" | "cell" | "profile" | "cells" | "sheets") {
         if let Some(dir) = args["store"].as_str().and_then(|s| cfg.place(s).ok()) {
             if store::held_alone(&dir) {
                 if let Some((state, version)) = store::underway(&dir) {
@@ -833,12 +846,31 @@ pub(crate) fn call(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
                     if out.get("version").is_some() {
                         out["version"] = json!(version);
                     }
+                    if op == "tables" {
+                        history(cfg, &dir, &mut out);
+                    }
                     return Ok(out);
                 }
             }
         }
     }
     held(cfg, args, &store::user(), access, || act(cfg, op, args))
+}
+
+/// What `tables` says of the store beside its data: where it lies, and its history.
+fn history(cfg: &Config, dir: &Path, out: &mut J) {
+    // Where the store lies (its tables are files there, for other programs too).
+    out["folder"] = json!(cfg.shown(dir));
+    out["steps"] = store::steps(dir).iter().map(|(at, by)| json!({ "at": at, "by": by })).collect();
+    out["undo"] = json!(store::undoable(dir));
+    out["redo"] = json!(store::redoable(dir));
+    // What the history takes, whether each step is a whole copy, the versions kept.
+    out["kept"] = json!(store::kept_bytes(dir));
+    out["copies"] = json!(store::copies(dir));
+    out["versions"] = json!(store::versions(dir));
+    out["journal"] = json!(store::journal_of(dir, 30));
+    // Files the data came from that are newer now.
+    out["newer"] = json!(newer(cfg, dir));
 }
 
 fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
@@ -908,30 +940,21 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         "tables" => {
             let dir = dir()?;
             let model = store::read_model(&dir).ok();
-            Ok(json!({
+            let mut out = json!({
                 "tables": store::tables(&dir)?,
-                // Where the store lies (its tables are files there, for other programs too).
-                "folder": cfg.shown(&dir),
                 "stacks": model.as_ref().map_or(json!([]), |m| m["stacks"].clone()),
                 "workbook": store::paths(&dir).1.exists(),
                 "pending": store::pending(&dir),
                 "version": store::version(&dir),
                 // What the first run said of the workbook against Excel (see store::ARRIVAL).
                 "arrival": std::fs::read_to_string(dir.join(store::ARRIVAL)).ok().and_then(|t| serde_json::from_str::<J>(&t).ok()),
-                "steps": store::steps(&dir).iter().map(|(at, by)| json!({ "at": at, "by": by })).collect::<Vec<_>>(),
-                "undo": store::undoable(&dir),
-                "redo": store::redoable(&dir),
-                // What the history takes, whether each step is a whole copy, the versions kept.
-                "kept": store::kept_bytes(&dir),
-                "copies": store::copies(&dir),
-                "versions": store::versions(&dir),
-                "journal": store::journal_of(&dir, 30),
-                // Files the data came from that are newer now; files another program wrote.
-                "newer": newer(cfg, &dir),
+                // Files another program wrote.
                 "outside": store::outside(&dir),
                 "views": views(&dir),
                 "layout": layout(&dir),
-            }))
+            });
+            history(cfg, &dir, &mut out);
+            Ok(out)
         }
         "rows" => rows(&dir()?, args),
         // What a column holds in the rows of a view, to show beside it.
@@ -940,7 +963,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         "as_excel" => xl_engine::pl_excel::formula(text_arg(args, "expr")?, args["region"].as_str().unwrap_or("Tabelle")).map(|f| json!({ "formula": f })),
         "profile" => {
             let df = store::read_region(&dir()?, text_arg(args, "region")?)?;
-            view::profile(&df, &view::rows(&df, &args["view"])?, text_arg(args, "column")?, args["most"].as_u64().map_or(8, |n| n as usize))
+            view::profile(&df, &view::rows(&df, &args["view"])?, text_arg(args, "column")?, args["most"].as_u64().map_or(8, |n| n as usize), args["search"].as_str())
         }
         // What a formula would give, without taking it: the values of the rows asked for.
         "preview" => {
@@ -954,7 +977,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             store::tried(&dir, |copy| {
                 tables::set_formula(copy, region, name, Some(logic))?;
                 let df = store::read_region(copy, region)?;
-                if crate::engine::long::is_long(&df) {
+                if crate::engine::long::holds_cells(&df) {
                     let value = cells_of(&df)?.as_array().into_iter().flatten().find(|c| c["name"] == name).map_or(J::Null, |c| c["value"].clone());
                     return Ok(json!({ "values": [value] }));
                 }
@@ -1323,7 +1346,10 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             // (`steps`: so many of the last changes at once.)
             let mut undone = store::undo(&dir)?;
             for _ in 1..args["steps"].as_u64().unwrap_or(1) {
-                undone = store::undo(&dir)?.or(undone);
+                match store::undo(&dir)? {
+                    None => break,
+                    more => undone = more,
+                }
             }
             if let Some(views) = kept.filter(|_| undone.is_some()) {
                 let _ = store::put(&dir.join(VIEWS), views);
@@ -1334,7 +1360,10 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
             let (dir, kept) = (dir()?, std::fs::read(dir()?.join(VIEWS)).ok());
             let mut redone = store::redo(&dir)?;
             for _ in 1..args["steps"].as_u64().unwrap_or(1) {
-                redone = store::redo(&dir)?.or(redone);
+                match store::redo(&dir)? {
+                    None => break,
+                    more => redone = more,
+                }
             }
             if let Some(views) = kept.filter(|_| redone.is_some()) {
                 let _ = store::put(&dir.join(VIEWS), views);
@@ -1408,7 +1437,7 @@ fn act(cfg: &Config, op: &str, args: &J) -> Result<J, String> {
         "replace" => {
             let (dir, region) = (dir()?, text_arg(args, "region")?);
             change(&dir, &format!("values of {region}"), || {
-                let changed = replace(&dir, region, text_arg(args, "find")?, args["with"].as_str().unwrap_or(""), args["column"].as_str())?;
+                let changed = replace(&dir, region, (text_arg(args, "find")?, args["with"].as_str().unwrap_or("")), (args["find_number"].as_f64(), args["with_number"].as_f64()), args["column"].as_str())?;
                 let then = if changed > 0 { follow(&dir, then())? } else { J::Null };
                 Ok(json!({ "changed": changed, "then": then, "pending": store::pending(&dir) }))
             })

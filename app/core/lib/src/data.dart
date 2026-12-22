@@ -6,15 +6,38 @@ extension _Data on App {
   /// come page by page as they are shown.
   Future<void> _loadRows() async {
     if (table == null) return;
+    // (A column that is there no more, or has another name now, filters and sorts nothing.)
+    if (table!['kind'] != 'cells') {
+      final names = {for (final c in list(table!['columns'])) '${c['name']}'};
+      bool gone(Object? name) => !names.contains(name) && !names.any((n) => '$name'.startsWith('$n.'));
+      view.filter.removeWhere((name, _) => gone(name));
+      view.sort.removeWhere((s) => gone(s['column']));
+    }
+    view.filter.removeWhere((_, text) => text.trim().isEmpty);
     final r = await _api('rows', {'store': place.store, 'region': place.item, 'expand': _opened, 'view': view.spec, 'offset': 0, 'limit': App.pageRows, 'summary': true});
-    _pages.clear();
-    _asked.clear();
+    // With the first page those in sight now: what is looked at, or being typed into, stays.
+    final fresh = {0: (list(r['rows']), (r['index'] as List).cast<int>())}, also = <Json>[];
+    if (_pages.isNotEmpty && nav != null) {
+      final pages = {for (final row in [nav!.top, nav!.top + nav!.shown, nav!.at.$1, ?pickedCell?.$1]) row ~/ App.pageRows}..remove(0);
+      for (final p in pages) {
+        if (p * App.pageRows >= (r['total'] as int)) continue;
+        final got = await _api('rows', {'store': place.store, 'region': place.item, 'expand': _opened, 'view': view.spec, 'offset': p * App.pageRows, 'limit': App.pageRows});
+        fresh[p] = (list(got['rows']), (got['index'] as List).cast<int>());
+        also.add(got);
+      }
+    }
+    _pages
+      ..clear()
+      ..addAll(fresh);
+    _asked
+      ..clear()
+      ..addAll(fresh.keys);
     broken.clear();
     marks.clear();
     _broke(r);
+    also.forEach(_broke);
     brokenRows = (r['broken_rows'] as num?)?.toInt() ?? 0;
     measureValues = list(r['measures']);
-    _pages[0] = (list(r['rows']), (r['index'] as List).cast<int>());
     await _loadCard();
     total = r['total'] as int;
     all = r['all'] as int;
@@ -74,7 +97,11 @@ extension _Data on App {
               _broke(got);
             }
           } catch (_) {
-            _asked.remove(p);
+            // Asked again after a while, not at once and again and again.
+            _timers.add(Timer(const Duration(seconds: 3), () {
+              if (!_pages.containsKey(p)) _asked.remove(p);
+              _changed();
+            }));
           }
           _changed();
         });
@@ -83,6 +110,21 @@ extension _Data on App {
     }
     final k = r - p * App.pageRows;
     return k < page.$1.length ? (page.$1[k], page.$2[k]) : null;
+  }
+
+  /// Reads the rows of the view from `from` to `to` that are not here yet, in one go.
+  Future<void> _fetchRows(int from, int to) async {
+    if (to - from >= 100000) throw 'Das sind mehr als 100.000 Zeilen auf einmal: Bitte weniger wählen.';
+    final missing = [for (var p = from ~/ App.pageRows; p <= to ~/ App.pageRows && p * App.pageRows < total; p++) if (!_pages.containsKey(p)) p];
+    if (missing.isEmpty) return;
+    final first = missing.first, pages = missing.last - first + 1;
+    final got = await _api('rows', {'store': place.store, 'region': place.item, 'expand': _opened, 'view': view.spec, 'offset': first * App.pageRows, 'limit': pages * App.pageRows});
+    final rows = list(got['rows']), numbers = (got['index'] as List).cast<int>();
+    for (var p = 0; p * App.pageRows < rows.length; p++) {
+      _pages[first + p] = (rows.skip(p * App.pageRows).take(App.pageRows).toList(), numbers.skip(p * App.pageRows).take(App.pageRows).toList());
+      _asked.add(first + p);
+    }
+    _broke(got);
   }
 
   /// Shows only the rows for which the filter `text` of the column `name` holds (within a
@@ -95,7 +137,10 @@ extension _Data on App {
 
   /// Reads the rows anew after the view changed.
   void _review(void Function() change) => _do(() async {
+    final before = jsonEncode([view.filter, view.search]);
     change();
+    // (Rows picked and then hidden would be deleted unseen.)
+    if (jsonEncode([view.filter, view.search]) != before) picked.clear();
     await _loadRows();
     _changed();
   });
@@ -166,7 +211,8 @@ extension _Data on App {
     Future<void> ask(String question, String op, String said) async {
       final got = await host.ask(question, initial: '');
       if (got == null || got.trim().isEmpty) return;
-      final value = numberOf(got.trim()) ?? '"${got.trim().replaceAll('"', '""')}"';
+      final day = dateOf(got.trim())?.split(RegExp(r'[-\s]')).take(3).map(int.parse).join(',');
+      final value = numberOf(got.trim()) ?? (day == null ? null : 'DATE($day)') ?? '"${got.trim().replaceAll('"', '""')}"';
       await add({'kind': 'when', 'when': '=[@$name]$op$value', 'fill': '#ffc7ce', 'color': '#9c0006'}, '$said ${got.trim()} hervorgehoben');
     }
 
@@ -186,7 +232,7 @@ extension _Data on App {
       Act(W.newRule, id: 'rule.formula', () => _do(() async {
         final got = await host.ask('Neue Regel: eine Formel der Zeile; wo sie WAHR ergibt, wird die Zelle hervorgehoben (z. B. =[@$name]>1000):', initial: '=');
         if (got == null || got.trim().replaceFirst('=', '').trim().isEmpty) return;
-        await add({'kind': 'when', 'when': got.trim(), 'fill': '#fff2cc', 'bold': true}, 'Regel ${got.trim()}');
+        await add({'kind': 'when', 'when': en(got.trim()), 'fill': '#fff2cc', 'bold': true}, 'Regel ${got.trim()}');
       })),
       if (now.isNotEmpty) Act(W.clearRules, id: 'rule.clear', () => _do(() => _change('set_column', {'region': place.item, 'name': name, 'set': {'rules': null}}, (_) => 'Spalte $name: keine Regeln mehr.'))),
     ];
@@ -233,7 +279,7 @@ extension _Data on App {
         final m = RegExp(r'^\s*(?:ab\s+)?([^\s]+)?\s*(?:bis\s+([^\s]+))?\s*$').firstMatch(got.trim());
         if (m == null) return say('»$got« ist kein Bereich: z. B. »0 bis 100«.', error: true);
         Object? bound(String? t) => switch (t == null ? null : numberOf(t)) {
-          null => t,
+          null => t == null ? null : dateOf(t) ?? t,
           final n when n == n.roundToDouble() && n.abs() < 1e15 => n.round(),
           final n => n,
         };
@@ -246,9 +292,9 @@ extension _Data on App {
         await set({'among': values.isEmpty ? null : values});
       }), on: now['among'] != null),
       Act(W.checkWhen, id: 'check.when', () => _do(() async {
-        final got = await host.ask('Regel als Formel der Zeile, die WAHR ergibt, wo die Zeile stimmt (z. B. =menge<=bestand):', initial: '${now['when'] ?? '='}');
+        final got = await host.ask('Regel als Formel der Zeile, die WAHR ergibt, wo die Zeile stimmt (z. B. =menge<=bestand):', initial: now['when'] == null ? '=' : de(now['when']));
         if (got == null) return;
-        await set({'when': got.trim().replaceFirst(RegExp(r'^=\s*$'), '').isEmpty ? null : got.trim()});
+        await set({'when': got.trim().replaceFirst(RegExp(r'^=\s*$'), '').isEmpty ? null : en(got.trim())});
       }), on: now['when'] != null),
       if (now.isNotEmpty) Act(W.checkNone, id: 'check.none', () => _do(() => _change('set_column', {'region': place.item, 'name': name, 'set': {'check': null}}, (_) => 'Spalte $name hat keine Regel mehr.'))),
     ];
@@ -389,8 +435,14 @@ extension _Data on App {
     if (grouping.containsKey(key)) return;
     String? found;
     for (final c in list(t['columns']).where((c) => c['dtype'] == 'String' && c['logic'] == null).take(4)) {
-      // (Not a step of the app that is waited for: it does not say »Arbeitet …«.)
-      final p = await backend.call('profile', {'store': place.store, 'region': t['name'], 'column': c['name'], 'most': 1});
+      // (Not a step of the app that is waited for: it does not say »Arbeitet …«; and nothing
+      // depends on it: without it there is no suggestion.)
+      final Json p;
+      try {
+        p = await backend.call('profile', {'store': place.store, 'region': t['name'], 'column': c['name'], 'most': 1});
+      } catch (_) {
+        return;
+      }
       final n = (p['distinct'] as num?)?.toInt() ?? 0, rows = (p['rows'] as num?)?.toInt() ?? 0;
       if (n >= 2 && n <= 30 && n < rows) {
         found = c['name'] as String;
@@ -784,6 +836,14 @@ extension _Data on App {
       if (choices == null || t.isEmpty) return typed(text, c['dtype'] as String?);
       return chosen(text, choices) ?? (throw '»${text.trim()}« ist keiner der Werte von ${c['name']}: ${choices.join(', ')}. (Weitere Werte: im Menü der Spalte unter Typ.)');
     }
+    // What is meant for a row by its number holds as long as the rows are as they are now.
+    final moves = _moves, drawn = info?['version'];
+    // A change of one cell: of a field of an opened struct at its path.
+    Json cellOf(Json c, int number, Object? value) => c['of'] == null ? {'row': number, 'column': c['name'], 'value': value} : {'row': number, 'column': c['of'], 'path': pathText(['${c['field']}']), 'value': value};
+    // Whether values can be put into a column.
+    bool takes(Json c) => c['logic'] == null && c['expr'] == null && c['derived'] != true && !(stack && c['name'] == 'sheet');
+    // The exceptions of the calculated columns by their rows (looked up for each cell drawn).
+    final exceptions = {for (final c in own) if (list(c['exceptions']) case final all when all.isNotEmpty) c['name']: {for (final e in all) e['row']: e}};
     Json newRow([Json values = const {}]) => {if (stack) 'sheet': members.last['sheet'], ...values};
 
     void pick(String? name, [Json? except]) {
@@ -827,7 +887,7 @@ extension _Data on App {
               : (text) {
                   if (text.trim().isEmpty) return;
                   final name = _freshName();
-                  _do(() async {
+                  _atRows(moves, () async {
                     if (text.trimLeft().startsWith('=') || text.trimLeft().startsWith('pl.')) {
                       await _addColumn('$name = ${text.trim().replaceFirst(RegExp(r'^='), '')}');
                     } else if (await _addColumn(name)) {
@@ -853,13 +913,23 @@ extension _Data on App {
               ? null
               : (text) {
                   if (text.trim().isEmpty) return;
-                  _do(() => _patch({
-                    'insert': {
-                      'rows': [
-                        newRow({name: entered(c, text)}),
-                      ],
-                    },
-                  }));
+                  _do(() async {
+                    // Typed while the row begun beside it was still being made: it is that row.
+                    if (_madeRow case (final version, final at, final number) when version == drawn && at == r && !stack) {
+                      await _patch({'set': [cellOf(c, number, entered(c, text))]});
+                      return;
+                    }
+                    if (moves != _moves) throw 'Nicht übernommen: Die Zeilen der Tabelle sind inzwischen andere. Bitte noch einmal.';
+                    final number = all;
+                    final made = await _patch({
+                      'insert': {
+                        'rows': [
+                          newRow(c['of'] == null ? {name: entered(c, text)} : {'${c['of']}': jsonEncode({'${c['field']}': entered(c, text)})}),
+                        ],
+                      },
+                    });
+                    if (made != null) _madeRow = (drawn, r, number);
+                  });
                 },
         );
       }
@@ -870,7 +940,7 @@ extension _Data on App {
       // What the cell is of: a column of the table, or the single cell of its row.
       final Json meta = cells ? (byName[row['name']] ?? const {}) : c;
       final logic = meta['logic'] != null && (!cells || name == 'value');
-      final except = cells ? null : list(meta['exceptions']).where((e) => e['row'] == number).firstOrNull;
+      final except = cells ? null : exceptions[name]?[number];
       final fixed = cells ? name != 'value' || logic : (stack && name == 'sheet') || meta['derived'] == true || (logic && !(except != null && except['logic'] == null));
       // Where the cell is calculated as its column is (or is a calculated single value),
       // what is typed into it is its formula.
@@ -919,14 +989,10 @@ extension _Data on App {
                 }
                 final dtype = meta['dtype'] as String?;
                 if (meta['of'] != null) {
-                  _do(() => _patch({
-                    'set': [
-                      {'row': number, 'column': meta['of'], 'path': pathText(['${meta['field']}']), 'value': entered(meta, text)},
-                    ],
-                  }));
+                  _atRows(moves, () => _patch({'set': [cellOf(meta, number, entered(meta, text))]}));
                   return;
                 }
-                _do(() => _patch({
+                _atRows(moves, () => _patch({
                   'set': [
                     cells ? {'name': row['name'], 'value': typed(text, dtype == 'String' ? 'String' : '')} : {'row': number, 'column': name, 'value': entered(meta, text)},
                   ],
@@ -1205,41 +1271,37 @@ extension _Data on App {
           if (choicesOf(typeOf(at)) case final choices?) ...[
             Act('${at['name']} setzen', null, menu: [
               for (final v in choices)
-                Act(v, () => _do(() => _patch({
-                  'set': [
-                    {'row': number, 'column': at['name'], 'value': v},
-                  ],
-                })), on: _row(r)?.$1[at['name']] == v),
+                Act(v, () => _atRows(moves, () => _patch({'set': [cellOf(at, number, v)]})), on: _row(r)?.$1[at['name']] == v),
             ]),
             Act.line,
           ],
         if (!stack) ...[
-          Act(W.rowAbove, id: 'row.above', () => _do(() => _patch({
+          Act(W.rowAbove, id: 'row.above', () => _atRows(moves, () => _patch({
             'insert': {
               'at': number,
               'rows': [newRow()],
             },
           }))),
-          Act(W.rowBelow, id: 'row.below', () => _do(() => _patch({
+          Act(W.rowBelow, id: 'row.below', () => _atRows(moves, () => _patch({
             'insert': {
               'at': number + 1,
               'rows': [newRow()],
             },
           }))),
-          Act(W.rowTwice, id: 'row.twice', () => _do(() => _patch({
+          Act(W.rowTwice, id: 'row.twice', () => _atRows(moves, () => _patch({
             'insert': {
               'at': number + 1,
               'rows': [
                 {
                   for (final c in columns)
-                    if (!isLogic(c)) c['name'] as String: _row(r)?.$1[c['name']],
+                    if (takes(c) && c['of'] == null) c['name'] as String: _row(r)?.$1[c['name']],
                 },
               ],
             },
           }))),
           Act.line,
         ],
-        Act(many ? W.dropManyRows(picked.length) : W.dropRow, id: 'row.drop', () => _do(() {
+        Act(many ? W.dropManyRows(picked.length) : W.dropRow, id: 'row.drop', () => _atRows(moves, () {
           final gone = many ? picked.toList() : [number];
           picked.clear();
           return _patch({'delete': gone});
@@ -1259,7 +1321,7 @@ extension _Data on App {
         if (built) Act(W.addColumn, id: 'add.column', () => _do(_askColumn), tip: made ? 'Eine berechnete Spalte (name = Formel) über die Zeilen der Auswertung' : 'Eine Spalte für Daten oder eine berechnete; in den leeren Kopf rechts der Tabelle zu tippen legt auch eine an'),
         if (t['kind'] == 'table') Act(W.derive, id: 'derive', () => _do(() => _deriveNew('${t['name']}_Auswertung', {'source': t['name']})), tip: 'Fasst diese Tabelle zusammen und folgt ihr: Felder anhaken oder in »Zeilen« und »Werte« ziehen, filtern, mit einer anderen Tabelle verbinden'),
         if (plain && picked.isNotEmpty)
-          Act(W.dropRows(picked.length), id: 'rows.drop', () => _do(() {
+          Act(W.dropRows(picked.length), id: 'rows.drop', () => _atRows(moves, () {
             final gone = picked.toList();
             picked.clear();
             return _patch({'delete': gone});
@@ -1273,7 +1335,7 @@ extension _Data on App {
                 if (find == null || find.isEmpty) return;
                 final to = await host.ask('»$find« ersetzen durch:');
                 if (to == null) return;
-                await _change('replace', {'region': place.item, 'find': find, 'with': to, 'column': ?column}, (r) => r['changed'] == 0 ? '»$find« kommt nicht vor.' : '${r['changed']} Werte ersetzt. ${r['then'] == null ? '' : outcome(r)}');
+                await _change('replace', {'region': place.item, 'find': find, 'with': to, 'find_number': ?numberOf(find), 'with_number': ?numberOf(to), 'column': ?column}, (r) => r['changed'] == 0 ? '»$find« kommt nicht vor.' : '${r['changed']} Werte ersetzt. ${r['then'] == null ? '' : outcome(r)}');
               }), tip: 'In den Daten der Tabelle suchen und ersetzen (die gewählte Spalte, sonst alle)'),
             Act(W.saveView, id: 'save.view', () => _do(() async {
               final name = await host.ask('Name der Ansicht (Filter und Sortierung von jetzt):');
@@ -1281,14 +1343,15 @@ extension _Data on App {
             }), tip: 'Filter und Sortierung unter einem Namen merken'),
             Act(W.tableToExcel, id: 'table.to.excel', () => _do(() => _export({'what': 'xlsx', 'region': place.item, if (view.filter.isNotEmpty || view.search.isNotEmpty || view.sort.isNotEmpty) 'view': view.spec}, (r) => 'Als Excel-Datei gespeichert: ${r['file']}.${_asValues(list(r['values']))}')), tip: 'Diese Tabelle (die Zeilen der Ansicht) als Excel-Datei mit einer Excel-Tabelle'),
             Act(W.copyTable, id: 'copy.table', () => _do(() async {
-              final r = await _api('rows', {'store': place.store, 'region': place.item, 'view': view.spec, 'limit': 100000});
+              final r = await _api('rows', {'store': place.store, 'region': place.item, 'expand': _opened, 'view': view.spec, 'limit': 100000});
               final rows = list(r['rows']);
               final names = [for (final c in columns) c['name'] as String];
               await host.copy([
                 names.join('\t'),
-                for (final row in rows) [for (final c in columns) switch (row[c['name']]) { final num v => germanNumber(v), final bool v => shown(v), null => '', final v => shownAs(v, typeOf(c)) }].join('\t'),
+                for (final row in rows) [for (final c in columns) cellOfBlock(row[c['name']], typeOf(c))].join('\t'),
               ].join('\n'));
-              say('${counted(rows.length, 'Zeile', 'Zeilen')} kopiert: In Excel einfügen (Strg+V).');
+              final left = (r['total'] as int) - rows.length;
+              say(left > 0 ? 'Nur die ersten ${rows.length} Zeilen kopiert, $left fehlen: Für alle »Als Excel-Datei« oder »Als CSV« nehmen.' : '${counted(rows.length, 'Zeile', 'Zeilen')} kopiert: In Excel einfügen (Strg+V).', error: left > 0);
             }), tip: 'Die ganze Tabelle (die Zeilen der Ansicht) in die Zwischenablage, wie Excel sie einfügt'),
             Act(W.csvExcel, id: 'csv.excel', () => _do(() => _export({'what': 'csv_excel', 'region': place.item, 'view': view.spec}, (r) => 'Geschrieben: ${r['file']} (Strichpunkt, Dezimalkomma: Excel öffnet sie mit einem Doppelklick)')), tip: 'Eine CSV-Datei, wie Excel auf Deutsch sie öffnet'),
             Act(W.csv, id: 'csv', () => _do(() => _export({'what': 'csv', 'region': place.item, 'view': view.spec}, (r) => 'Geschrieben: ${r['file']}'))),
@@ -1439,26 +1502,50 @@ extension _Data on App {
             : () {
                 // Down each picked column of data, the value of its first picked row.
                 final (r0, r1, c0, c1) = nav!.range;
-                final first = _row(r0)?.$1;
-                if (first == null || r1 == r0) return;
-                final sets = <Json>[
-                  for (var k = c0; k <= c1 && k < n; k++)
-                    if (columns[k]['logic'] == null)
-                      for (var r = r0 + 1; r <= r1 && r < total; r++)
-                        if (_row(r)?.$2 case final int number) {'row': number, 'column': columns[k]['name'], 'value': first[columns[k]['name']]},
-                ];
-                if (sets.isEmpty) return say('Nichts auszufüllen: Die gewählten Spalten sind berechnet.', error: true);
-                _do(() => _patch({'set': sets}, (r) => '${sets.length} Zellen ausgefüllt. ${outcome(r)}'));
+                if (r1 == r0 || r0 >= total) return;
+                _atRows(moves, () async {
+                  await _fetchRows(r0, r1);
+                  final first = _row(r0)!.$1;
+                  final sets = <Json>[
+                    for (var k = c0; k <= c1 && k < n; k++)
+                      if (takes(columns[k]))
+                        for (var r = r0 + 1; r <= r1 && r < total; r++) cellOf(columns[k], _row(r)!.$2, first[columns[k]['name']]),
+                  ];
+                  if (sets.isEmpty) return say('Nichts auszufüllen: Die gewählten Spalten sind berechnet.', error: true);
+                  await _patch({'set': sets}, (r) => '${sets.length} Zellen ausgefüllt. ${outcome(r)}');
+                });
+              },
+        clear: nav == null || !plain
+            ? null
+            : () {
+                final (r0, r1, c0, c1) = nav!.range;
+                _atRows(moves, () async {
+                  await _fetchRows(r0, r1);
+                  final sets = <Json>[
+                    for (var k = c0; k <= c1 && k < n; k++)
+                      if (takes(columns[k]))
+                        for (var r = r0; r <= r1 && r < total; r++) cellOf(columns[k], _row(r)!.$2, null),
+                  ];
+                  if (sets.isEmpty) return say('Nichts zu leeren: Die gewählten Spalten sind berechnet.', error: true);
+                  await _patch({'set': sets}, (r) => '${sets.length} Zellen geleert. ${outcome(r)}');
+                });
               },
         editing: (on) => _cellTyping = on,
         copied: nav == null
             ? null
             : () {
                 final (r0, r1, c0, c1) = nav!.range;
-                return [
+                String block() => [
                   // As Excel writes cells here, so that they are pasted there as the values they are.
-                  for (var r = r0; r <= r1 && r < total; r++) [for (var k = c0; k <= c1 && k < n; k++) switch (_row(r)?.$1[columns[k]['name']]) { final num v => germanNumber(v), final bool v => shown(v), null => '', final v => shownAs(v, typeOf(columns[k])) }].join('\t'),
+                  for (var r = r0; r <= r1 && r < total; r++) [for (var k = c0; k <= c1 && k < n; k++) cellOfBlock(_row(r)!.$1[columns[k]['name']], typeOf(columns[k]))].join('\t'),
                 ].join('\n');
+                if ([for (var p = r0 ~/ App.pageRows; p <= r1 ~/ App.pageRows && p * App.pageRows < total; p++) p].every(_pages.containsKey)) return block();
+                _atRows(moves, () async {
+                  await _fetchRows(r0, r1);
+                  await host.copy(block());
+                  say('${counted((r1 < total ? r1 : total - 1) - r0 + 1, 'Zeile', 'Zeilen')} kopiert.');
+                });
+                return null;
               },
         paste: nav == null || !plain || stack
             ? null
@@ -1467,32 +1554,39 @@ extension _Data on App {
                 // below the table makes new rows; what would fall on a calculated column
                 // or beside the table is left out and counted.
                 final (top, left) = nav!.at;
-                final sets = <Json>[], more = <Json>[];
-                var skipped = 0;
-                final lines = text.replaceAll('\r', '').split('\n');
-                if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
-                for (final (i, line) in lines.indexed) {
-                  final beyond = top + i >= total;
-                  final number = beyond ? null : _row(top + i)?.$2;
-                  final fresh = <String, dynamic>{};
-                  for (final (j, value) in line.split('\t').indexed) {
-                    final c = left + j < n ? columns[left + j] : null;
-                    if ((number == null && !beyond) || c == null || c['logic'] != null) {
-                      skipped++;
-                    } else if (beyond) {
-                      fresh[c['name'] as String] = typed(value, c['dtype'] as String?);
-                    } else {
-                      sets.add({'row': number, 'column': c['name'], 'value': typed(value, c['dtype'] as String?)});
+                final lines = blockOf(text);
+                _atRows(moves, () async {
+                  await _fetchRows(top, top + lines.length - 1);
+                  final sets = <Json>[], more = <Json>[];
+                  var skipped = 0;
+                  for (final (i, line) in lines.indexed) {
+                    final number = top + i >= total ? null : _row(top + i)!.$2;
+                    final fresh = <String, dynamic>{}, parts = <String, Json>{};
+                    for (final (j, value) in line.indexed) {
+                      final c = left + j < n ? columns[left + j] : null;
+                      if (c == null || !takes(c)) {
+                        skipped++;
+                      } else if (number != null) {
+                        sets.add(cellOf(c, number, entered(c, value)));
+                      } else if (c['of'] != null) {
+                        (parts['${c['of']}'] ??= {})['${c['field']}'] = entered(c, value);
+                      } else {
+                        fresh['${c['name']}'] = entered(c, value);
+                      }
                     }
+                    // (The fields of an opened struct are one value of its column.)
+                    for (final e in parts.entries) {
+                      fresh[e.key] = jsonEncode(e.value);
+                    }
+                    if (fresh.isNotEmpty) more.add(fresh);
                   }
-                  if (fresh.isNotEmpty) more.add(fresh);
-                }
-                if (sets.isEmpty && more.isEmpty) return say('Nichts eingefügt: Die Zellen sind berechnet oder liegen neben der Tabelle.', error: true);
-                final count = sets.length + more.fold<int>(0, (a, r) => a + r.length);
-                _do(() => _patch({
-                  if (sets.isNotEmpty) 'set': sets,
-                  if (more.isNotEmpty) 'insert': {'rows': more},
-                }, (r) => '$count Werte eingefügt${more.isEmpty ? '' : ', ${more.length} neue Zeilen'}${skipped > 0 ? ', $skipped ausgelassen (berechnet oder neben der Tabelle)' : ''}. ${outcome(r)}'));
+                  if (sets.isEmpty && more.isEmpty) return say('Nichts eingefügt: Die Zellen sind berechnet oder liegen neben der Tabelle.', error: true);
+                  final count = sets.length + more.fold<int>(0, (a, r) => a + r.length);
+                  await _patch({
+                    if (sets.isNotEmpty) 'set': sets,
+                    if (more.isNotEmpty) 'insert': {'rows': more},
+                  }, (r) => '$count Werte eingefügt${more.isEmpty ? '' : ', ${more.length} neue Zeilen'}${skipped > 0 ? ', $skipped ausgelassen (berechnet oder neben der Tabelle)' : ''}. ${outcome(r)}');
+                });
               },
         head: (r) {
           if (r >= total) return const RowHead('+', tip: 'Neue Zeile: einen Wert in eine ihrer Zellen tippen');
@@ -1520,7 +1614,12 @@ extension _Data on App {
     to = to.trim();
     if (to.isEmpty || to == name || !await _freeHere()) return;
     if (pickedName == name) pickedName = to;
-    await _change('rename_column', {'region': place.item, 'name': name, 'to': to}, (_) => 'Spalte $name heißt jetzt $to.');
+    await _change('rename_column', {'region': place.item, 'name': name, 'to': to}, (_) {
+      // The view follows the column.
+      if (view.filter.remove(name) case final text?) view.filter[to] = text;
+      view.sort = [for (final s in view.sort) s['column'] == name ? {...s, 'column': to} : s];
+      return 'Spalte $name heißt jetzt $to.';
+    });
   }
 
   Future<void> _moveColumn(String name, int at) async {
@@ -1535,6 +1634,19 @@ extension _Data on App {
     if (n == null || n.anchor == null || n.anchor == n.at) return null;
     final (r0, r1, c0, c1) = n.range;
     if (r1 - r0 > 5000) return null;
+    // (A sum of the rows that happen to be here already would be a wrong one.)
+    final last = r1 < total ? r1 : total - 1;
+    if (![for (var p = r0 ~/ App.pageRows; p <= last ~/ App.pageRows; p++) p].every(_pages.containsKey)) {
+      if (_summing != (r0, r1)) {
+        _summing = (r0, r1);
+        _do(() async {
+          await _fetchRows(r0, r1);
+          _changed();
+        });
+      }
+      return 'Summe wird gerechnet …';
+    }
+    _summing = null;
     final numbers = <num>[
       for (var r = r0; r <= r1; r++)
         for (var k = c0; k <= c1 && k < columns.length; k++)
@@ -1545,9 +1657,6 @@ extension _Data on App {
     return 'Summe ${shown(sum)} · Mittel ${shown(sum / numbers.length)} · Anzahl ${numbers.length}';
   }
 
-  /// What became of the workbook, in a line above its data that stays until it is
-  /// closed: how far its formulas run here, the way to the one that does not, and how
-  /// to go on without the workbook.
   /// Where the data came from and what happened to it outside the app: a file that is
   /// newer now (to take in), files another program wrote (to keep or take back).
   List<Part> _sources() {
@@ -1585,6 +1694,9 @@ extension _Data on App {
     _ => 'Sie ist hier nicht nachzubauen',
   };
 
+  /// What became of the workbook, in a line above its data that stays until it is
+  /// closed: how far its formulas run here, the way to the one that does not, and how
+  /// to go on without the workbook.
   List<Part> _arrival() {
     if (!hasBook || _kept('closed').contains(place.store)) return const [];
     final (polars, all, _) = _moved;

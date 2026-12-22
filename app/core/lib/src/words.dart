@@ -290,6 +290,8 @@ const keysOf = {
   'chart': 'Alt+F1',
   'replace': 'Strg+H',
   'to.excel': 'Strg+S',
+  'undo': 'Strg+Z',
+  'redo': 'Strg+Y',
 };
 
 /// The command a key pressed stands for (see [keysOf]): `key` as the browser and Flutter

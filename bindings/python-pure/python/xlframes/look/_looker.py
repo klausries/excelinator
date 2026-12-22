@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from xlframes.formula import col_name, parse_cell_ref
+from xlframes.model._rust import ascii_lower
 from xlframes.model._style import Style
 from xlframes.xlsx import KIND_NUMBER, Book
 
@@ -92,13 +93,6 @@ def now_serial(*, date1904: bool) -> float:
     """The current local time (the clock a user of Excel sees) as a serial date."""
     secs = (dt.datetime.now() - dt.datetime(1970, 1, 1)).total_seconds()  # noqa: DTZ001, DTZ005 - local time, as in Excel
     return (24107.0 if date1904 else 25569.0) + secs / 86400.0
-
-
-_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-
-
-def _ascii_lower(s: str) -> str:
-    return s.translate(_LOWER)
 
 
 _DEFAULT = Source(kind="default")
@@ -248,7 +242,7 @@ class Looker:
         sheet = s
         if bang:
             name = prefix.strip("'").replace("''", "'")
-            found = next((k for k, x in enumerate(book.sheets) if _ascii_lower(x.name) == _ascii_lower(name)), None)
+            found = next((k for k, x in enumerate(book.sheets) if ascii_lower(x.name) == ascii_lower(name)), None)
             if found is None:
                 return None
             sheet = found

@@ -34,7 +34,10 @@ class Bridge:
         self.folder.mkdir()
         self.env = dict(os.environ, XL_HOME=str(tmp / "home"), XL_SITE=str(SITE), XL_BROWSER="none", XL_WAIT="60", XL_PORT=str(self.port))
         self.url = "http://127.0.0.1:%d/" % self.port
-        self.browser = subprocess.Popen([CHROME, "--headless=new", "--user-data-dir=%s" % (tmp / "chrome"), "--no-first-run", *(["--no-sandbox"] if os.environ.get("CI") else []), self.url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The service starts; the address with the key is the one to open.
+        self.address = self.run("open").stdout.strip()
+        assert self.address.startswith(self.url + "?key=")
+        self.browser = subprocess.Popen([CHROME, "--headless=new", "--user-data-dir=%s" % (tmp / "chrome"), "--no-first-run", *(["--no-sandbox"] if os.environ.get("CI") else []), self.address], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def run(self, *args, folder=None, stdin=None, **env):
         return subprocess.run([sys.executable, str(XL), "--folder", str(folder or self.folder), *args], env=dict(self.env, **env), input=stdin, capture_output=True, text=True, timeout=180)
@@ -44,9 +47,10 @@ class Bridge:
         assert done.returncode == 0, done.stdout + done.stderr
         return done.stdout
 
-    def ask(self, path, method="GET", headers=None, body=None):
+    def ask(self, path, method="GET", headers=None, body=None, key=True):
+        headers = dict({"Cookie": "xl-%d=%s" % (self.port, self.address.split("=")[1])} if key else {}, **(headers or {}))
         try:
-            with urllib.request.urlopen(urllib.request.Request(self.url + path, data=body, method=method, headers=headers or {})) as a:
+            with urllib.request.urlopen(urllib.request.Request(self.url + path, data=body, method=method, headers=headers)) as a:
                 return a.status, a.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
@@ -119,7 +123,7 @@ def test_the_same_tools_as_an_mcp_server_and_after_the_service_ended(bridge):
     bridge.browser.terminate()
     bridge.browser.wait()
     alone = bridge.run("call", "list_workbooks", XL_WAIT="3")
-    assert alone.returncode == 1 and "open http://127.0.0.1:%d/ in a browser" % bridge.port in alone.stderr
+    assert alone.returncode == 1 and "open %s in a browser" % bridge.address in alone.stderr
 
 
 def test_only_this_machines_page_and_programs_are_served(bridge):
@@ -137,8 +141,47 @@ def test_only_this_machines_page_and_programs_are_served(bridge):
     assert bridge.ask("files/%s/a.txt" % key, headers={"Host": "example.com"})[0] == 403
     assert bridge.ask("files/%s/a.txt" % key, "PUT", body=b"x")[0] == 403
     assert bridge.ask("files/%s/a.txt" % key, "PUT", own, b"new")[0] == 200 and (bridge.folder / "a.txt").read_text() == "new"
+    # Not another user of the machine, who has no key: nothing is said, given or taken.
+    for path, method in [("bridge/hello", "GET"), ("bridge/next", "POST"), ("bridge/done", "POST"), ("files/%s/" % key, "GET"), ("files/%s/a.txt" % key, "GET"), ("files/%s/a.txt" % key, "DELETE")]:
+        assert bridge.ask(path, method, own, b"{}" if method == "POST" else None, key=False)[0] == 403
+    assert (bridge.folder / "a.txt").is_file()
+    # A job is not taken by what an image of another site can ask.
+    assert bridge.ask("bridge/next")[0] == 405
+    # An upload that breaks off changes nothing.
+    with socket.create_connection(("127.0.0.1", bridge.port)) as s:
+        s.sendall(("PUT /files/%s/a.txt HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Xl: %s\r\nContent-Length: 100\r\n\r\nhalf" % (key, bridge.port, bridge.address.split("=")[1])).encode())
+        s.shutdown(socket.SHUT_WR)
+        assert b" 400 " in s.recv(1000).split(b"\r\n")[0]
+    assert (bridge.folder / "a.txt").read_text() == "new" and not [f for f in os.listdir(bridge.folder) if ".new~" in f]
     # A line is taken only from a program that can read the service's secret.
     assert bridge.ask("bridge/line", "POST", own, json.dumps({"folder": "/", "line": "{}"}).encode())[0] == 403
+
+
+def test_what_cannot_be_written_is_said_and_a_version_stays(bridge):
+    shutil.copy(ROOT / "docs/demo/sales-plan.xlsx", bridge.folder / "plan.xlsx")
+    bridge.call("open_workbook", path="plan.xlsx")
+    # (A folder of that name stands for a file another program holds.)
+    (bridge.folder / "held.xlsx").mkdir()
+    (bridge.folder / "held.xlsx/x").write_text("")
+    failed = bridge.run("call", "export_workbook", "store=plan.xlsx.store", "path=held.xlsx")
+    assert failed.returncode == 1 and "held.xlsx" in failed.stdout + failed.stderr
+    assert "written: new.xlsx" in bridge.call("export_workbook", store="plan.xlsx.store", path="new.xlsx")
+
+    # A path in a cell is a value, not the name of a file.
+    where = str(bridge.folder.resolve() / "q1.pdf")
+    first = json.loads(bridge.call("read_region", store="plan.xlsx.store", region="Sales", limit=1))["rows"][0]
+    text = next(k for k, v in first.items() if isinstance(v, str))
+    bridge.call("change_rows", store="plan.xlsx.store", region="Sales", set=[{"row": 0, "column": text, "value": where}])
+    assert json.loads(bridge.call("read_region", store="plan.xlsx.store", region="Sales", limit=1))["rows"][0][text] == where
+
+    # What was kept under a name is there after the page was elsewhere.
+    bridge.call("save_version", store="plan.xlsx.store", name="first")
+    bridge.call("change_rows", store="plan.xlsx.store", region="Sales", set=[{"row": 0, "column": text, "value": "other"}])
+    other = bridge.folder.parent / "other"
+    other.mkdir()
+    bridge.run("call", "list_workbooks", folder=other)
+    bridge.call("restore_version", store="plan.xlsx.store", name="first")
+    assert json.loads(bridge.call("read_region", store="plan.xlsx.store", region="Sales", limit=1))["rows"][0][text] == where
 
 
 def test_the_page_is_fetched_once_from_a_release(tmp_path, monkeypatch):

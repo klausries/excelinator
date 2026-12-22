@@ -74,8 +74,9 @@ pub fn polars(formula: &str, columns: &[String]) -> Result<String, String> {
         return Ok(f.to_string());
     }
     let (func, arg) = parts(f)?;
-    let col = |n: &str| columns.iter().find(|c| c.eq_ignore_ascii_case(n)).map(|c| format!("pl.col({})", serde_json::to_string(c).unwrap_or_default())).ok_or_else(|| format!("{n} is no column of the table"));
-    let body = inner(&arg, &col)?.replace('^', "**");
+    let col = |n: &str| columns.iter().find(|c| c.eq_ignore_ascii_case(n)).map(|c| format!("pl.col({})", serde_json::to_string(c).unwrap_or_default().replace('^', "\u{1}"))).ok_or_else(|| format!("{n} is no column of the table"));
+    // (The sign for a power, not one in the name of a column.)
+    let body = inner(&arg, &col)?.replace('^', "**").replace('\u{1}', "^");
     let method = match func {
         "SUM" => "sum",
         "AVERAGE" => "mean",
@@ -97,17 +98,37 @@ pub fn excel(formula: &str, table: &str, columns: &[String]) -> Result<String, S
     Ok(match (func, single) {
         ("SUM", _) => format!("SUMPRODUCT({body})"),
         (f @ ("AVERAGE" | "MIN" | "MAX" | "COUNT"), true) => format!("{f}({body})"),
-        ("AVERAGE", false) => format!("SUMPRODUCT({body})/ROWS({table})"),
+        // (As the mean of Polars: over the rows in which every column it names has a value.)
+        ("AVERAGE", false) => format!("SUMPRODUCT({body})/SUMPRODUCT({})", with_values(&arg, &col)?),
         (f, _) => return Err(format!("{f} of a calculation has no formula in Excel: in formulas only SUMME of a calculation, and the others of a column")),
     })
 }
 
+/// 1 for a row in which every column a calculation names has a value: `(T[a]<>"")*(T[b]<>"")`.
+fn with_values(arg: &Expr, column: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
+    let named = std::cell::RefCell::new(Vec::<String>::new());
+    inner(arg, &|n: &str| {
+        let c = column(n)?;
+        let mut all = named.borrow_mut();
+        if !all.contains(&c) {
+            all.push(c.clone());
+        }
+        Ok(c)
+    })?;
+    let mut named = named.into_inner();
+    // (One comparison alone is a truth, which SUMPRODUCT does not add up.)
+    if named.len() == 1 {
+        named.extend_from_within(..);
+    }
+    Ok(named.iter().map(|c| format!("({c}<>\"\")")).collect::<Vec<_>>().join("*"))
+}
+
 /// What a measure is, for a formula of Excel: a function (`sum`, `mean`, `min`, `max`,
 /// `count`, `median`) of a column, or of a calculation of the row (written with `column`
-/// writing each column it names).
+/// writing each column it names) with what is 1 where each of these has a value.
 pub enum Shape {
     Column(&'static str, String),
-    Calculation(&'static str, String),
+    Calculation(&'static str, String, String),
 }
 
 /// The shape of a measure (see [`Shape`]); Err for one written in Polars.
@@ -128,7 +149,7 @@ pub fn shape(formula: &str, column: &dyn Fn(&str) -> Result<String, String>) -> 
     if matches!(arg, Expr::Name { .. } | Expr::Structured { .. } | Expr::Ref { .. }) {
         Ok(Shape::Column(how, inner(&arg, &|n: &str| Ok(n.to_string()))?))
     } else {
-        Ok(Shape::Calculation(how, inner(&arg, column)?))
+        Ok(Shape::Calculation(how, inner(&arg, column)?, with_values(&arg, column)?))
     }
 }
 
@@ -192,7 +213,7 @@ fn again(b: &dyn Backend, dir: &Path, table: &str, name: &str) -> Result<(), Str
         }))
         .collect();
     for (column, formula) in naming {
-        crate::tables::set_formula(b, dir, table, &column, Some(&formula))?;
+        crate::tables::formula_again(b, dir, table, &column, &formula)?;
     }
     Ok(())
 }

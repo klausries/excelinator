@@ -48,10 +48,11 @@ from xlframes.formula import (
 )
 from xlframes.frame._typed import Area, cell_index, frame_of
 from xlframes.model import parse_u32
+from xlframes.model._rust import eq_ascii
 from xlframes.xlsx import KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT, Book
 
 from ._model import Known, NamedCell, Region, RegionColumn, RegionError, RegionKind, RowException
-from ._text import ascii_eq, debug, debug_list, is_alphabetic, is_alphanumeric, trim
+from ._text import debug, debug_list, is_alphabetic, is_alphanumeric, trim
 
 __all__ = [
     "CellIndex", "area_of", "dtype_name", "moment_dtype", "region_frame", "regions", "regions_like", "unstructured",
@@ -242,7 +243,7 @@ def _defined(book: Book) -> dict[tuple[int, int, int], str]:
         if not bang:
             continue
         sheet = sheet.strip("'").replace("''", "'")
-        s = next((k for k, x in enumerate(book.sheets) if ascii_eq(x.name, sheet)), None)
+        s = next((k for k, x in enumerate(book.sheets) if eq_ascii(x.name, sheet)), None)
         r = parse_cell_ref(cell)
         if s is None or r is None:
             continue
@@ -607,8 +608,8 @@ def written_cells(regions: Sequence[Region], book: Book) -> list[tuple[int, int,
         count[key] = count.get(key, 0) + 1
 
     def taken(n: str) -> bool:
-        return any(r.kind == "table" and ascii_eq(r.name, n) for r in regions) or any(
-            ascii_eq(d.name, n) for d in book.defined_names
+        return any(r.kind == "table" and eq_ascii(r.name, n) for r in regions) or any(
+            eq_ascii(d.name, n) for d in book.defined_names
         )
 
     return [x for x in cells if _plain_name(x[3]) and count[x[3].lower()] == 1 and not taken(x[3])]
@@ -633,7 +634,7 @@ def _sheet_of(book: Book, home: Region, prefix: str | None) -> int | None:
     if prefix is None:
         return home.area.sheet
     n = prefix.rstrip("!").strip("'").replace("''", "'")
-    return next((k for k, x in enumerate(book.sheets) if ascii_eq(x.name, n)), None)
+    return next((k for k, x in enumerate(book.sheets) if eq_ascii(x.name, n)), None)
 
 
 def _structured(formula: str, lookup: _Lookup, home: Region, row: int, book: Book) -> str | None:
@@ -717,7 +718,7 @@ def unstructured(logic: str, regions: Sequence[Region], home: Region, row: int, 
         return inner.replace("''", "\x01").replace("'", "").replace("\x01", "'")
 
     def column(t: Region, name: str) -> int:
-        got = next((c.col for c in t.columns if ascii_eq(c.name, name)), None)
+        got = next((c.col for c in t.columns if eq_ascii(c.name, name)), None)
         if got is None:
             have = debug_list(c.name for c in t.columns)
             raise RegionError(f"{debug(t.name)} has no column {debug(name)}; its columns are {have}")
@@ -736,7 +737,7 @@ def unstructured(logic: str, regions: Sequence[Region], home: Region, row: int, 
             return own_row(column(home, strip(inner[1:])))
         if table is None:
             raise RegionError(f"{spec} needs the name of its table (Table{spec})")
-        t = next((r for r in regions if r.kind == "table" and ascii_eq(r.name, table)), None)
+        t = next((r for r in regions if r.kind == "table" and eq_ascii(r.name, table)), None)
         if t is None:
             have = debug_list(r.name for r in regions if r.kind == "table")
             raise RegionError(f"there is no table {debug(table)}; the tables are {have}")
@@ -775,13 +776,13 @@ def unstructured(logic: str, regions: Sequence[Region], home: Region, row: int, 
             return None
         # In a column of a table, the bare name of one of its columns is that column in the own row.
         if home.kind == "table":
-            col = next((c for c in home.columns if ascii_eq(c.name, x.text)), None)
+            col = next((c for c in home.columns if eq_ascii(c.name, x.text)), None)
             if col is not None:
                 return own_row(col.col)
-        if any(ascii_eq(d.name, x.text) for d in book.defined_names):
+        if any(eq_ascii(d.name, x.text) for d in book.defined_names):
             return None
         cells = written_cells(regions, book)
-        hit = next((c for c in cells if ascii_eq(c[3], x.text)), None)
+        hit = next((c for c in cells if eq_ascii(c[3], x.text)), None)
         if hit is not None:
             return Ref(prefix=sheet_prefix(hit[0]), ref_kind=RefKind.CELL, text=f"${col_name(hit[2] + 1)}${hit[1] + 1}")
         if not problem:

@@ -439,18 +439,38 @@ extension _Frame on App {
     for (final s in sheets) _to(s['name'] as String, Place(place.store, Level.book, s['name'] as String), tip: '${s['rows']} Zeilen × ${s['cols']} Spalten', on: s['name'] == place.item),
   ];
 
+  /// Opens a file of the workspace.
+  Future<void> _open(String name) async {
+    final r = await _api('open', {'file': name});
+    await _api('run', {'store': r['store']});
+    home = false;
+    await _go(Place(r['store'] as String));
+    // (What became of the workbook stands above its data: see `_arrival`.)
+    _keep('closed', r['store'] as String, false);
+    if (hasBook) say('$name ist geöffnet.');
+  }
+
+  /// Puts a file into the workspace and opens it. One of the same name that is there already
+  /// is replaced only if the person says so; else the new one gets a name of its own.
+  Future<void> _add(String name, List<int> bytes) async {
+    final files = {for (final f in list((ws = await _api('workspace'))['files'])) '${f['name']}'.toLowerCase()};
+    var as = name;
+    final there = files.contains(name.toLowerCase());
+    if (!there || !await backend.holds(name, bytes)) {
+      if (there) {
+        final dot = name.lastIndexOf('.'), stem = dot < 0 ? name : name.substring(0, dot), end = dot < 0 ? '' : name.substring(dot);
+        for (var k = 2; files.contains(as.toLowerCase()); k++) {
+          as = '$stem ($k)$end';
+        }
+        if (await host.confirm('Hier gibt es schon eine Datei $name. Soll die neue sie ersetzen? Die Daten daraus werden dann neu gelesen. (Abbrechen: Die neue kommt als $as dazu.)')) as = name;
+      }
+      await backend.upload!(as, bytes);
+    }
+    await _open(as);
+  }
+
   /// The start: the Excel files of the workspace, to open or to add.
   List<Part> _startPage() {
-    Future<void> open(String name) async {
-      final r = await _api('open', {'file': name});
-      await _api('run', {'store': r['store']});
-      home = false;
-      await _go(Place(r['store'] as String));
-      // (What became of the workbook stands above its data: see `_arrival`.)
-      _keep('closed', r['store'] as String, false);
-      if (hasBook) say('$name ist geöffnet.');
-    }
-
     Future<void> paste(String text) async {
       if (text.trim().isEmpty) return;
       final names = {for (final s in list(ws?['stores'])) '${s['name']}'.toLowerCase()};
@@ -481,10 +501,7 @@ extension _Frame on App {
           paste: (text) => _do(() => paste(text)),
           file: upload == null
               ? null
-              : (name, bytes) => _do(() async {
-                  await upload(name, bytes);
-                  await open(name);
-                }),
+              : (name, bytes) => _do(() => _add(name, bytes)),
         ),
         // The first start: what this is, in three sentences, and something to try it on.
         if (files.isEmpty && stores.isEmpty && upload != null) ...[
@@ -492,7 +509,7 @@ extension _Frame on App {
           const Words('Hier arbeiten Sie mit den Tabellen Ihrer Excel-Mappen wie in Excel: Werte ändern, filtern, auswerten. Die Formeln rechnen mit, und was Excel rechnen würde, steht daneben. Die Mappe selbst bleibt unverändert, bis Sie sie als Excel-Datei speichern.'),
           Act(W.sample, id: 'sample', () => _do(() async {
             final r = await _api('sample');
-            await open('${r['file']}');
+            await _open('${r['file']}');
           }), tip: 'Eine kleine Mappe mit Umsätzen und Formeln, zum Ausprobieren'),
         ],
         const Words('In drei Schritten zur Datenbank', Tone.title),
@@ -515,7 +532,7 @@ extension _Frame on App {
                 Words(store == null ? 'noch nicht geöffnet' : book || isData(name) ? 'geöffnet' : 'geöffnet, arbeitet ohne die Mappe', Tone.soft, store == null || book || isData(name) ? null : 'Die Mappe wurde abgelöst: Die Daten mit ihren Formeln sind das Dokument'),
                 if (store == null || name.toLowerCase().endsWith('.parquet')) const Words('') else Act(W.refresh, id: 'refresh', () => _do(() => _refresh(store, name)), tip: 'Die Datei hat neue Zahlen: Ihre Zeilen kommen in die Tabellen hier. Formeln, Namen und alles, was hier geändert wurde, bleiben'),
                 Act(store == null ? W.open : W.reopen, id: store == null ? 'open' : 'reopen', () => _do(() async {
-                  if (store == null || await host.confirm('$name neu einlesen? Was hier seit dem Öffnen geändert wurde, wird durch den Inhalt der Datei ersetzt.')) await open(name);
+                  if (store == null || await host.confirm('$name neu einlesen? Was hier seit dem Öffnen geändert wurde, wird durch den Inhalt der Datei ersetzt.')) await _open(name);
                 }), tip: store == null ? null : 'Die Datei noch einmal lesen; was hier geändert wurde, wird ersetzt'),
               ]);
             }(),
@@ -525,8 +542,7 @@ extension _Frame on App {
           Act(W.addBook, id: 'add.book', tip: 'Eine Excel-Mappe, eine Parquet-Datei oder eine CSV-Datei', () => _do(() async {
             final file = await host.pickWorkbook();
             if (file == null) return;
-            await upload(file.$1, file.$2);
-            await open(file.$1);
+            await _add(file.$1, file.$2);
           })),
         if (backend.openFolder case final open?)
           Act(W.openFolder, id: 'open.folder', () => _do(() async {

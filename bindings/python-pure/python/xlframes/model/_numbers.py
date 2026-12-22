@@ -7,6 +7,7 @@ Ports of `xl_serial` and of the number-format helpers of `xl_cells::model`.
 from __future__ import annotations
 
 import math
+import re
 from enum import Enum
 
 __all__ = ["MAX_SERIAL_1900", "MAX_SERIAL_1904", "DateSystem", "IsoDate", "builtin_num_format",
@@ -14,27 +15,21 @@ __all__ = ["MAX_SERIAL_1900", "MAX_SERIAL_1904", "DateSystem", "IsoDate", "built
            "parse_u32", "parse_usize", "serial_from_ymd", "weekday", "ymd_from_serial"]  # fmt: skip
 
 _SPECIAL = {"inf", "+inf", "-inf", "infinity", "+infinity", "-infinity", "nan", "+nan", "-nan"}
-_NUMBER_CHARS = frozenset("0123456789+-.eE")
+_NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def parse_f64(s: str) -> float | None:
     """Rust's `str::parse::<f64>`: no whitespace, no underscores; `inf` and `nan` in any case."""
-    if s.lower() in _SPECIAL:
-        return float(s)
-    if not s or not set(s) <= _NUMBER_CHARS:
+    if _NUMBER.fullmatch(s) is None and s.lower() not in _SPECIAL:
         return None
-    try:
-        return float(s)
-    except ValueError:
-        return None
+    return float(s)
 
 
 def _parse_int(s: str, lo: int, hi: int) -> int | None:
-    body = s[1:] if s[:1] in ("+", "-") else s
-    if not body or not all("0" <= c <= "9" for c in body):
-        return None
-    if s.startswith("-") and lo == 0:
-        return None
+    if not (s.isascii() and s.isdigit()):  # the plain case first: this is asked for every cell
+        body = s[1:] if s[:1] in ("+", "-") else s
+        if not (body.isascii() and body.isdigit()) or (s.startswith("-") and lo == 0):
+            return None
     n = int(s)
     return n if lo <= n <= hi else None
 

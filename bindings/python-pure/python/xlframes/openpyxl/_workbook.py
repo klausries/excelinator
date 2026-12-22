@@ -48,7 +48,7 @@ from xlframes.openpyxl.worksheet.pagebreak import ColBreak, RowBreak
 from xlframes.openpyxl.worksheet.properties import WorksheetProperties
 from xlframes.openpyxl.worksheet.protection import SheetProtection
 from xlframes.openpyxl.worksheet.views import SheetViewList
-from xlframes.xlsx import warn_lost
+from xlframes.xlsx import Book, warn_lost
 from xlframes.xlsx.compat import Writer
 
 __all__ = ["CalcReport", "Workbook", "number"]
@@ -159,6 +159,8 @@ class Workbook:
         self.defined_names = DefinedNames()
         #: The bytes of the file this workbook was loaded from.
         self._original: bytes | None = None
+        #: The same file as it was read, for telling at saving what changed.
+        self._original_book: Book | None = None
         #: Its styles, by index, as descriptions and as objects.
         self._specs: list[str] | None = None
         self._style_objects: list[StyleKey] | None = None
@@ -530,7 +532,7 @@ class Workbook:
             w.set_workbook_xml(name, xml)
         self._write_properties(w)
         if self._original is not None:
-            data, self._kept_original = w.to_bytes_onto(self._original)
+            data, self._kept_original = w.to_bytes_onto(self._original, self._original_book)
             if not self._kept_original:
                 warn_lost(self._original, data)
             return data

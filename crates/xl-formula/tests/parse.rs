@@ -111,4 +111,9 @@ fn rejects_invalid_input() {
 fn deep_nesting_is_an_error_not_a_crash() {
     let f = format!("{}1{}", "(".repeat(5000), ")".repeat(5000));
     assert!(parse(&f).is_err());
+    // Chains nest too: each step holds the one before.
+    assert!(parse(&format!("1{}", "%".repeat(5000))).is_err());
+    assert!(parse(&format!("1{}", "+1".repeat(50_000))).is_err());
+    assert!(parse(&format!("1{}", "+1".repeat(4_000))).is_ok());
+    assert!(parse("50%%").is_ok());
 }

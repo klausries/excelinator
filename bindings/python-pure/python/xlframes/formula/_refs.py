@@ -8,10 +8,13 @@ the same relative form; that is what makes a block of cells one column-wise comp
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ._parse import MAX_COL, MAX_ROW, ascii_upper
+from xlframes.model._rust import ascii_upper
+
+from ._parse import MAX_COL, MAX_ROW
 from ._tree import (
     Apply,
     Array,
@@ -68,6 +71,7 @@ def _uint(digits: str) -> int | None:
     return n if n < 2**32 else None
 
 
+@lru_cache(1 << 16)
 def parse_cell_ref(text: str) -> CellRef | None:
     """The cell of a `RefKind.CELL` text such as `$B$12`."""
     abs_col, rest = _piece(text)

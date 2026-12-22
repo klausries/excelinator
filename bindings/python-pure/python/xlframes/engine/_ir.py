@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from enum import Enum
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -79,6 +80,11 @@ class Lit(BaseModel):
     value: bool | int | float | str | Series | None = None
 
 
+@lru_cache(1024)
+def _function(name: str, params: str) -> F:
+    return F(name=name, params=params)
+
+
 NodeKind = Literal["col", "lit", "bin", "fn", "when", "cast"]
 
 
@@ -100,7 +106,7 @@ class Expr:
         return self._f(name, *args, params=params)
 
     def _f(self, name: str, *args: Expr, params: str = "") -> Expr:
-        return Expr("fn", F(name=name, params=params), (self, *args))
+        return Expr("fn", _function(name, params), (self, *args))
 
     def _bin(self, op: Op, other: Expr) -> Expr:
         return Expr("bin", op, (self, other))

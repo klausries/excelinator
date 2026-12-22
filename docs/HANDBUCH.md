@@ -1106,11 +1106,17 @@ heißen wie im Arbeitsordner eines Servers nach ihrem Namen (`a.xlsx`), nicht na
 Unterordnern; ein Pfad des Rechners, der in den Ordner zeigt, wird zum Namen. Versteckte Ordner (`.git`) und
 `node_modules` sieht die Seite nicht; mehr als 20 000 Dateien lehnt der Dienst ab.
 
-**Wer den Dienst ansprechen darf.** Nur der eigene Rechner: Der Dienst lauscht auf `127.0.0.1`, prüft `Host` und
-`Origin` jeder Anfrage und nimmt alles außer Lesen nur mit einem Kopf, den die Seite einer fremden Adresse nicht
-ohne Rückfrage senden kann. Zeilen an die Seite nimmt er nur von Programmen, die sein Geheimnis lesen können
-(`~/.cache/excelinator/hub-PORT.json`, nur für den Nutzer lesbar), und Dateien gibt er nur aus Ordnern, die ein
-solches Programm genannt hat. Andere Programme desselben Nutzers können den Dienst ansprechen.
+**Wer den Dienst ansprechen darf.** Nur, wer seinen Schlüssel hat (`~/.cache/excelinator/key`, nur für den Nutzer
+lesbar): die Programme des Nutzers und der Browser, in dem die Seite über die Adresse mit dem Schlüssel geöffnet wurde
+(`xl.py open` zeigt sie an und nennt sie). Der Browser behält ihn als Cookie, das er nur dieser Adresse schickt und
+nie auf Anfrage einer fremden Seite; danach genügt `http://127.0.0.1:8790/`. Andere Konten desselben Rechners
+bekommen weder die Dateien noch die Zeilen. Außerdem lauscht der Dienst nur auf `127.0.0.1`, prüft `Host` und
+`Origin` jeder Anfrage, nimmt neue Zeilen und Ordner nur von Programmen und gibt Dateien nur aus genannten Ordnern.
+
+**Was bleibt und was nicht.** Kann eine Datei nicht geschrieben werden (sie ist in Excel offen, die Platte ist voll),
+scheitert der Befehl mit dem Grund, und die Seite versucht es beim nächsten Schreiben wieder. Mit `save_version`
+benannte Stände liegen im Ordner; die Schritte von `undo` gelten nur, solange die Seite auf diesem Ordner offen ist.
+Von mehreren Tabs arbeitet der zuletzt geöffnete, die anderen zeigen den Ordner nur zum Lesen.
 
 Die Seite ist außerdem installierbar (`manifest.webmanifest`) und startet ohne Netz (`sw.js` hält ihre Teile vor
 und nimmt sie, wenn das Netz oder der Dienst nicht antwortet); das gilt auch, wenn sie ohne Brücke von einem

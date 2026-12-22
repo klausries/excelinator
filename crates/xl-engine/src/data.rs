@@ -191,6 +191,17 @@ impl Data {
     }
 }
 
+impl Data {
+    /// A value as a key: as its text, but a number the same whatever kind of number the
+    /// column holds (`5` for 5 and 5.0).
+    pub fn key(&self, k: usize) -> Option<String> {
+        match self {
+            Data::Float64(v) => v.get(k).copied().flatten().map(|x| x.to_string()),
+            other => other.text(k),
+        }
+    }
+}
+
 /// A float as Polars casts it to text: `1.0`, `0.5`, `1e20`.
 pub fn float_text(x: f64) -> String {
     if x.is_nan() {

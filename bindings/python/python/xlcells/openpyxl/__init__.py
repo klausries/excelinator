@@ -208,6 +208,10 @@ def _from_serial(value, date1904, number_format):
     return (_EPOCH_1904 if date1904 else _EPOCH_1900) + _dt.timedelta(days=day) + diff
 
 
+#: What Excel has as errors in cells; any other text with a # is text.
+_ERROR_CODES = frozenset(("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"))
+
+
 def _to_serial(value, date1904):
     """Serial number of a datetime, date, time or timedelta."""
     if isinstance(value, _dt.timedelta):
@@ -216,7 +220,9 @@ def _to_serial(value, date1904):
         return (value.hour * 3600 + value.minute * 60 + value.second + value.microsecond / 1e6) / 86400
     if not isinstance(value, _dt.datetime):
         value = _dt.datetime(value.year, value.month, value.day)
-    delta = value.replace(tzinfo=None) - (_EPOCH_1904 if date1904 else _EPOCH_1900)
+    if value.tzinfo is not None:
+        raise TypeError("Excel does not support timezones in datetimes. The tzinfo in the datetime/time object must be set to None.")
+    delta = value - (_EPOCH_1904 if date1904 else _EPOCH_1900)
     serial = delta.days + (delta.seconds + delta.microseconds / 1e6) / 86400
     if not date1904 and 0 < serial <= 60:
         serial -= 1
@@ -414,14 +420,6 @@ class _DataValidations:
     count = property(lambda self: len(self.dataValidation))
 
 
-def _xml_text(value):
-    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def _unxml(value):
-    return value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&amp;", "&")
-
-
 def _escape_attr(text):
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
@@ -529,12 +527,14 @@ class Cell:
 
     @value.setter
     def value(self, value):
-        if value is not None and not isinstance(value, (str, bool, int, float, _dt.datetime, _dt.date, _dt.time, _dt.timedelta, ArrayFormula, CellRichText)):
+        if value is not None and not isinstance(value, (str, bytes, bool, int, float, _dt.datetime, _dt.date, _dt.time, _dt.timedelta, ArrayFormula, CellRichText)):
             try:
                 value = float(value)  # Decimal, numpy scalars
             except (TypeError, ValueError):
                 raise ValueError("Cannot convert {0!r} to Excel".format(value))
-        if self.number_format == FORMAT_GENERAL:
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        if isinstance(value, (_dt.date, _dt.time, _dt.timedelta)) and not _is_date_format(self.number_format):
             if isinstance(value, _dt.datetime):
                 self.number_format = FORMAT_DATE_DATETIME
             elif isinstance(value, _dt.date):
@@ -755,7 +755,7 @@ class Worksheet:
         self._kind = 0
         self._origin = None  # position in the file this sheet was loaded from
         self._current_row = 0
-        self.sheet_state = "visible"
+        self.sheet_state = self._state_loaded = "visible"
 
     # --- views, printing, protection -----------------------------------------
     @property
@@ -1300,6 +1300,7 @@ class Workbook:
                                  cell.quotePrefix, cell.pivotButton)
             if cell._raw is not None:
                 new._raw = cell._raw
+            new._hyperlink, new.comment = _copy.copy(cell._hyperlink), _copy.copy(cell.comment)
             new._dirty = True
         for merged in from_worksheet.merged_cells.ranges:
             ws.merged_cells.ranges.append(_Range(*merged.bounds))
@@ -1470,8 +1471,15 @@ class Workbook:
             named = [loaded_by_name.get(n[0], n) if n[0] in self._named_untouched() else n for n in named]
         if named != [entry for entry in ([("Normal", _named_spec(_default_named_styles()[0]), 0, False)])]:
             w.set_named_styles(named)
+        for ws in self._sheets:
+            if ws.sheet_state not in _SHEET_STATES:
+                raise ValueError("Value must be one of {0}".format(set(_SHEET_STATES)))
+        if self._sheets and all(ws.sheet_state != "visible" for ws in self._sheets) and any(ws.sheet_state != ws._state_loaded for ws in self._sheets):
+            raise IndexError("At least one sheet must be visible")
         for index, ws in enumerate(self._sheets):
             w.add_sheet(ws.title)
+            if ws.sheet_state != "visible":
+                w.set_sheet_state(index, _SHEET_STATES.index(ws.sheet_state))
             if ws._kind:
                 w.set_sheet_kind(index, ws._kind)
             if ws._origin is not None and self._original is not None:
@@ -1513,7 +1521,7 @@ class Workbook:
                 elif isinstance(value, bool):
                     kind, num, text = 3, float(value), None
                 elif isinstance(value, str):
-                    kind, num, text = (4 if cell._error or (formula and value.startswith("#")) else 2), 0.0, value
+                    kind, num, text = (4 if cell._error or (value in _ERROR_CODES and not cell._literal) else 2), 0.0, value
                 elif isinstance(value, (int, float)):
                     kind, num, text = 1, float(value), None
                 else:
@@ -1614,6 +1622,10 @@ class Workbook:
             w.add_defined_name(name, text, sheet, hidden)
         # Workbook settings: as read where unchanged, left out where new and default.
         if self.views and 0 <= self._active < len(self._sheets):
+            shown = self._sheets[self._active]
+            if shown.sheet_state != "visible" and shown.sheet_state != shown._state_loaded:
+                # Excel opens on a sheet that can be seen (as openpyxl).
+                self._active = next((i for i, ws in enumerate(self._sheets) if ws.sheet_state == "visible"), self._active)
             self.views[0].activeTab = self._active
         for name, obj in self._wb_extra_objects():
             xml = obj._xml() if obj is not None else ""
@@ -1630,10 +1642,12 @@ class Workbook:
         # Document properties; as openpyxl, the time of saving is the time of change.
         self.properties.modified = _dt.datetime.now(tz=_dt.timezone.utc).replace(tzinfo=None)
         for kind, obj in (("core", self.properties), ("custom", self.custom_doc_props)):
-            xml = obj._xml() if (kind == "core" or len(obj)) else ""
+            xml = obj._xml()
             as_read = self._loaded_props.get(kind)
             if as_read is not None and xml == as_read[1]:
-                xml = as_read[0]
+                xml = as_read[0]  # (with values of kinds not known here, where nothing changed)
+            elif kind == "custom" and not len(obj):
+                xml = ""
             elif as_read is not None and kind == "core":
                 xml = obj._xml_onto(as_read[0])  # usually only the time of saving changes
             elif kind == "core" and self._original is not None and obj._key(dates=False) == self._core_at_load:
@@ -1735,11 +1749,17 @@ def open_store(path):
     return Store(path)
 
 
+_SHEET_STATES = ("visible", "hidden", "veryHidden")
+
+
 def load_workbook(filename, read_only=False, keep_vba=False, data_only=False, keep_links=True, rich_text=False):
     """Open a workbook file, file-like object or bytes."""
     if isinstance(filename, (bytes, bytearray)):
         data = bytes(filename)
     elif hasattr(filename, "read"):
+        # The whole file, wherever it was left at (openpyxl reads it as a zip archive).
+        if hasattr(filename, "seek"):
+            filename.seek(0)
         data = filename.read()
     else:
         with _open_file(filename, "rb") as f:
@@ -1750,9 +1770,10 @@ def load_workbook(filename, read_only=False, keep_vba=False, data_only=False, ke
     wb._read_only, wb._data_only = bool(read_only), bool(data_only)
     date1904 = t["date1904"]
     wb.epoch = _EPOCH_1904 if date1904 else _EPOCH_1900
-    for name, kind in zip(t["sheet_names"], t["sheet_kind"]):
+    for name, kind, state in zip(t["sheet_names"], t["sheet_kind"], t["sheet_state"]):
         ws = Worksheet(wb, name)
         ws._kind = kind
+        ws.sheet_state = ws._state_loaded = _SHEET_STATES[state]
         ws._origin = len(wb._sheets)
         wb._sheets.append(ws)
     # An .xls file (read beyond openpyxl, which refuses it) is saved as a new .xlsx.

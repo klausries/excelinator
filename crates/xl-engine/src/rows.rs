@@ -67,6 +67,24 @@ fn refs(xml: &str, f: Rows) -> String {
     out + rest
 }
 
+/// The XML of a rule with each `<formula>` in it that `new` gives another text for.
+fn in_formulas(xml: &str, new: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some((head, tail)) = rest.split_once("<formula>") {
+        let Some((text, after)) = tail.split_once("</formula>") else { break };
+        out.push_str(head);
+        out.push_str("<formula>");
+        match new(&crate::excel::unescape(text)) {
+            Some(t) => out.push_str(&crate::excel::escape(&t)),
+            None => out.push_str(text),
+        }
+        out.push_str("</formula>");
+        rest = after;
+    }
+    out + rest
+}
+
 /// Everything that names cells of a sheet, with `f` applied: the formulas of the
 /// workbook (not those of the cells `skip` says yes to, by row and column), its names,
 /// and the sheet's array formulas, filter, validations, links, conditional formats,
@@ -106,6 +124,14 @@ fn rewrite(wb: &mut Workbook, sheet: u32, skip: &dyn Fn(u32, u32) -> bool, f: Ro
     s.auto_filter = s.auto_filter.as_deref().map(|a| list(a, f));
     for v in s.validations.iter_mut().flat_map(|v| v.attrs.iter_mut()).filter(|(k, _)| k == "sqref") {
         v.1 = list(&v.1, f);
+    }
+    for v in s.validations.iter_mut().flat_map(|v| [&mut v.formula1, &mut v.formula2]).flatten() {
+        if let Some(new) = formula(v, true) {
+            *v = new;
+        }
+    }
+    for r in s.cond_formats.iter_mut().flat_map(|c| c.rules.iter_mut()) {
+        r.inner = in_formulas(&r.inner, &|t| formula(t, true));
     }
     s.hyperlinks.iter_mut().for_each(|h| h.cell = list(&h.cell, f));
     s.cond_formats.iter_mut().for_each(|c| c.sqref = list(&c.sqref, f));

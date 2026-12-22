@@ -72,3 +72,19 @@ fn shared_text_beyond_4_gib_is_refused_before_allocating() {
     let err = read_table(bytes).unwrap_err();
     assert!(err.to_string().contains("4 GiB"), "{err}");
 }
+
+#[test]
+fn rows_in_any_order_and_repeated_merges() {
+    let mut w = Workbook::new();
+    let s = w.add_sheet("S");
+    for (row, height) in [(5, 10.0), (1, 11.0), (3, 12.0), (1, 13.0)] {
+        w.set_row(s, xl_cells::Row { row, height: Some(height), ..Default::default() });
+    }
+    w.merge(s, 0, 1, 0, 1);
+    w.cells_mut().sheets[s].merges.push((7, 0, 8, 0));
+    w.merge(s, 8, 7, 0, 0);
+    w.merge(s, 1, 0, 1, 0);
+    let rows: Vec<_> = w.cells().sheets[s].rows.iter().map(|r| (r.row, r.height)).collect();
+    assert_eq!(rows, vec![(1, Some(13.0)), (3, Some(12.0)), (5, Some(10.0))]);
+    assert_eq!(w.cells().sheets[s].merges, vec![(0, 0, 1, 1), (7, 0, 8, 0)]);
+}

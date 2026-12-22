@@ -98,6 +98,8 @@ class ContextBase:
     summing: bool = False
     baked: int = 0
     param: bool = False
+    #: The entries of `ranges` this translation used.
+    looked: RangeCache = field(default_factory=dict[tuple[int, int, int, int, int], Summary | Unsupported])
     reads: set[tuple[int, int, int]] = field(default_factory=set[tuple[int, int, int]])
     extents: set[int] = field(default_factory=set[int])
     cell_inputs: dict[tuple[int, int, int], bool] = field(default_factory=dict[tuple[int, int, int], bool])

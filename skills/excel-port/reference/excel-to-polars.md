@@ -6,7 +6,7 @@ difference; this list says what it usually is.
 | Excel | In the port |
 |---|---|
 | An empty cell in arithmetic is 0; in text it is "" | `pl.col(x).fill_null(0)` for numbers; single cells through `_value(x)` |
-| ROUND rounds halves away from zero, on the decimal it shows (2.675 → 2.68) | `expr.round_sig_figs(15).round(n, mode="half_away_from_zero")` |
+| ROUND rounds halves away from zero, on the decimal it shows (2.675 → 2.68) | `expr.round_sig_figs(15).round(n, mode="half_away_from_zero")`; for negative digits (`ROUND(x,-2)`) divide first: `(expr.round_sig_figs(15) / 100).round(0, mode="half_away_from_zero") * 100` |
 | Numbers are compared to 15 significant digits | round both sides with `round_sig_figs(15)` before `==` |
 | `=` on text ignores case; `EXACT` does not | `a.str.to_lowercase() == b.str.to_lowercase()` |
 | Dates are serial numbers: days since 1899-12-30, counting a 29 February 1900 that never was (serial 1 is 1900-01-01, 61 is 1900-03-01) | to a date: `pl.date(1899, 12, 30) + pl.duration(days=serial + (serial < 61).cast(pl.Int64))`; from a date: `_value(d)` |

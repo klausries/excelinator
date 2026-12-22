@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from xlframes.formula import MAX_COL, FormulaError, parse, shifted, to_text
 from xlframes.formula import Expr as Fx
@@ -27,19 +29,23 @@ class CellError(ValueError):
 
 def parse_a1(s: str) -> tuple[int, int] | None:
     """A cell address such as `B3` as 0-based (row, col)."""
-    i = 0
-    n = len(s)
-    while i < n and s[i].isascii() and s[i].isalpha():
-        i += 1
-    if i == 0 or i > 3:
+    m = _A1.fullmatch(s)
+    if m is None:
         return None
+    row = int(m[2])
+    return (row - 1, _column(m[1])) if 0 < row < 2**32 else None
+
+
+_A1 = re.compile("([A-Za-z]{1,3})([0-9]+)")
+
+
+@lru_cache(maxsize=MAX_COL)
+def _column(letters: str) -> int:
+    """The 0-based column of its letters."""
     col = 0
-    for c in s[:i].upper():
+    for c in letters.upper():
         col = col * 26 + ord(c) - 64
-    row = parse_u32(s[i:]) if s[i:].isdigit() and s[i:].isascii() else None
-    if row is None or row == 0 or col == 0:
-        return None
-    return row - 1, col - 1
+    return col - 1
 
 
 def parse_range(s: str) -> tuple[int, int, int, int] | None:
@@ -113,27 +119,30 @@ class _Master:
     col: int
 
 
-@dataclass
+@dataclass(slots=True)
 class _Cell:
     row: int
     col: int
     ty: str
     style: int
     explicit_style: bool
-    value: list[str] = field(default_factory=list[str])
-    formula: list[str] = field(default_factory=list[str])
+    value: str = ""
+    formula: str = ""
     has_value: bool = False
-    has_formula: bool = False
-    has_inline: bool = False
     shared: int | None = None
     array_ref: str | None = None
-    inline_text: list[str] = field(default_factory=list[str])
+    #: The content of `<is>`, once there is one.
+    inline: Capture | None = None
+    inline_text: str = ""
     in_t: bool = False
     in_phonetic: bool = False
-    inline_xml: Capture = field(default_factory=Capture)
 
 
 _NONE, _V, _F, _IS = 0, 1, 2, 3
+#: The elements of `<sheetData>` that say something.
+_CELL_ELEMENTS = frozenset(("row", "c", "v", "f", "is"))
+#: Attributes of a row that say nothing of how it looks.
+_PLAIN_ROW = frozenset(("r", "spans", "dyDescent"))
 
 
 def rich_xml(xml: str) -> str | None:
@@ -200,15 +209,21 @@ class SheetReader:
             self.rule.start(name, a)
             return
         c = self.cell
-        if c is not None and self.inside == _IS:
-            self._inline_start(c, name, a)
+        if c is not None and c.inline is not None and self.inside == _IS:
+            c.inline.start(name, a)
+            if name == "rPh":
+                c.in_phonetic = True
+            elif name == "t":
+                c.in_t = not c.in_phonetic
+            return
+        if self.in_data and name in _CELL_ELEMENTS:  # nearly all there is
+            self._start_data(name, a)
             return
         if name == "extLst":
             self.in_ext = True
         elif name in ("customSheetView", "tablePart"):
             self.depth_auto += 1
         if self.in_data:
-            self._start_data(name, a)
             return
         if name == "sheetData":
             self.in_data = True
@@ -268,7 +283,6 @@ class SheetReader:
         self.freeze = None if frozen == (0, 0) else frozen
 
     def _start_data(self, name: str, a: Attrs) -> None:
-        c = self.cell
         if name == "row":
             r = a.get("r")
             n = parse_u32(r) if r is not None else None
@@ -292,30 +306,22 @@ class SheetReader:
             self.cell = _Cell(
                 row=row, col=col, ty=a.get("t") or "n", style=style or 0, explicit_style=given is not None
             )
-        elif c is not None and self.inside == _NONE:
+        elif (c := self.cell) is not None and self.inside == _NONE:
             if name == "v":
                 self.inside = _V
                 c.has_value = True
             elif name == "f":
                 self.inside = _F
-                c.has_formula = True
                 t = a.get("t")
                 if t == "shared":
                     si = a.get("si")
                     c.shared = parse_u32(si) if si is not None else None
                 elif t == "array":
                     c.array_ref = a.get("ref")
-            elif name == "is":
+            else:
                 self.inside = _IS
-                c.has_inline = True
-                c.inline_xml.begin()
-
-    def _inline_start(self, c: _Cell, name: str, a: Attrs) -> None:
-        c.inline_xml.start(name, a)
-        if name == "rPh":
-            c.in_phonetic = True
-        elif name == "t":
-            c.in_t = not c.in_phonetic
+                c.inline = Capture()
+                c.inline.begin()
 
     def end(self, name: str, /) -> None:
         """An element ends."""
@@ -325,17 +331,26 @@ class SheetReader:
                 self.cond_formats[-1][1].append(CondRule(attrs=attrs, inner=self.rule.take(), dxf=dxf))
             return
         c = self.cell
-        if c is not None and self.inside == _IS:
+        if c is not None and c.inline is not None and self.inside == _IS:
             if name == "is":
                 self.inside = _NONE
                 return
-            c.inline_xml.end(name)
+            c.inline.end(name)
             if name == "rPh":
                 c.in_phonetic = False
             elif name == "t":
                 c.in_t = False
             return
-        if name == "extLst":
+        if self.in_data and name in _CELL_ELEMENTS:
+            if name == "row":
+                self.next_row += 1
+                return
+            if name != "is":
+                self.inside = _NONE
+            if name == "c" and c is not None:
+                self.cell = None
+                self._finish(c)
+        elif name == "extLst":
             self.in_ext = False
         elif name == "conditionalFormatting":
             self.in_cf = False
@@ -347,19 +362,8 @@ class SheetReader:
             self.in_validation = False
         elif name in ("formula1", "formula2"):
             self.formula_slot = 0
-        if not self.in_data:
-            return
-        if name == "sheetData":
+        elif name == "sheetData":
             self.in_data = False
-        elif name == "row":
-            self.next_row += 1
-        elif name == "c":
-            self.inside = _NONE
-            if c is not None:
-                self.cell = None
-                self._finish(c)
-        elif name in ("v", "f") and c is not None:
-            self.inside = _NONE
 
     def text(self, t: str, /) -> None:
         """Character data."""
@@ -376,17 +380,20 @@ class SheetReader:
         if c is None:
             return
         if self.inside == _V:
-            c.value.append(t)
+            c.value += t
         elif self.inside == _F:
-            c.formula.append(t)
-        elif self.inside == _IS:
+            c.formula += t
+        elif c.inline is not None and self.inside == _IS:
             if c.in_t:
-                c.inline_text.append(t)
-            c.inline_xml.text(t)
+                c.inline_text += t
+            c.inline.text(t)
 
     # --- parts -------------------------------------------------------------------
 
     def _row(self, a: Attrs, style: int | None, *, custom: bool) -> None:
+        if a.names() <= _PLAIN_ROW:
+            return
+
         def flag(k: str) -> bool:
             return a.get(k) in ("1", "true")
 
@@ -466,8 +473,7 @@ class SheetReader:
         return self.row_formatted or any(k.first <= col <= k.last and (k.style or 0) != 0 for k in self.columns)
 
     def _formula(self, c: _Cell) -> str | None:
-        raw = "".join(c.formula)
-        formula = unescape_xstring(raw) if c.has_formula and raw else None
+        formula = unescape_xstring(c.formula) if c.formula else None
         if c.shared is None:
             return formula
         if formula is not None:
@@ -485,7 +491,7 @@ class SheetReader:
         return to_text(shifted(m.expr, c.row - m.row, c.col - m.col))
 
     def _value(self, c: _Cell) -> tuple[int, float, str | None, str | None, IsoDate]:
-        value = "".join(c.value)
+        value = c.value
         ty = c.ty
         if ty == "s":
             i = parse_u32(value.strip())
@@ -500,9 +506,9 @@ class SheetReader:
                 return KIND_TEXT, 0.0, unescape_xstring(value), None, IsoDate.NO
             return KIND_BLANK, 0.0, None, None, IsoDate.NO
         if ty == "inlineStr":
-            if not c.has_inline:
+            if c.inline is None:
                 return KIND_BLANK, 0.0, None, None, IsoDate.NO
-            return KIND_TEXT, 0.0, unescape_xstring("".join(c.inline_text)), rich_xml(c.inline_xml.take()), IsoDate.NO
+            return KIND_TEXT, 0.0, unescape_xstring(c.inline_text), rich_xml(c.inline.take()), IsoDate.NO
         if ty == "b":
             v = value.strip()
             if v in ("1", "true"):
@@ -547,7 +553,6 @@ class SheetReader:
         out.style.append(style)
         out.array_ref.append(c.array_ref if formula is not None else None)
         out.rich.append(rich if formula is None else None)
-        out.iso.append(iso.value)
-        raw = "".join(c.value)
-        whole = kind == KIND_NUMBER and num == int(num) and abs(num) < 1e16
-        out.float_text.append(whole and any(ch in raw for ch in ".eE"))
+        out.iso.append(0 if iso is IsoDate.NO else iso.value)
+        whole = kind == KIND_NUMBER and num.is_integer() and abs(num) < 1e16
+        out.float_text.append(whole and any(ch in c.value for ch in ".eE"))

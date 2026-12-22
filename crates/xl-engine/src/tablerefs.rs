@@ -92,6 +92,8 @@ fn range_of(t: &Table, spec: &str, sheet: u32, row: u32, sheets: &[String]) -> O
     let data = (t.first_row + t.header, t.last_row.saturating_sub(t.totals));
     let (mut rows, mut cols): (Option<(u32, u32)>, Vec<u32>) = (None, Vec::new());
     let mut this_row = false;
+    // Several items ([[#Headers],[#Data]]) are the rows from the first to the last of them.
+    let join = |rows: Option<(u32, u32)>, more: (u32, u32)| Some(rows.map_or(more, |r| (r.0.min(more.0), r.1.max(more.1))));
     for p in &parts {
         let p = p.trim();
         let (p, at) = match p.strip_prefix('@') {
@@ -102,10 +104,10 @@ fn range_of(t: &Table, spec: &str, sheet: u32, row: u32, sheets: &[String]) -> O
         match p.to_ascii_lowercase().as_str() {
             "" | ":" => {}
             "#this row" => this_row = true,
-            "#data" => rows = Some(data),
-            "#headers" => rows = Some((t.first_row, t.first_row + t.header.saturating_sub(1))),
-            "#totals" if t.totals > 0 => rows = Some((t.last_row, t.last_row)),
-            "#all" => rows = Some((t.first_row, t.last_row)),
+            "#data" => rows = join(rows, data),
+            "#headers" if t.header > 0 => rows = join(rows, (t.first_row, t.first_row + t.header - 1)),
+            "#totals" if t.totals > 0 => rows = join(rows, (t.last_row, t.last_row)),
+            "#all" => rows = join(rows, (t.first_row, t.last_row)),
             _ => cols.push(t.columns.iter().position(|c| c.eq_ignore_ascii_case(&unescape(p)))? as u32 + t.first_col),
         }
     }

@@ -70,6 +70,29 @@ class NamedCell:
         return "<NamedCell {0!r} {1} {2}{3}>".format(self.name, self.coordinate, self.dtype, "" if self.formula is None else " =" + (self.logic or self.formula))
 
 
+class _Snapshot:
+    """A workbook as it was at a moment, held in Rust and shared by the regions of one
+    `wb.regions`; with its file."""
+
+    def __init__(self, workbook):
+        self._take(workbook.to_bytes())
+
+    def _take(self, file):
+        self.file = file
+        self.book = _engine("Regions of a workbook").Book(file)
+
+    def write(self, workbook, name, frame):
+        now = workbook.to_bytes()
+        if now != self.file:
+            self._take(now)
+        ref = self.book.write(name, frame)
+        data = self.book.to_bytes()
+        _lost.warn_lost(now, data)
+        workbook._reload(data)
+        self.file = data
+        return ref
+
+
 class Region:
     """A table, a group of single cells or a block of a workbook.
 
@@ -78,12 +101,9 @@ class Region:
     ``source`` is ``excel table`` or ``detected``. A table or block has ``columns``,
     a group of single cells has ``cells``."""
 
-    def __init__(self, workbook, data, snapshot=None, snapshot_bytes=None):
+    def __init__(self, workbook, data, snapshot=None):
         self._workbook = workbook
-        # The workbook as it was when the regions were found, held in Rust and shared by
-        # the regions of one `wb.regions`; its file, to say what a write leaves behind.
         self._snapshot = snapshot
-        self._snapshot_bytes = snapshot_bytes
         self.name, self.kind, self.ref = data["name"], data["kind"], data["ref"]
         self.has_header, self.source = data["has_header"], data["source"]
         self.sheet = workbook._sheets[data["sheet"]]
@@ -93,9 +113,8 @@ class Region:
 
     def _book(self):
         if self._snapshot is None:
-            self._snapshot_bytes = self._workbook.to_bytes()
-            self._snapshot = _engine("Regions of a workbook").Book(self._snapshot_bytes)
-        return self._snapshot
+            self._snapshot = _Snapshot(self._workbook)
+        return self._snapshot.book
 
     def _frame(self):
         return self._book().region_frame(self.name)
@@ -116,13 +135,10 @@ class Region:
         matched by name. Calculated columns keep their formulas and are filled down; a
         table may get more or fewer rows, and formulas that read its whole columns
         follow. The values of formulas are stale until ``wb.calculate()``. The workbook
-        is changed in place; cell objects taken from it before are not."""
-        book = self._book()
-        self.ref = book.write(self.name, frame)
-        data = book.to_bytes()
-        if self._snapshot_bytes is not None:
-            _lost.warn_lost(self._snapshot_bytes, data)
-        self._workbook._reload(data)
+        is changed in place; cell objects taken from it before are not. It is the workbook
+        as it is now that is written into: cells changed since ``wb.regions`` stay."""
+        self._book()
+        self.ref = self._snapshot.write(self._workbook, self.name, frame)
         return self
 
     def verify(self, frame):
@@ -150,11 +166,10 @@ class Regions(dict):
 
 
 def regions_of(workbook, worksheet=None):
-    file = workbook.to_bytes()
-    book = _engine("Regions of a workbook").Book(file)
+    snapshot = _Snapshot(workbook)
     found = Regions()
-    for data in book.regions():
-        region = Region(workbook, data, book, file)
+    for data in snapshot.book.regions():
+        region = Region(workbook, data, snapshot)
         if worksheet is None or region.sheet is worksheet:
             found[region.name] = region
     return found

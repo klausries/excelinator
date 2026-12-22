@@ -84,7 +84,6 @@ impl Writer {
         self.wb.set_col_width_chars(sheet, first, last, width)
     }
 
-    /// Register a style from its `key=value` description (fields separated by U+001F).
     /// The named cell styles: (name, format as a style spec, builtin id or -1, hidden).
     fn set_named_styles(&mut self, styles: Vec<(String, String, i64, bool)>) {
         self.wb.cells_mut().named_styles = styles
@@ -104,6 +103,11 @@ impl Writer {
 
     fn set_sheet_kind(&mut self, sheet: usize, kind: u8) {
         self.wb.set_sheet_kind(sheet, kind)
+    }
+
+    /// 0 visible, 1 hidden, 2 very hidden.
+    fn set_sheet_state(&mut self, sheet: usize, state: u8) {
+        self.wb.set_sheet_state(sheet, state)
     }
 
     /// `local_sheet` is the index of the sheet the name belongs to, or None for the workbook.
@@ -285,6 +289,7 @@ fn read<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyDict>> {
     }
     d.set_item("drawings", drawings)?;
     d.set_item("sheet_kind", pyo3::types::PyList::new(py, &t.sheet_kind)?)?;
+    d.set_item("sheet_state", pyo3::types::PyList::new(py, &t.sheet_state)?)?;
     d.set_item("style_spec", &t.style_spec)?;
     d.set_item("named_styles", &t.named_styles)?;
     d.set_item("rows", t.rows.iter().map(|(s, r)| (*s, r.row, r.height, r.custom_height, r.hidden, r.outline_level, r.collapsed, r.style, r.custom_format, r.thick_top, r.thick_bot, r.phonetic)).collect::<Vec<_>>())?;

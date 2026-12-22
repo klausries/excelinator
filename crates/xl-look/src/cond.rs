@@ -338,14 +338,55 @@ fn lerp(a: &str, b: &str, t: f64) -> String {
     out
 }
 
-/// A range rule for a cell's value; `sorted` are the numbers of the rule's cells, sorted,
-/// and `all` the values of all of them (for duplicates).
-pub fn range_rule(rule: &Rule, value: &Value, sorted: &[f64], all: &[Value], colors: &crate::color::Colors, cell: CellNumber) -> Mark {
+/// What a range rule asks of all its cells, worked out once.
+pub struct Stats {
+    /// Their numbers, sorted.
+    sorted: Vec<f64>,
+    mean: f64,
+    /// The standard deviation of the population (STDEV.P); see the golden test.
+    sd: f64,
+    /// How often each value is there (see [`same_value`]).
+    counts: std::collections::HashMap<String, usize>,
+}
+
+impl Stats {
+    pub fn of(wb: &Workbook, rule: &Rule) -> Stats {
+        let mut sorted = numbers(wb, rule);
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let n = sorted.len() as f64;
+        let mean = sorted.iter().sum::<f64>() / n;
+        let sd = (sorted.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n).sqrt();
+        let mut counts = std::collections::HashMap::new();
+        if matches!(rule.kind.as_str(), "duplicateValues" | "uniqueValues") {
+            let c = &wb.cells;
+            for k in (0..c.len()).filter(|&i| c.sheet[i] == rule.sheet && rule.covers(c.row[i], c.col[i])).filter_map(|i| same_value(&c.value(i))) {
+                *counts.entry(k).or_insert(0) += 1;
+            }
+        }
+        Stats { sorted, mean, sd, counts }
+    }
+}
+
+/// What two cells have in common that duplicateValues takes for the same.
+fn same_value(v: &Value) -> Option<String> {
+    match v {
+        Value::Number(n) => Some(format!("n{n}")),
+        Value::Text(t) if !t.is_empty() => Some(format!("t{}", t.to_lowercase())),
+        Value::Bool(b) => Some(format!("b{b}")),
+        Value::Error(e) => Some(format!("e{e}")),
+        _ => None,
+    }
+}
+
+/// A range rule for a cell's value.
+pub fn range_rule(rule: &Rule, value: &Value, stats: &Stats, colors: &crate::color::Colors, cell: CellNumber) -> Mark {
     let num = match value {
         Value::Number(n) => Some(*n),
         _ => None,
     };
     let yes = |b: bool| Mark::Hit(if b { Hit::Yes } else { Hit::No });
+    let Stats { sorted, mean, sd, counts } = stats;
+    let (mean, sd) = (*mean, *sd);
     match rule.kind.as_str() {
         "top10" => {
             let Some(v) = num else { return yes(false) };
@@ -369,29 +410,18 @@ pub fn range_rule(rule: &Rule, value: &Value, sorted: &[f64], all: &[Value], col
             if sorted.is_empty() {
                 return yes(false);
             }
-            let n = sorted.len() as f64;
-            let mean = sorted.iter().sum::<f64>() / n;
             let above = !matches!(rule.get("aboveAverage"), Some("0" | "false"));
             let equal = matches!(rule.get("equalAverage"), Some("1" | "true"));
             let sd_count: f64 = rule.get("stdDev").and_then(|s| s.parse().ok()).unwrap_or(0.0);
             if sd_count != 0.0 {
-                // The standard deviation of the population (STDEV.P); see the golden test.
-                let sd = (sorted.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n).sqrt();
                 let bound = if above { mean + sd_count * sd } else { mean - sd_count * sd };
                 return yes(if above { v > bound || (equal && v == bound) } else { v < bound || (equal && v == bound) });
             }
             yes(if above { v > mean || (equal && v == mean) } else { v < mean || (equal && v == mean) })
         }
         "duplicateValues" | "uniqueValues" => {
-            let key = |v: &Value| match v {
-                Value::Number(n) => Some(format!("n{n}")),
-                Value::Text(t) if !t.is_empty() => Some(format!("t{}", t.to_lowercase())),
-                Value::Bool(b) => Some(format!("b{b}")),
-                Value::Error(e) => Some(format!("e{e}")),
-                _ => None,
-            };
-            let Some(k) = key(value) else { return yes(false) };
-            let count = all.iter().filter(|v| key(v).as_deref() == Some(k.as_str())).count();
+            let Some(k) = same_value(value) else { return yes(false) };
+            let count = counts.get(&k).copied().unwrap_or(0);
             yes(if rule.kind == "duplicateValues" { count > 1 } else { count == 1 })
         }
         "colorScale" => {

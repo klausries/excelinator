@@ -88,3 +88,15 @@ def test_an_excel_table_is_a_region_and_keeps_its_range():
     region.write(pl.DataFrame({"k": [1, 2, 3, 4, 5], "v": [0.5, 1.5, 2.5, 3.5, 4.5]}))
     assert wb.regions["Data"].ref == "A1:B6" and ws.tables["Data"].ref == "A1:B6"
     assert wb.regions["Data"].to_polars()["v"].to_list() == [0.5, 1.5, 2.5, 3.5, 4.5]
+
+
+def test_a_write_goes_into_the_workbook_as_it_is_now():
+    wb = book()
+    regions = wb.regions
+    wb["Model"]["B1"] = 0.5
+    wb["Model"]["D9"] = "typed since"
+    regions["Orders"].write(regions["Orders"].to_polars().with_columns(qty=pl.lit(1)))
+    assert (wb["Model"]["B1"].value, wb["Model"]["D9"].value, wb["Sales"]["B3"].value) == (0.5, "typed since", 1)
+    wb["Model"]["D10"] = "and since"
+    regions["Orders"].write(regions["Orders"].to_polars().with_columns(qty=pl.lit(2)))
+    assert (wb["Model"]["D9"].value, wb["Model"]["D10"].value, wb["Sales"]["B3"].value) == ("typed since", "and since", 2)

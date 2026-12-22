@@ -177,6 +177,23 @@ struct Dyn {
     nan: bool,
     /// What the text is as a number (a number or a date written out); null where it is none.
     parsed: Option<Expr>,
+    /// Where `num` stands for a truth value (as 1 or 0).
+    truths: Truths,
+}
+
+/// Which of the values behind a [`Dyn`] are truth values. In arithmetic and as a condition
+/// they are 1 and 0; elsewhere (comparison, text, ISNUMBER, sums of cells) they are not.
+#[derive(Clone)]
+enum Truths {
+    None,
+    /// Every one.
+    All,
+    /// Some; the others are empty or text.
+    Some,
+    /// Some, beside numbers: which, the translation does not know.
+    Mixed,
+    /// Where this is true.
+    Where(Expr),
 }
 
 impl Dyn {
@@ -241,9 +258,50 @@ fn number_text(lets: &mut Lets, e: Expr) -> Expr {
     when(whole).then(e.clone().cast(DataType::Int64).cast(DataType::String)).otherwise(e.cast(DataType::String))
 }
 
+/// A text as the number it spells plainly, with spaces around it.
+fn text_cast(t: Expr) -> Expr {
+    t.str().strip_chars(lit(NULL)).cast(DataType::Float64)
+}
+
+/// How far below a half a (positive) number may lie and still be taken as one: a few of
+/// the last places of a double, never so much that another number would be rounded up.
+fn hair(scaled: Expr) -> Expr {
+    let hair = scaled * lit(2e-15);
+    when(hair.clone().gt(lit(0.1))).then(lit(0.1)).otherwise(hair)
+}
+
+/// A text whose place in Excel's order is not that of its characters.
+const ODD_TEXT: &str = "[^A-Za-z0-9 ]";
+
+fn is_odd(text: &str) -> bool {
+    text.chars().any(|c| !(c.is_ascii_alphanumeric() || c == ' '))
+}
+
 impl T {
     fn can_be_text(&self) -> bool {
         matches!(self, T::Text(_)) || matches!(self, T::Dyn(d) if d.text.is_some())
+    }
+
+    /// The value for a use that tells truth values from numbers.
+    fn told(self) -> Lifted<T> {
+        match self {
+            T::Dyn(d) => match d.truths {
+                Truths::None => Ok(T::Dyn(d)),
+                Truths::All => Ok(T::Bool(d.number_part().neq(lit(0.0)))),
+                Truths::Some | Truths::Mixed | Truths::Where(_) => Err("truth values among other values".into()),
+            },
+            other => Ok(other),
+        }
+    }
+
+    /// Where the value is a truth value.
+    fn truth_here(&self) -> Lifted<Option<Expr>> {
+        match self {
+            T::Bool(_) => Ok(Some(lit(true))),
+            T::Dyn(Dyn { truths: Truths::Where(e), .. }) => Ok(Some(e.clone())),
+            T::Dyn(Dyn { truths: Truths::Some | Truths::Mixed, .. }) => Err("truth values among other values".into()),
+            _ => Ok(None),
+        }
     }
 
     /// The value in arithmetic: text that reads as a number counts as that number,
@@ -252,11 +310,11 @@ impl T {
         match self {
             T::Num(e) => e,
             T::Bool(e) => e.cast(DataType::Float64),
-            T::Text(t) => t.cast(DataType::Float64),
+            T::Text(t) => text_cast(t),
             T::Dyn(d) => match &d.text {
                 None => d.number_part(),
                 Some(t) => {
-                    let as_number = d.parsed.clone().unwrap_or_else(|| t.clone().cast(DataType::Float64));
+                    let as_number = d.parsed.clone().unwrap_or_else(|| text_cast(t.clone()));
                     when(t.clone().is_not_null()).then(as_number).otherwise(d.number_part())
                 }
             },
@@ -276,8 +334,8 @@ impl T {
     }
 
     /// The value as text, as `&` sees it: an empty cell is the empty text.
-    fn text(self, lets: &mut Lets) -> Expr {
-        match self {
+    fn text(self, lets: &mut Lets) -> Lifted<Expr> {
+        Ok(match self.told()? {
             T::Num(e) => number_text(lets, e),
             T::Bool(e) => when(bind(lets, e.clone()).is_null()).then(null_text()).otherwise(when(e).then(lit("TRUE")).otherwise(lit("FALSE"))),
             T::Text(t) => t,
@@ -292,17 +350,17 @@ impl T {
                 }
                 s
             }
-        }
+        })
     }
 
-    /// Number part and text part, with an empty cell settled as 0.
-    fn parts(self) -> Lifted<(Expr, Expr)> {
-        Ok(match self {
+    /// Number part (a truth value as 1 or 0) and text part, with an empty cell settled as 0.
+    fn parts(self) -> (Expr, Expr) {
+        match self {
             T::Num(e) => (e, null_text()),
             T::Text(t) => (null_num(), t),
-            T::Bool(_) => return Err("truth value mixed with text".into()),
+            T::Bool(e) => (e.cast(DataType::Float64), null_text()),
             T::Dyn(d) => (d.number_part(), d.text.clone().unwrap_or_else(null_text)),
-        })
+        }
     }
 
     /// The same value with its parts under names.
@@ -311,7 +369,7 @@ impl T {
             T::Num(e) => T::Num(bind(lets, e)),
             T::Bool(e) => T::Bool(bind(lets, e)),
             T::Text(e) => T::Text(bind(lets, e)),
-            T::Dyn(d) => T::Dyn(Dyn { num: bind(lets, d.num), text: d.text.map(|t| bind(lets, t)), blank: d.blank, nan: d.nan, parsed: d.parsed.map(|p| bind(lets, p)) }),
+            T::Dyn(d) => T::Dyn(Dyn { num: bind(lets, d.num), text: d.text.map(|t| bind(lets, t)), blank: d.blank, nan: d.nan, parsed: d.parsed.map(|p| bind(lets, p)), truths: d.truths }),
         }
     }
 
@@ -331,14 +389,26 @@ fn choose(lets: &mut Lets, condition: Expr, yes: T, no: T) -> Lifted<T> {
         when(c.clone().is_null()).then(null).otherwise(when(c.clone()).then(a).otherwise(b))
     }
     let c = &condition;
+    let all = |t: T| if matches!(t, T::Dyn(Dyn { truths: Truths::All, .. })) { t.told() } else { Ok(t) };
+    let (yes, no) = (all(yes)?, all(no)?);
+    let truths = match (yes.truth_here()?, no.truth_here()?) {
+        (None, None) => Truths::None,
+        (a, b) => Truths::Where(bind(lets, pick(c, a.unwrap_or_else(|| lit(false)), b.unwrap_or_else(|| lit(false)), lit(false)))),
+    };
     Ok(match (yes, no) {
         (T::Bool(a), T::Bool(b)) => T::Bool(pick(c, a, b, null_bool())),
         (T::Text(a), T::Text(b)) => T::Text(pick(c, a, b, null_text())),
-        (a, b) if !a.can_be_text() && !b.can_be_text() => T::Num(pick(c, a.num(), b.num(), null_num())),
+        (a, b) if !a.can_be_text() && !b.can_be_text() => {
+            let num = pick(c, a.num(), b.num(), null_num());
+            match truths {
+                Truths::None => T::Num(num),
+                truths => T::Dyn(Dyn { num: bind(lets, num), text: None, blank: false, nan: false, parsed: None, truths }),
+            }
+        }
         (a, b) => {
-            let ((an, at), (bn, bt)) = (a.parts()?, b.parts()?);
+            let ((an, at), (bn, bt)) = (a.parts(), b.parts());
             let (num, text) = (bind(lets, pick(c, an, bn, null_num())), bind(lets, pick(c, at, bt, null_text())));
-            T::Dyn(Dyn { num, text: Some(text), blank: false, nan: false, parsed: None })
+            T::Dyn(Dyn { num, text: Some(text), blank: false, nan: false, parsed: None, truths })
         }
     })
 }
@@ -404,9 +474,36 @@ fn side(lets: &mut Lets, t: T) -> Side {
     }
 }
 
+/// Both sides of a comparison, truth values told from numbers: one is compared with another
+/// and is never equal to a text. TRUE=1 is false in Excel and true in LibreOffice: not
+/// computed, as every other comparison of truth values with something else.
+fn comparable(op: &BinaryOp, a: T, b: T) -> Lifted<(T, T)> {
+    let equality = matches!(op, BinaryOp::Eq | BinaryOp::Ne);
+    let settle = |t: T, other: &T| match &t {
+        T::Dyn(Dyn { truths: Truths::All, .. }) => t.told(),
+        // Empty beside truth values: FALSE against one, "" against text, as the parts have it.
+        T::Dyn(Dyn { truths: Truths::Some, .. }) if equality && matches!(other, T::Bool(_) | T::Text(_)) => Ok(t),
+        T::Dyn(Dyn { truths: Truths::Mixed | Truths::Where(_), .. }) if equality && matches!(other, T::Text(_)) => Ok(t),
+        T::Dyn(_) => t.told(),
+        _ => Ok(t),
+    };
+    let a = settle(a, &b)?;
+    let b = settle(b, &a)?;
+    let some = |t: &T| matches!(t, T::Dyn(Dyn { truths: Truths::Some, .. }));
+    match (&a, &b) {
+        (T::Bool(_), T::Bool(_)) => {}
+        (T::Bool(_), T::Text(_)) | (T::Text(_), T::Bool(_)) if equality => {}
+        (T::Bool(_), other) | (other, T::Bool(_)) if some(other) => {}
+        (T::Bool(_), _) | (_, T::Bool(_)) => return Err("comparison of a truth value with something else".into()),
+        _ => {}
+    }
+    Ok((a, b))
+}
+
 /// Excel's comparison: numbers by value, text without regard to case, any number
 /// before any text; an empty cell is 0 against a number and "" against text.
-fn compare(lets: &mut Lets, op: &BinaryOp, a: T, b: T) -> Expr {
+fn compare(lets: &mut Lets, op: &BinaryOp, a: T, b: T) -> Lifted<Expr> {
+    let (a, b) = comparable(op, a, b)?;
     let (a, b) = (side(lets, a), side(lets, b));
     let mut result = compare_numbers(lets, op, a.num.clone(), b.num.clone());
     // One side text, the other not: the other is a number, an empty cell or an error.
@@ -430,7 +527,7 @@ fn compare(lets: &mut Lets, op: &BinaryOp, a: T, b: T) -> Expr {
     if let (Some(ta), Some(tb)) = (&a.text, &b.text) {
         result = when(ta.clone().is_not_null().and(tb.clone().is_not_null())).then(compare_op(op, ta.clone(), tb.clone())).otherwise(result);
     }
-    result
+    Ok(result)
 }
 
 /// The numbers of a fixed range in the form the aggregates need.
@@ -441,6 +538,8 @@ struct Summary {
     min: f64,
     max: f64,
     sum_squares: f64,
+    /// The sum of the squared distances from the mean.
+    deviations: f64,
     /// The range holds an error value: so does every aggregate over it but COUNT.
     error: bool,
 }
@@ -454,13 +553,15 @@ struct Agg {
     min: Expr,
     max: Expr,
     sum_squares: Expr,
+    /// The sum of the squared distances from the range's own mean, where it is known (not for inputs).
+    deviations: Option<Expr>,
     /// Whether the range holds no number, where that is known (not for inputs).
     empty: Option<bool>,
 }
 
 impl Agg {
     fn baked(s: &Summary) -> Agg {
-        Agg { sum: lit(s.sum), count: lit(s.count), min: lit(s.min), max: lit(s.max), sum_squares: lit(s.sum_squares), empty: Some(s.count == 0.0) }
+        Agg { sum: lit(s.sum), count: lit(s.count), min: lit(s.min), max: lit(s.max), sum_squares: lit(s.sum_squares), deviations: Some(lit(s.deviations)), empty: Some(s.count == 0.0) }
     }
 }
 
@@ -600,8 +701,32 @@ pub struct ColumnKinds {
     pub col: u32,
     pub first: i64,
     pub last: i64,
+    pub held: Held,
+}
+
+/// What cells hold: some text, some error, some truth value, some number, or nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held {
     pub text: bool,
     pub error: bool,
+    pub truth: bool,
+    pub number: bool,
+    pub empty: bool,
+}
+
+impl Held {
+    fn join(self, o: Held) -> Held {
+        Held { text: self.text || o.text, error: self.error || o.error, truth: self.truth || o.truth, number: self.number || o.number, empty: self.empty || o.empty }
+    }
+
+    fn truths(self) -> Truths {
+        match self {
+            Held { truth: false, .. } => Truths::None,
+            Held { number: true, .. } => Truths::Mixed,
+            Held { text: false, empty: false, .. } => Truths::All,
+            _ => Truths::Some,
+        }
+    }
 }
 
 /// A fixed cell's value is in the expression as a constant.
@@ -986,29 +1111,29 @@ fn qualified(prefix: &Option<String>, text: &str) -> String {
     }
 }
 
-/// Whether the cells of a column (1-based) in the given sheet rows (0-based, inclusive) of
-/// a workbook hold text, and whether they hold errors.
-fn holds_in(wb: &Workbook, at: &HashMap<(u32, u32, u32), usize>, sheet: u32, col: u32, first: i64, last: i64) -> (bool, bool) {
-    let (mut text, mut error) = (false, false);
+/// What the cells of a column (1-based) hold in the given sheet rows (0-based, inclusive).
+fn holds_in(wb: &Workbook, at: &HashMap<(u32, u32, u32), usize>, sheet: u32, col: u32, first: i64, last: i64) -> Held {
+    let mut held = Held { empty: first < 0, ..Held::default() };
     for row in first.max(0)..=last {
-        if let Some(&i) = at.get(&(sheet, row as u32, col - 1)) {
-            match wb.cells.kind[i] {
-                Kind::Text => text = true,
-                Kind::Blank if wb.cells.formula[i].is_some() => text = true,
-                Kind::Error => error = true,
-                _ => {}
-            }
-        }
-        if text && error {
-            break;
+        match at.get(&(sheet, row as u32, col - 1)) {
+            None => held.empty = true,
+            Some(&i) => match wb.cells.kind[i] {
+                Kind::Text => held.text = true,
+                Kind::Blank if wb.cells.formula[i].is_some() => held.text = true,
+                Kind::Blank => held.empty = true,
+                Kind::Error => held.error = true,
+                Kind::Bool => held.truth = true,
+                Kind::Number => held.number = true,
+            },
         }
     }
-    (text, error)
+    held
 }
 
 /// The numbers of a range (sheet, first row, last row, first column, last column; 1-based).
 fn summarize(wb: &Workbook, at: &HashMap<(u32, u32, u32), usize>, (sheet, r1, r2, c1, c2): (u32, u32, u32, u32, u32)) -> Summary {
-    let mut s = Summary { sum: 0.0, count: 0.0, min: f64::INFINITY, max: f64::NEG_INFINITY, sum_squares: 0.0, error: false };
+    let mut s = Summary { sum: 0.0, count: 0.0, min: f64::INFINITY, max: f64::NEG_INFINITY, sum_squares: 0.0, deviations: 0.0, error: false };
+    let mut numbers = Vec::new();
     for r in r1..=r2 {
         for c in c1..=c2 {
             if let Some(&i) = at.get(&(sheet, r - 1, c - 1)) {
@@ -1020,6 +1145,7 @@ fn summarize(wb: &Workbook, at: &HashMap<(u32, u32, u32), usize>, (sheet, r1, r2
                         s.min = s.min.min(v);
                         s.max = s.max.max(v);
                         s.sum_squares += v * v;
+                        numbers.push(v);
                     }
                     Kind::Error => s.error = true,
                     _ => {}
@@ -1027,7 +1153,17 @@ fn summarize(wb: &Workbook, at: &HashMap<(u32, u32, u32), usize>, (sheet, r1, r2
             }
         }
     }
+    s.deviations = deviations(&numbers);
     s
+}
+
+/// The sum of the squared distances of numbers from their mean.
+fn deviations(numbers: &[f64]) -> f64 {
+    if numbers.is_empty() {
+        return 0.0;
+    }
+    let mean = numbers.iter().sum::<f64>() / numbers.len() as f64;
+    numbers.iter().map(|v| (v - mean) * (v - mean)).sum()
 }
 
 /// The columns of the input table that hold the aggregates of a fixed range: `what` is
@@ -1114,6 +1250,26 @@ pub(crate) fn text_as_number(text: &str, date1904: bool) -> Option<f64> {
     if let Some(v) = t.strip_suffix('%').and_then(plain) {
         return Some(v / 100.0);
     }
+    // 1,234.5 and $1,234.50
+    let (sign, amount) = match t.strip_prefix('-') {
+        Some(rest) => (-1.0, rest),
+        None => (1.0, t),
+    };
+    let amount = amount.strip_prefix('$').unwrap_or(amount);
+    let (whole, fraction) = amount.split_once('.').unwrap_or((amount, "0"));
+    let mut groups = whole.split(',');
+    let first = groups.next().unwrap_or("");
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if amount.len() < t.len() || whole.contains(',') {
+        let grouped = digits(first) && (first.len() <= 3 || !whole.contains(',')) && groups.all(|g| g.len() == 3 && digits(g));
+        if grouped && digits(fraction) {
+            return format!("{}.{fraction}", whole.replace(',', "")).parse::<f64>().ok().map(|v| sign * v);
+        }
+    }
+    // 8:30, 8:30:15, 8:30 PM
+    if let Some(v) = time_of_day(t) {
+        return Some(v);
+    }
     let lower = t.to_ascii_lowercase();
     let number = |s: &str| s.parse::<i64>().ok().map(|n| (n, s.len()));
     let month_of = |s: &str| MONTHS.iter().position(|m| s.len() >= 3 && s.starts_with(m)).map(|i| i as i64 + 1);
@@ -1139,6 +1295,33 @@ pub(crate) fn text_as_number(text: &str, date1904: bool) -> Option<f64> {
         }
     }
     None
+}
+
+/// A time written out (`8:30`, `8:30:15`, `8:30 PM`) as the part of a day it is.
+fn time_of_day(t: &str) -> Option<f64> {
+    let lower = t.to_ascii_lowercase();
+    let (clock, noon) = match (lower.strip_suffix("am"), lower.strip_suffix("pm")) {
+        (Some(rest), _) => (rest.trim_end(), Some(0.0)),
+        (_, Some(rest)) => (rest.trim_end(), Some(12.0)),
+        _ => (lower.as_str(), None),
+    };
+    let mut parts = Vec::new();
+    for p in clock.split(':') {
+        if p.is_empty() || p.len() > 2 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        parts.push(p.parse::<f64>().ok()?);
+    }
+    let (h, m, s) = match parts.as_slice() {
+        [h, m] => (*h, *m, 0.0),
+        [h, m, s] => (*h, *m, *s),
+        _ => return None,
+    };
+    if m >= 60.0 || s >= 60.0 || h >= 24.0 || (noon.is_some() && !(1.0..=12.0).contains(&h)) {
+        return None;
+    }
+    let h = noon.map_or(h, |n| h % 12.0 + n);
+    Some((h * 3600.0 + m * 60.0 + s) / 86_400.0)
 }
 
 pub(crate) fn text_column_name(sheet: u32, col: u32) -> String {
@@ -1289,10 +1472,14 @@ impl Context<'_> {
             if plain && matches!(kind, Some(Kind::Number | Kind::Bool | Kind::Text)) && !(sheet >= self.external_from) {
                 self.cell_inputs.borrow_mut().insert((sheet, row - 1, col - 1), text);
                 let name = cell_input_name(sheet, row - 1, col - 1, text);
-                return Ok(if text { T::Text(col_expr(&name)) } else { T::Num(col_expr(&name)) });
+                return Ok(match kind {
+                    Some(Kind::Text) => T::Text(col_expr(&name)),
+                    Some(Kind::Bool) => T::Bool(col_expr(&name).neq(lit(0.0))),
+                    _ => T::Num(col_expr(&name)),
+                });
             }
         }
-        let empty = T::Dyn(Dyn { num: null_num(), text: None, blank: true, nan: false, parsed: None });
+        let empty = T::Dyn(Dyn { num: null_num(), text: None, blank: true, nan: false, parsed: None, truths: Truths::None });
         Ok(match self.peek(&(sheet, row - 1, col - 1)) {
             // Another workbook keeps only some of its cells in this file: an absent one is
             // unknown, not empty.
@@ -1301,7 +1488,8 @@ impl Context<'_> {
             Some(&i) => match self.wb.cells.kind[i] {
                 Kind::Blank if self.wb.cells.formula[i].is_some() => T::Text(lit("")),
                 Kind::Blank => empty,
-                Kind::Number | Kind::Bool => T::Num(lit(self.wb.cells.num[i])),
+                Kind::Number => T::Num(lit(self.wb.cells.num[i])),
+                Kind::Bool => T::Bool(lit(self.wb.cells.num[i] != 0.0)),
                 Kind::Text => T::Text(lit(self.wb.cells.text[i].as_deref().unwrap_or("").to_string())),
                 Kind::Error => T::Num(null_num()),
             },
@@ -1337,12 +1525,11 @@ impl Context<'_> {
         }
         self.range_inputs.borrow_mut().insert(key, summary.error);
         let name = |what: char| col_expr(&range_input_name(key, what));
-        Ok((Agg { sum: name('s'), count: name('n'), min: name('l'), max: name('h'), sum_squares: name('q'), empty: None }, summary.error))
+        Ok((Agg { sum: name('s'), count: name('n'), min: name('l'), max: name('h'), sum_squares: name('q'), deviations: None, empty: None }, summary.error))
     }
 
-    /// Whether the cells of a column in the given sheet rows (0-based, inclusive)
-    /// hold text, and whether they hold errors.
-    fn holds(&self, sheet: u32, col: u32, first: i64, last: i64) -> (bool, bool) {
+    /// What the cells of a column hold in the given sheet rows (0-based, inclusive).
+    fn holds(&self, sheet: u32, col: u32, first: i64, last: i64) -> Held {
         holds_in(self.wb, self.at, sheet, col, first, last)
     }
 
@@ -1369,16 +1556,13 @@ impl Context<'_> {
                 }
                 self.own_dir = dir;
             }
-            if false {
-                return Err("circular reference: the column reads rows above and below".into());
-            }
             if offset.abs() > 10_000 {
                 return Err("reference to a far row".into());
             }
             self.own = Some((lo, hi));
             self.reach = (self.reach.0.min(offset), self.reach.1.max(offset));
             let at_offset = |e: Expr| e.shift(lit(-offset));
-            return Ok(Dyn { num: at_offset(col_expr(OWN_NUM)), text: Some(at_offset(col_expr(OWN_TEXT))), blank: true, nan: true, parsed: None });
+            return Ok(Dyn { num: at_offset(col_expr(OWN_NUM)), text: Some(at_offset(col_expr(OWN_TEXT))), blank: true, nan: true, parsed: None, truths: Truths::None });
         }
         if offset.abs() > 10_000 {
             return Err("reference to a far row".into());
@@ -1389,12 +1573,12 @@ impl Context<'_> {
         }
         self.columns.insert((sheet, col));
         self.reach = (self.reach.0.min(offset), self.reach.1.max(offset));
-        let (has_text, has_error) = self.holds(sheet, col, first, first + self.len as i64 - 1);
+        let held = self.holds(sheet, col, first, first + self.len as i64 - 1);
         let last = first + self.len as i64 - 1;
-        let kinds = self.column_kinds.entry((sheet, col)).or_insert(ColumnKinds { sheet, col, first, last, text: false, error: false });
-        *kinds = ColumnKinds { sheet, col, first: kinds.first.min(first), last: kinds.last.max(last), text: kinds.text || has_text, error: kinds.error || has_error };
+        let kinds = self.column_kinds.entry((sheet, col)).or_insert(ColumnKinds { sheet, col, first, last, held });
+        *kinds = ColumnKinds { sheet, col, first: kinds.first.min(first), last: kinds.last.max(last), held: kinds.held.join(held) };
         let at_offset = |e: Expr| if offset == 0 { e } else { e.shift(lit(-offset)) };
-        let text = has_text.then(|| {
+        let text = held.text.then(|| {
             self.text_columns.insert((sheet, col));
             at_offset(col_expr(&text_column_name(sheet, col)))
         });
@@ -1402,7 +1586,7 @@ impl Context<'_> {
             self.parsed_columns.insert((sheet, col));
             at_offset(col_expr(&parsed_column_name(sheet, col)))
         });
-        Ok(Dyn { num: at_offset(col_expr(&column_name(sheet, col))), text, blank: true, nan: has_error, parsed })
+        Ok(Dyn { num: at_offset(col_expr(&column_name(sheet, col))), text, blank: true, nan: held.error, parsed, truths: held.truths() })
     }
 
     /// A single-cell reference: a column at a row offset, or a constant.
@@ -1471,16 +1655,35 @@ impl Context<'_> {
         r
     }
 
+    /// What a translation gives together with the steps and the guards it needs, neither
+    /// of them left in this one: a fixed expression is worked out on its own.
+    fn apart<R>(&mut self, translate: impl FnOnce(&mut Self) -> R) -> (R, Lets, Vec<(String, Expr)>) {
+        let saved = (std::mem::take(&mut self.lets), std::mem::take(&mut self.guards));
+        let result = translate(self);
+        let (lets, guards) = (std::mem::replace(&mut self.lets, saved.0), std::mem::replace(&mut self.guards, saved.1));
+        (result, lets, guards)
+    }
+
+    /// No guard of a fixed expression says that its value is not to be trusted.
+    fn unguarded(&self, lets: &Lets, guards: Vec<(String, Expr)>) -> Lifted<()> {
+        for (reason, rows) in guards {
+            let out = fixed_value(self.ex, self.row, lets.clone(), rows.cast(DataType::Float64)).map_err(|e| format!("polars: {}", e.lines().next().unwrap_or("")))?;
+            if out.f64(0) != Some(0.0) {
+                return Err(reason.into());
+            }
+        }
+        Ok(())
+    }
+
     fn fixed_number_in(&mut self, e: &Fx) -> Lifted<Option<f64>> {
         self.baked.set(self.baked.get() | BAKED_DECISION);
         let read = self.columns.len();
-        let saved = std::mem::take(&mut self.lets);
-        let translated = self.operand(e).map(|t| t.num());
-        let lets = std::mem::replace(&mut self.lets, saved);
+        let (translated, lets, guards) = self.apart(|c| c.operand(e).map(|t| t.num()));
         let expr = translated?;
         if self.columns.len() != read {
             return Err("fixed expression that reads the row".into());
         }
+        self.unguarded(&lets, guards)?;
         let out = fixed_value(self.ex, self.row, lets, expr.cast(DataType::Float64)).map_err(|e| format!("polars: {}", e.lines().next().unwrap_or("")))?;
         let value = out.f64(0);
         Ok(value.filter(|v| v.is_finite()))
@@ -1610,7 +1813,7 @@ impl Context<'_> {
         }
         let c = &self.wb.cells;
         let length = if vertical { self.extent(sheet) } else { SHEET_COLS as u32 };
-        let (mut keys, mut numbers, mut texts) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut keys, mut numbers, mut texts, mut truths) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for k in 1..=length {
             let (row, col) = if vertical { (k, line) } else { (line, k) };
             let Some(&i) = self.peek(&(sheet, row - 1, col - 1)) else { continue };
@@ -1624,12 +1827,16 @@ impl Context<'_> {
             if !vertical && sheet == self.sheet && col == self.run_col && row >= self.row && row < self.row + self.len {
                 return Err("reference to its own column".into());
             }
+            if c.kind[i] == Kind::Bool {
+                truths.push(k as f64);
+            }
             keys.push(k as f64);
             numbers.push(number);
             texts.push(text);
         }
         let any_text = texts.iter().any(|t| t.is_some());
         let index = bind(&mut self.lets, index);
+        self.guard_truths(&index, truths);
         let limit = if vertical { SHEET_ROWS } else { SHEET_COLS };
         let valid = bind(&mut self.lets, index.clone().is_not_null().and(index.clone().gt_eq(lit(1.0))).and(index.clone().lt_eq(lit(limit as f64))));
         // A position without a cell is an empty cell; a position outside the sheet is #REF!.
@@ -1644,7 +1851,7 @@ impl Context<'_> {
         };
         let num = bind(&mut self.lets, when(valid.clone()).then(number).otherwise(lit(f64::NAN)));
         let text = any_text.then(|| bind(&mut self.lets, when(valid).then(text).otherwise(null_text())));
-        Ok(T::Dyn(Dyn { num, text, blank: true, nan: true, parsed: None }))
+        Ok(T::Dyn(Dyn { num, text, blank: true, nan: true, parsed: None, truths: Truths::None }))
     }
 
     /// The fixed block a lookup searches: a range fixed in its rows, whole columns
@@ -1689,7 +1896,13 @@ impl Context<'_> {
 
     /// One column of an aggregate's range at a row offset: errors poison the result.
     fn rows_item(&mut self, out: &mut Spread, sheet: u32, col: u32, offset: i64) -> Lifted<()> {
-        let d = self.column(sheet, col, offset)?;
+        let mut d = self.column(sheet, col, offset)?;
+        match d.truths {
+            Truths::None => {}
+            // Truth values in cells take no part.
+            Truths::All | Truths::Some => d.num = when(d.num.clone().is_nan()).then(d.num).otherwise(null_num()),
+            _ => return Err("truth values beside numbers in a range".into()),
+        }
         if d.nan {
             out.poison(d.num.clone().is_nan().fill_null(lit(false)));
             out.items.push(Item::Rows(when(d.num.clone().is_nan()).then(null_num()).otherwise(d.num)));
@@ -1884,13 +2097,63 @@ impl Context<'_> {
                     }
                 }
             }
+            _ if self.gives_range(arg) => return Err("range chosen by a function in an aggregate".into()),
             _ => {
-                let value = self.translate(arg)?.num();
+                let value = self.translate(arg)?;
+                let value = self.numeric(value).num();
                 out.poison(value.clone().is_null());
                 out.items.push(Item::Rows(value));
             }
         }
         Ok(())
+    }
+
+    /// Whether an expression is a reference to cells (or a name for one).
+    fn is_reference(&self, e: &Fx) -> bool {
+        match core(e) {
+            Fx::Ref { .. } | Fx::Binary { op: BinaryOp::Range, .. } => true,
+            Fx::Name { prefix, text } => self.name(&qualified(prefix, text)).is_ok_and(|f| self.is_reference(&f)),
+            _ => false,
+        }
+    }
+
+    /// Whether an expression can stand for a range of more than one cell where one is wanted.
+    fn gives_range(&self, e: &Fx) -> bool {
+        match core(e) {
+            Fx::Binary { op: BinaryOp::Range, lhs, rhs, .. } => core(lhs) != core(rhs),
+            Fx::Ref { kind, .. } => !matches!(kind, RefKind::Cell),
+            Fx::Name { prefix, text } => self.name(&qualified(prefix, text)).is_ok_and(|f| self.gives_range(&f)),
+            Fx::Call { name, args } => match name.to_ascii_uppercase().as_str() {
+                "IF" | "CHOOSE" => args.iter().skip(1).any(|a| self.gives_range(a)),
+                "IFERROR" | "IFNA" => args.iter().any(|a| self.gives_range(a)),
+                // A row or column 0 (or left out) is the whole row or column.
+                "INDEX" => args.iter().skip(1).any(|a| match core(a) {
+                    Fx::Missing => true,
+                    Fx::Number(n) => n.parse::<f64>().is_ok_and(|v| v == 0.0),
+                    _ => false,
+                }),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// A value for arithmetic. A text worked out in the formula reads as the number it
+    /// spells plainly; where it looks like one of another form (`1,000`, a date, a time),
+    /// the row is not covered.
+    fn numeric(&mut self, value: T) -> T {
+        let value = value.bound(&mut self.lets);
+        let text = match &value {
+            T::Text(t) => Some(t.clone()),
+            T::Dyn(Dyn { text: Some(t), parsed: None, .. }) => Some(t.clone()),
+            _ => None,
+        };
+        if let Some(t) = text.filter(|t| t.columns().iter().any(|c| !c.starts_with("_k"))) {
+            let unread = text_cast(t.clone()).is_null();
+            let looks = t.str().contains(lit(r"(?i)^\s*[-+$(]*\.?\d[\d.,:/$%()\s+-]*([ap]m?)?\s*$|^\s*\d{1,4}[-/ ][a-z]{3}|^\s*[a-z]{3,9}[-/ ]\d"), false);
+            self.guard("text that may read as a number", unread.and(looks));
+        }
+        value
     }
 
     /// A column from a fixed sheet row down to the formula's row plus `offset`.
@@ -1930,11 +2193,14 @@ impl Context<'_> {
         }
         self.columns.insert((sheet, col));
         self.reach = (self.reach.0.min(anchor as i64 - self.row as i64), self.reach.1.max(offset));
-        let (_, has_error) = self.holds(sheet, col, anchor as i64 - 1, last);
+        let held = self.holds(sheet, col, anchor as i64 - 1, last);
+        if held.truth {
+            return Err("truth values in a growing range".into());
+        }
         let raw = when(col_expr(ROW).gt_eq(lit(anchor as i64))).then(col_expr(&column_name(sheet, col))).otherwise(null_num());
         let at_offset = |e: Expr| if offset == 0 { e } else { e.shift(lit(-offset)) };
         let sum = at_offset(raw.clone().fill_null(lit(0.0)).cum_sum(false));
-        if has_error {
+        if held.error {
             // An error stays in the range from its row on.
             out.poison(sum.clone().is_nan().fill_null(lit(false)));
         }
@@ -2206,7 +2472,7 @@ impl Context<'_> {
                         return Err("range fixed at one end where one value is wanted".into());
                     }
                     let (r1, r2) = (p.row.min(q.row), p.row.max(q.row));
-                    let first = if p.abs_row { r1 as i64 - self.row as i64 } else { r1 as i64 - self.row as i64 };
+                    let first = r1 as i64 - self.row as i64;
                     let last = if p.abs_row { r2 as i64 - (self.row + self.len - 1) as i64 } else { r2 as i64 - self.row as i64 };
                     if first <= 0 && last >= 0 {
                         // A single cell: the cell in its row, as a fixed reference (also inside a name).
@@ -2241,7 +2507,7 @@ impl Context<'_> {
                 }
                 if matches!(op, BinaryOp::Concat) {
                     let (a, b) = (self.translate(lhs)?, self.translate(rhs)?);
-                    return Ok(T::Text(a.text(&mut self.lets) + b.text(&mut self.lets)));
+                    return Ok(T::Text(a.text(&mut self.lets)? + b.text(&mut self.lets)?));
                 }
                 if let Some(all) = terms(e) {
                     // A chain a + b - c ... is taken as one sum, so that every term
@@ -2267,8 +2533,11 @@ impl Context<'_> {
                 match op {
                     BinaryOp::Mul => T::Num(a.num() * b.num()),
                     BinaryOp::Div => T::Num(divide(&mut self.lets, a.num(), b.num())),
-                    BinaryOp::Pow => T::Num(a.num().pow(b.num())),
-                    _ => T::Bool(compare(&mut self.lets, op, a, b)),
+                    BinaryOp::Pow => T::Num(self.power(a.num(), b.num())),
+                    _ => {
+                        self.guard_order(op, &a, &b);
+                        T::Bool(compare(&mut self.lets, op, a, b)?)
+                    }
                 }
             }
             // A reference to deleted cells as an argument: Excel and LibreOffice disagree on
@@ -2280,7 +2549,7 @@ impl Context<'_> {
             Fx::Apply { .. } => return Err("lambda".into()),
             Fx::Array(_) => return Err("array constant".into()),
             // An argument left out reads as an empty cell: 0 in numbers, "" in text.
-            Fx::Missing => T::Dyn(Dyn { num: null_num(), text: None, blank: true, nan: false, parsed: None }),
+            Fx::Missing => T::Dyn(Dyn { num: null_num(), text: None, blank: true, nan: false, parsed: None, truths: Truths::None }),
         })
     }
 
@@ -2293,7 +2562,41 @@ impl Context<'_> {
                 None => null_num(),
             }));
         }
-        self.translate(e)
+        let value = self.translate(e)?;
+        Ok(self.numeric(value))
+    }
+
+    /// The logarithm of `x` to a base: a whole number where `x` is that power of it.
+    fn whole_log(&mut self, x: Expr, base: Expr) -> Expr {
+        let log = bind(&mut self.lets, x.clone().log(base.clone()));
+        let near = bind(&mut self.lets, (log.clone() + lit(0.5)).floor());
+        when(base.pow(near.clone()).eq(x)).then(near).otherwise(log)
+    }
+
+    /// `x^y`; 0^0 is an error.
+    fn power(&mut self, x: Expr, y: Expr) -> Expr {
+        let (x, y) = (bind(&mut self.lets, x), bind(&mut self.lets, y));
+        when(x.clone().eq(lit(0.0)).and(y.clone().eq(lit(0.0)))).then(null_num()).otherwise(x.pow(y))
+    }
+
+    /// Excel puts texts in the order of a dictionary, where hyphens, apostrophes and
+    /// letters beyond a-z have places of their own: rows with such a text are not covered.
+    fn guard_order(&mut self, op: &BinaryOp, a: &T, b: &T) {
+        if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+            return;
+        }
+        let text = |t: &T| match t {
+            T::Text(e) | T::Dyn(Dyn { text: Some(e), .. }) => Some(e.clone()),
+            _ => None,
+        };
+        let empty = |e: &Expr| matches!(e.node(), crate::ir::Node::Literal(crate::ir::Lit::Str(s)) if s.is_empty());
+        let (Some(x), Some(y)) = (text(a), text(b)) else { return };
+        if empty(&x) || empty(&y) {
+            return;
+        }
+        let odd = |e: Expr| e.str().contains(lit(ODD_TEXT), false).fill_null(lit(false));
+        let both = x.clone().is_not_null().and(y.clone().is_not_null());
+        self.guard("order of texts with signs or letters beyond a-z", both.and(odd(x).or(odd(y))));
     }
 
     /// An argument as a number, under a name if it is more than a column.
@@ -2304,7 +2607,7 @@ impl Context<'_> {
 
     fn string(&mut self, a: &Fx) -> Lifted<Expr> {
         let value = self.translate(a)?;
-        Ok(value.text(&mut self.lets))
+        value.text(&mut self.lets)
     }
 
     fn call(&mut self, name: &str, args: &[Fx]) -> Lifted<T> {
@@ -2379,6 +2682,11 @@ impl Context<'_> {
                             let d = e.clone() - mean.clone();
                             squares = squares + when(e.clone().is_null()).then(lit(0.0)).otherwise(d.clone() * d);
                         }
+                        // About its own mean, moved to the common one: large numbers close together do not cancel.
+                        Item::Fixed(Agg { deviations: Some(own), sum, count, .. }) => {
+                            let apart = bind(&mut self.lets, when(count.clone().gt(lit(0.0))).then(sum.clone() / count.clone() - mean.clone()).otherwise(lit(0.0)));
+                            squares = squares + own.clone() + count.clone() * apart.clone() * apart;
+                        }
                         Item::Fixed(f) => squares = squares + f.sum_squares.clone() - lit(2.0) * mean.clone() * f.sum.clone() + f.count.clone() * mean.clone() * mean.clone(),
                         Item::Growing { .. } => unreachable!(),
                     }
@@ -2431,8 +2739,8 @@ impl Context<'_> {
             "LN" | "LOG10" => {
                 arity(1, 1)?;
                 let x = self.number(&args[0])?;
-                let base = if name == "LN" { std::f64::consts::E } else { 10.0 };
-                T::Num(when(x.clone().lt_eq(lit(0.0))).then(null_num()).otherwise(x.log(lit(base))))
+                let log = if name == "LN" { x.clone().log(lit(std::f64::consts::E)) } else { self.whole_log(x.clone(), lit(10.0)) };
+                T::Num(when(x.lt_eq(lit(0.0))).then(null_num()).otherwise(log))
             }
             "EXP" => {
                 arity(1, 1)?;
@@ -2440,7 +2748,8 @@ impl Context<'_> {
             }
             "POWER" => {
                 arity(2, 2)?;
-                T::Num(self.number(&args[0])?.pow(self.number(&args[1])?))
+                let (x, y) = (self.number(&args[0])?, self.number(&args[1])?);
+                T::Num(self.power(x, y))
             }
             "MOD" => {
                 arity(2, 2)?;
@@ -2459,14 +2768,17 @@ impl Context<'_> {
                 // Excel rounds halves away from zero.
                 // It also sees 8.255 as 8.255 although the binary number is a hair below:
                 // values are taken at 15 significant digits.
-                let scaled = x.clone().abs() * lit(scale);
-                let hair = scaled.clone() * lit(2e-15);
+                let scaled = bind(&mut self.lets, x.clone().abs() * lit(scale));
+                let hair = bind(&mut self.lets, hair(scaled.clone()));
+                // A number of 15 digits before the point has none after it.
+                let long = scaled.clone().gt_eq(lit(1e15));
+                let as_is = scaled.clone();
                 let whole = match name {
                     "ROUND" => (scaled + lit(0.5) + hair).floor(),
                     "ROUNDUP" => (scaled - hair).ceil(),
                     _ => (scaled + hair).floor(),
                 };
-                let magnitude = whole / lit(scale);
+                let magnitude = when(long).then(as_is).otherwise(whole) / lit(scale);
                 T::Num(when(x.lt(lit(0.0))).then(lit(0.0) - magnitude.clone()).otherwise(magnitude))
             }
             "IF" => {
@@ -2477,19 +2789,14 @@ impl Context<'_> {
                     Some(a) => self.translate(a)?,
                     None => T::Bool(lit(false)),
                 };
-                match choose(&mut self.lets, condition, yes, no) {
-                    // A truth value in one branch, text in the other: with a fixed condition the
-                    // branch is known now.
-                    Err(e) if e == "truth value mixed with text" && self.is_fixed(&args[0], 0) => match self.fixed_number(&args[0])? {
-                        Some(v) if v != 0.0 => self.translate(&args[1])?,
-                        Some(_) => match args.get(2) {
-                            Some(a) => self.translate(a)?,
-                            None => T::Bool(lit(false)),
-                        },
-                        None => return Err(e),
-                    },
-                    other => other?,
+                // A truth value in one branch, something else in the other: with a fixed
+                // condition the branch is known now.
+                if matches!(yes, T::Bool(_)) != matches!(no, T::Bool(_)) && self.is_fixed(&args[0], 0) {
+                    if let Some(v) = self.fixed_number(&args[0])? {
+                        return Ok(if v != 0.0 { yes } else { no });
+                    }
                 }
+                choose(&mut self.lets, condition, yes, no)?
             }
             "IFERROR" => {
                 arity(2, 2)?;
@@ -2627,7 +2934,13 @@ impl Context<'_> {
                     T::Bool(_) | T::Text(_) => lit(false),
                     T::Dyn(d) => {
                         let n = d.num.clone();
-                        n.clone().is_not_null().and(n.is_finite().fill_null(lit(false)))
+                        let number = n.clone().is_not_null().and(n.is_finite().fill_null(lit(false)));
+                        match d.truths {
+                            Truths::None => number,
+                            Truths::All | Truths::Some => lit(false),
+                            Truths::Where(truth) => number.and(truth.not()),
+                            Truths::Mixed => return Err("truth values among other values".into()),
+                        }
                     }
                 })
             }
@@ -2671,15 +2984,45 @@ impl Context<'_> {
                 T::Num(lit(std::f64::consts::PI))
             }
             "AND" | "OR" => {
+                // Each value, and whether it takes part: empty cells and text in cells do not.
+                let neutral = name == "AND";
                 let mut items = Vec::new();
+                let mut counted: Option<Expr> = Some(lit(false));
                 for a in args {
-                    let truth = self.translate(a)?.truth()?;
-                    items.push(bind(&mut self.lets, truth));
+                    if !self.is_reference(a) {
+                        if self.gives_range(a) {
+                            return Err("range chosen by a function in an aggregate".into());
+                        }
+                        let truth = self.translate(a)?.truth()?;
+                        items.push(bind(&mut self.lets, truth));
+                        counted = None;
+                        continue;
+                    }
+                    for cell in self.cells_as_they_are(a)? {
+                        match cell.bound(&mut self.lets) {
+                            T::Text(_) => {}
+                            T::Dyn(d) => {
+                                let takes_part = d.num.clone().is_not_null();
+                                let truth = when(d.num.clone().is_nan()).then(null_bool()).otherwise(d.num.neq(lit(0.0)));
+                                items.push(bind(&mut self.lets, when(takes_part.clone()).then(truth).otherwise(lit(neutral))));
+                                counted = counted.map(|c| c.or(takes_part));
+                            }
+                            other => {
+                                let truth = other.truth()?;
+                                items.push(bind(&mut self.lets, truth));
+                                counted = None;
+                            }
+                        }
+                    }
                 }
-                // An error in any argument is the result.
+                // An error in any argument is the result, and so is nothing that takes part.
                 let error = items.iter().cloned().map(|e| e.is_null()).reduce(|a, b| a.or(b));
                 let all = items.into_iter().reduce(if name == "AND" { |a: Expr, b: Expr| a.and(b) } else { |a: Expr, b: Expr| a.or(b) });
-                let (Some(error), Some(all)) = (error, all) else { return Err(format!("{name} without arguments")) };
+                let (Some(error), Some(all)) = (error, all) else { return if args.is_empty() { Err(format!("{name} without arguments")) } else { Ok(T::Num(null_num())) } };
+                let error = match counted {
+                    Some(c) => error.or(c.not()),
+                    None => error,
+                };
                 T::Bool(when(error).then(null_bool()).otherwise(all))
             }
             "NOT" => {
@@ -2707,7 +3050,7 @@ impl Context<'_> {
                 }
                 let mut joined: Option<Expr> = None;
                 for a in args {
-                    let piece = self.translate(a)?.text(&mut self.lets);
+                    let piece = self.translate(a)?.text(&mut self.lets)?;
                     joined = Some(match joined {
                         Some(j) => j + piece,
                         None => piece,
@@ -2718,7 +3061,11 @@ impl Context<'_> {
             }
             "LEN" => {
                 arity(1, 1)?;
-                T::Num(self.string(&args[0])?.str().len_chars().cast(DataType::Float64))
+                let t = self.string(&args[0])?;
+                let t = bind(&mut self.lets, t);
+                // Excel counts a character beyond the first 65,536 (an emoji) twice.
+// Excel counts the characters beyond the basic plane (emoji) twice.
+                T::Num(t.str().replace_all(lit(r"[\x{10000}-\x{10FFFF}]"), lit("xx"), false).str().len_chars().cast(DataType::Float64))
             }
             "UPPER" | "LOWER" => {
                 arity(1, 1)?;
@@ -2800,16 +3147,20 @@ impl Context<'_> {
                 let day = self.number(&args[2])?.floor();
                 // Years below 1900 count from 1900.
                 let year = when(year.clone().lt(lit(1900.0))).then(year.clone() + lit(1900.0)).otherwise(year);
-                let kept = days_from_civil(&mut self.lets, year, month, day);
-                let days = bind(&mut self.lets, kept);
+                let year = bind(&mut self.lets, year);
+                // The first of the month as Excel counts it, then on by the days: so 1900 has its 29 February.
+                let first = days_from_civil(&mut self.lets, year.clone(), month, lit(1.0));
+                let days = bind(&mut self.lets, first);
                 let serial = if self.wb.date1904 {
                     days + lit(24_107.0)
                 } else {
                     // Up to 28 February 1900 Excel's count is one behind.
                     when(days.clone().lt(lit(-25_508.0))).then(days.clone() + lit(25_568.0)).otherwise(days + lit(25_569.0))
                 };
-                let serial = bind(&mut self.lets, serial);
-                T::Num(when(serial.clone().lt(lit(0.0))).then(null_num()).otherwise(serial))
+                let serial = bind(&mut self.lets, serial + day - lit(1.0));
+                let last = if self.wb.date1904 { 2_957_003.0 } else { 2_958_465.0 };
+                let none = serial.clone().lt(lit(0.0)).or(serial.clone().gt(lit(last))).or(year.gt(lit(9999.0)));
+                T::Num(when(none).then(null_num()).otherwise(serial))
             }
             other => return self.call_more(other, args),
         })
@@ -2963,6 +3314,17 @@ fn translate_once(ex: &dyn Executor, param: bool, wb: &Workbook, at: &HashMap<(u
             Some(t) => t,
             None => ctx.translate(&parsed)?,
         },
+    };
+    // A truth value where the others are numbers: those rows are not covered.
+    let t = match t {
+        T::Dyn(d) => match d.truths.clone() {
+            Truths::Where(truth) => {
+                ctx.guard("truth value in a column of other values", truth);
+                T::Dyn(d)
+            }
+            _ => T::Dyn(d).told()?,
+        },
+        other => other,
     };
     let is_bool = matches!(t, T::Bool(_));
     if ctx.own.is_some() && is_bool {
@@ -3501,7 +3863,7 @@ pub const ERROR_RESULT: &str = "the result is an error (which one the expression
 /// The formula cells on circular references (indices into `wb.cells`), as `calculate`
 /// finds them: by the cells and ranges the formulas read, names followed.
 pub fn circular_cells(wb: &Workbook) -> Vec<usize> {
-    let (edges, _) = deps::graph(wb);
+    let (edges, _) = deps::graph(wb, &[]);
     let mut out = deps::cyclic(&edges);
     out.sort_unstable();
     out
@@ -3644,7 +4006,9 @@ pub fn calculate_opts(ex: &dyn Executor, original: &Workbook, opts: Options) -> 
     }
     // Cells on a cycle: with iterative calculation they are worked out by repetition until
     // no value moves by more than the workbook's delta, else they are left alone.
-    let (edges, dynamic) = deps::graph(original);
+    // The other cells of an array formula keep their values: what reads them is not trusted.
+    let parts = deps::array_parts(original);
+    let (edges, dynamic) = deps::graph(original, &parts);
     let on_cycle: std::collections::HashSet<usize> = deps::cyclic(&edges).into_iter().collect();
     let mut last_rows = vec![0u32; wb.sheets.len()];
     for i in 0..wb.cells.len() {
@@ -3840,6 +4204,9 @@ pub fn calculate_opts(ex: &dyn Executor, original: &Workbook, opts: Options) -> 
             bad.entry(i).or_insert_with(|| "not taken into the calculation (no run covers it)".into());
         }
     }
+    for &i in &parts {
+        bad.insert(i, "part of an array formula, of which only the first cell is calculated".into());
+    }
     // Values that still moved after the last round are not final, nor is what reads them.
     if !calc.settled {
         for &i in &changed_last {
@@ -3911,6 +4278,9 @@ pub fn calculate_opts(ex: &dyn Executor, original: &Workbook, opts: Options) -> 
     }
     for (i, why) in &bad {
         computed.remove(i);
+        if original.cells.formula.get(*i).is_some_and(|f| f.as_deref().is_none_or(str::is_empty)) {
+            continue; // (a part of an array formula)
+        }
         *calc.not_computed.entry(why.clone()).or_default() += 1;
         if *i < own_cells {
             calc.uncomputed.push((*i, why.clone()));
@@ -3998,7 +4368,8 @@ fn violated(a: &Assumptions, old: &Workbook, old_at: &HashMap<(u32, u32, u32), u
     }
     for &(s, r, c, text) in &a.cell_inputs {
         let kind = data_at.get(&(s, r, c)).map(|&i| data.cells.kind[i]);
-        if matches!(kind, Some(Kind::Text)) != text || !matches!(kind, Some(Kind::Number | Kind::Bool | Kind::Text)) {
+        let truth = |kind: Option<Kind>| matches!(kind, Some(Kind::Bool));
+        if truth(kind) != truth(old_at.get(&(s, r, c)).map(|&i| old.cells.kind[i])) || matches!(kind, Some(Kind::Text)) != text || !matches!(kind, Some(Kind::Number | Kind::Bool | Kind::Text)) {
             return Some("a fixed cell changed its kind".into());
         }
     }
@@ -4008,8 +4379,10 @@ fn violated(a: &Assumptions, old: &Workbook, old_at: &HashMap<(u32, u32, u32), u
         }
     }
     for k in &a.columns {
-        let (text, error) = holds_in(data, data_at, k.sheet, k.col, k.first, k.last);
-        if (text && !k.text) || (error && !k.error) {
+        let (held, was) = (holds_in(data, data_at, k.sheet, k.col, k.first, k.last), k.held);
+        // Truth values are told apart by what else the column holds.
+        let beside = held.truth && ((held.number && !was.number) || (held.empty && !was.empty));
+        if (held.text && !was.text) || (held.error && !was.error) || (held.truth && !was.truth) || beside {
             return Some("a column holds a kind it did not".into());
         }
     }

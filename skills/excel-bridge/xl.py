@@ -8,7 +8,7 @@ else.
     xl.py call NAME [JSON]          one tool, e.g. xl.py call open_workbook '{"path": "a.xlsx"}'
                                     (JSON may be - for stdin, or key=value ...)
     xl.py mcp                       an MCP server on stdin and stdout, the same tools
-    xl.py open                      show the page, on the folder
+    xl.py open                      show the page, on the folder, and say its address
     xl.py stop                      end the service in the background
 
     --folder DIR   the folder the tools work in (default: where the command runs);
@@ -17,10 +17,12 @@ else.
 
 The first command starts a small service in the background (`xl.py serve`) that hands
 the page to the browser, passes the calls on to it and gives it the files of the
-folder; it ends by itself half an hour after the page was closed. The page is fetched
-once from the release (or taken from XL_SITE: a folder, or the address of a zip).
+folder; it ends by itself half an hour after the page was closed. It answers only who
+has its key (HOME/key, which only this user can read): this program, and the browser the
+page was opened in by the address with the key. The page is fetched once from the release (or taken from XL_SITE: a folder, or the address of a zip).
 """
 import hashlib
+import hmac
 import json
 import os
 import queue
@@ -43,6 +45,11 @@ SITE = "https://github.com/klausries/excelinator/releases/download/v%s/excelinat
 HOME = Path(os.environ.get("XL_HOME") or Path.home() / ".cache" / "excelinator")
 MOST = 20000  # files of a folder
 KINDS = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".webmanifest": "application/manifest+json", ".png": "image/png", ".json": "application/json"}
+
+
+# The arguments of the tools that name a file or a store.
+FILES = ("path", "store", "file", "results")
+ENDED = "the service ended while it worked: the work may be done all the same, look before you ask again"
 
 
 class Sorry(Exception):
@@ -68,8 +75,11 @@ def site():
             raise Sorry("the page could not be fetched from %s: %s. Fetch the zip another way, unpack it and name the folder in XL_SITE." % (source, why))
         fresh = HOME / (kept.name + ".new")
         shutil.rmtree(fresh, ignore_errors=True)
-        with zipfile.ZipFile(packed) as z:
-            z.extractall(fresh)
+        try:
+            with zipfile.ZipFile(packed) as z:
+                z.extractall(fresh)
+        except zipfile.BadZipFile:
+            raise Sorry("what came from %s is not a zip" % source)
         packed.unlink()
         # The zip of a release holds the page in a folder of its own.
         inner = [d for d in fresh.iterdir() if (d / "index.html").is_file()]
@@ -80,6 +90,23 @@ def site():
     return kept
 
 
+def key():
+    """The key of this user's services: who has it may ask for the files."""
+    kept = HOME / "key"
+    HOME.mkdir(parents=True, exist_ok=True)
+    try:
+        with os.fdopen(os.open(str(kept), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(secrets.token_urlsafe(24))
+    except FileExistsError:
+        pass
+    for _ in range(50):
+        said = kept.read_text().strip()
+        if said:
+            return said
+        time.sleep(0.02)  # another command is writing it
+    raise Sorry("the file %s is empty: remove it" % kept)
+
+
 def stamp(path):
     s = path.stat()
     return [s.st_size, s.st_mtime_ns // 1000]
@@ -87,14 +114,20 @@ def stamp(path):
 
 def listing(root):
     """What is in a folder: [path, size, time] of each file, [path/, 0, 0] of each
-    directory; not what is hidden (.git, .undo) or node_modules."""
+    directory; not what is hidden (.git, the steps of undo) or node_modules. The versions
+    of a store kept under a name (.undo/versions) are there."""
     out = []
     for at, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__"))
         rel = Path(at).relative_to(root).as_posix()
         rel = "" if rel == "." else rel + "/"
+        if rel.endswith(".undo/"):
+            dirs[:], files = [d for d in dirs if d == "versions"], []
+        elif "/.undo/versions/" not in rel:
+            dirs[:] = sorted(d for d in dirs if d not in ("node_modules", "__pycache__") and (not d.startswith(".") or d == ".undo" and (Path(at) / d / "versions").is_dir()))
         out += [[rel + d + "/", 0, 0] for d in dirs]
         for name in sorted(files):
+            if ".new~" in name:
+                continue  # being written
             try:
                 out.append([rel + name] + stamp(Path(at) / name))
             except OSError:
@@ -110,11 +143,12 @@ class Hub:
 
     def __init__(self, port, site, idle):
         self.port, self.site, self.idle = port, site, idle
-        self.secret = secrets.token_urlsafe(24)
+        self.secret = key()
+        self.url = "http://127.0.0.1:%d/?key=%s" % (port, self.secret)
         self.folders = {}  # id -> Path, as agents named them
         self.latest = None
         self.jobs = queue.Queue()
-        self.answers = {}  # id of a job -> [Event, answer]
+        self.answers = {}  # id of a job -> [Event, answer, whether a page has it]
         self.pages = 0  # pages waiting for a line now
         self.seen, self.used = 0.0, time.time()  # a page last asked; anything last happened
         self.opened = 0.0
@@ -141,9 +175,9 @@ class Hub:
 
     def page(self):
         """Waits for a page to serve the line; opens one if there is none."""
-        if self.pages or time.time() - self.seen < 3:
+        if self.pages or time.time() - self.seen < 3 or any(a[2] and not a[1] for a in list(self.answers.values())):
             return
-        url = "http://127.0.0.1:%d/" % self.port
+        url = self.url
         if os.environ.get("XL_BROWSER") != "none" and time.time() - self.opened > 60:
             self.opened = time.time()
             webbrowser.open(url)
@@ -159,19 +193,26 @@ class Hub:
         self.page()
         with self.lock:
             job = secrets.token_hex(8)
-            self.answers[job] = [threading.Event(), None]
+            mine = self.answers[job] = [threading.Event(), None, False]
         self.jobs.put({"id": job, "folder": key, "path": str(self.folders[key]), "line": line})
-        done, _ = self.answers[job]
-        if not done.wait(float(os.environ.get("XL_PATIENCE") or 900)):
-            del self.answers[job]
-            raise Sorry("the page did not answer (is its tab still open?)")
-        answer = self.answers.pop(job)[1]
+        until = time.time() + float(os.environ.get("XL_PATIENCE") or 900)
+        try:
+            while not mine[0].wait(1):
+                if not mine[2]:
+                    self.page()  # (its tab was closed before it took the job)
+                if time.time() > until:
+                    raise Sorry("the page did not answer (is its tab still open?)" + (". It had begun: the work may be done all the same, look before you ask again" if mine[2] else ""))
+        finally:
+            # (A job nobody waits for any more is not handed out: see `next`.)
+            self.answers.pop(job, None)
+        answer = mine[1]
         if answer.get("err"):
             raise Sorry(answer["err"])
         return answer.get("reply")
 
     def serve(self):
         hub = self
+        cookie = "xl-%d" % self.port
         hosts = {"127.0.0.1:%d" % self.port, "localhost:%d" % self.port}
 
         class Handler(BaseHTTPRequestHandler):
@@ -192,7 +233,28 @@ class Hub:
                     self.wfile.write(body)
 
             def body(self):
-                return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                size = self.headers.get("Content-Length") or "0"
+                data = self.rfile.read(int(size)) if size.isdigit() else b""
+                if not size.isdigit() or len(data) != int(size):
+                    self.close_connection = True
+                    raise Sorry("the upload was cut off")
+                return data
+
+            def told(self):
+                """The body as JSON: an object."""
+                try:
+                    said = json.loads(self.body())
+                except ValueError:
+                    said = None
+                if not isinstance(said, dict):
+                    raise Sorry("not a JSON object")
+                return said
+
+            def known(self):
+                """Whether the one who asks has the key: a program in the header, the page in its cookie."""
+                given = [self.headers.get("X-Xl") or ""]
+                given += [c.strip()[len(cookie) + 1 :] for c in (self.headers.get("Cookie") or "").split(";") if c.strip().startswith(cookie + "=")]
+                return any(hmac.compare_digest(g.encode("utf-8", "replace"), hub.secret.encode()) for g in given)
 
             def gone(self):
                 """The other side hung up."""
@@ -203,15 +265,28 @@ class Hub:
 
             def answer(self):
                 hub.used = time.time()
-                path = urllib.request.unquote(self.path.split("?")[0])
+                path, _, asked = self.path.partition("?")
+                path = urllib.request.unquote(path)
                 # Only this machine's own page and programs: not a page of another site
                 # (its Origin), not a name that was made to point here (its Host), and
                 # nothing but reading without the header a page of another site cannot send.
                 origin = self.headers.get("Origin")
                 if self.headers.get("Host") not in hosts or (origin and origin.split("://")[-1] not in hosts):
-                    return self.send(403, "not from here", "text/plain")
+                    return self.refuse()
                 if self.command not in ("GET", "HEAD") and not self.headers.get("X-Xl"):
-                    return self.send(403, "not from here", "text/plain")
+                    return self.refuse()
+                if path == "/" and asked.startswith("key=") and hmac.compare_digest(asked[4:], hub.secret):
+                    # The address with the key: the browser keeps it, for this address
+                    # and no page of another site, and goes on to the page.
+                    self.send_response(302)
+                    self.send_header("Set-Cookie", "%s=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict" % (cookie, hub.secret))
+                    self.send_header("Location", "/")
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    return self.end_headers()
+                if path.startswith(("/bridge/", "/files/")) and not self.known():
+                    return self.refuse()
                 try:
                     if path.startswith("/bridge/"):
                         return self.bridge(path[8:])
@@ -226,14 +301,23 @@ class Hub:
                     self.send(200, part.read_bytes(), KINDS.get(part.suffix, "application/octet-stream"))
                 except Sorry as why:
                     self.send(400, str(why), "text/plain")
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass
+                except OSError as why:
+                    # A file open in another program, no room, no leave.
+                    self.send(500, why.strerror or str(why), "text/plain")
+
+            def refuse(self):
+                self.close_connection = True  # (its body was not read)
+                self.send(403, "not from here", "text/plain")
 
             do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = answer
 
             def bridge(self, what):
                 if what == "hello":
                     return self.send(200, {"bridge": "excelinator", "version": VERSION, "folder": hub.latest, "path": str(hub.folders.get(hub.latest) or "")})
+                if self.command != "POST":
+                    return self.send(405)
                 if what == "next":
                     # The page waits here for a line; it comes back soon if there is none.
                     hub.pages += 1
@@ -244,29 +328,37 @@ class Hub:
                                 job = hub.jobs.get(timeout=0.2)
                             except queue.Empty:
                                 continue
-                            if self.gone():
+                            waiting = hub.answers.get(job["id"])
+                            if not waiting:
+                                continue  # whoever asked has given up
+                            try:
+                                if self.gone():
+                                    raise ConnectionResetError
+                                waiting[2] = True
+                                return self.send(200, job)
+                            except ConnectionError:
+                                waiting[2] = False
                                 hub.jobs.put(job)
-                                return
-                            return self.send(200, job)
+                                raise
                         return self.send(200, {})
                     finally:
                         hub.pages -= 1
                         hub.seen = time.time()
                 if what == "done":
-                    said = json.loads(self.body())
+                    said = self.told()
                     waiting = hub.answers.get(said.get("id"))
                     if waiting:
                         waiting[1] = said
                         waiting[0].set()
                     return self.send(200, {})
                 # What only a program of this machine may ask (it can read the secret).
-                if self.headers.get("X-Xl") != hub.secret:
-                    return self.send(403, "not from here", "text/plain")
+                if not hmac.compare_digest((self.headers.get("X-Xl") or "").encode("utf-8", "replace"), hub.secret.encode()):
+                    return self.refuse()
                 if what == "line":
-                    asked = json.loads(self.body())
+                    asked = self.told()
                     return self.send(200, {"reply": hub.line(asked["folder"], asked["line"])})
                 if what == "folder":
-                    return self.send(200, {"folder": hub.folder(json.loads(self.body())["folder"])})
+                    return self.send(200, {"folder": hub.folder(self.told()["folder"])})
                 if what == "stop":
                     self.send(200, {})
                     return threading.Thread(target=server.shutdown).start()
@@ -285,9 +377,14 @@ class Hub:
                 if self.command == "PUT":
                     data = self.body()
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    new = path.with_name(path.name + ".new~")
-                    new.write_bytes(data)
-                    new.replace(path)
+                    new = path.with_name("%s.new~%s" % (path.name, secrets.token_hex(4)))
+                    try:
+                        new.write_bytes(data)
+                        new.replace(path)
+                    except OSError:
+                        if new.exists():
+                            new.unlink()
+                        raise
                     return self.send(200, stamp(path))
                 if self.command == "DELETE":
                     if path.is_dir():
@@ -298,6 +395,8 @@ class Hub:
                 self.send(405)
 
         ThreadingHTTPServer.daemon_threads = True
+        # (On Windows it would let two services have one port.)
+        ThreadingHTTPServer.allow_reuse_address = os.name != "nt"
         server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
         note = HOME / ("hub-%d.json" % self.port)
         HOME.mkdir(parents=True, exist_ok=True)
@@ -339,16 +438,25 @@ class Bridge:
         """The secret of the service of this version, if it runs."""
         try:
             note = json.loads((HOME / ("hub-%d.json" % self.port)).read_text())
-            said = self.ask("bridge/hello", wait=3)
-        except (OSError, ValueError):
+            secret = str(note["secret"])
+        except (OSError, ValueError, KeyError, TypeError):
+            note, secret = None, key()
+        taken = Sorry("port %d of this machine is used by something else (or by another user): name another with --port N" % self.port)
+        try:
+            said = self.ask("bridge/hello", None, secret, wait=3)
+        except (urllib.error.HTTPError, ValueError):
+            raise taken
+        except OSError:
             return None
-        if said.get("bridge") != "excelinator":
-            raise Sorry("port %d of this machine is used by something else: name another with --port N" % self.port)
+        if not isinstance(said, dict) or said.get("bridge") != "excelinator":
+            raise taken
+        if not note:
+            return None  # it is just starting (or ending)
         if said.get("version") != VERSION:
-            self.ask("bridge/stop", {}, note["secret"], wait=3)
+            self.ask("bridge/stop", {}, secret, wait=3)
             time.sleep(0.5)
             return None
-        return note["secret"]
+        return secret
 
     def start(self):
         self.secret = self.running()
@@ -368,10 +476,6 @@ class Bridge:
 
     def near(self, value):
         """A path of the machine inside the folder as the tools name it: by its path in the folder."""
-        if isinstance(value, dict):
-            return {k: self.near(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [self.near(v) for v in value]
         if isinstance(value, str) and os.path.isabs(value):
             try:
                 return Path(value).resolve().relative_to(self.folder).as_posix()
@@ -384,21 +488,40 @@ class Bridge:
         if not self.secret:
             self.start()
         if message.get("method") == "tools/call":
-            message = dict(message, params=self.near(message.get("params") or {}))
+            params = message.get("params")
+            given = params.get("arguments") if isinstance(params, dict) else None
+            if isinstance(given, dict):
+                # (Only what names a file: a path in a cell is a value like any other.)
+                named = {k: self.near(v) if k in FILES else v for k, v in given.items()}
+                message = dict(message, params=dict(params, arguments=named))
         body = {"folder": str(self.folder), "line": json.dumps(message)}
         try:
             reply = self.ask("bridge/line", body, self.secret)["reply"]
         except urllib.error.HTTPError as why:
-            raise Sorry(why.read().decode("utf-8", "replace") or str(why))
-        except (OSError, urllib.error.URLError):
-            # The service ended in between: once more, with a new one.
-            self.secret = None
-            self.start()
-            reply = self.ask("bridge/line", body, self.secret)["reply"]
+            if why.code != 403:
+                raise Sorry(why.read().decode("utf-8", "replace") or str(why))
+            reply = self.again(body)  # the service is another one now
+        except urllib.error.URLError as why:
+            if not isinstance(why.reason, ConnectionRefusedError):
+                raise Sorry(ENDED)
+            reply = self.again(body)  # it ended before
+        except (OSError, ValueError):
+            raise Sorry(ENDED)
         reply = reply and json.loads(reply)
         if reply and message.get("method") == "initialize" and "result" in reply:
             reply["result"]["instructions"] = "%s\n\nThe workspace is the folder %s of this machine: a workbook in it is named by its file name (a.xlsx; not one in a folder inside it), and what the tools write appears there. The work is done by the excelinator page in a browser on this machine (%s), where the person sees it; the page must stay open." % (reply["result"].get("instructions", ""), self.folder, self.url)
         return reply
+
+    def again(self, body):
+        """A line that was not taken, once more, by a service that is there."""
+        self.secret = None
+        self.start()
+        try:
+            return self.ask("bridge/line", body, self.secret)["reply"]
+        except urllib.error.HTTPError as why:
+            raise Sorry(why.read().decode("utf-8", "replace") or str(why))
+        except (OSError, ValueError):
+            raise Sorry(ENDED)
 
     def result(self, method, params=None):
         reply = self.line({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
@@ -418,12 +541,14 @@ def mcp(bridge):
             continue
         try:
             message = json.loads(line)
+            if not isinstance(message, dict):
+                raise ValueError("no object")
             try:
                 reply = bridge.line(message)
             except Sorry as why:
-                reply = {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": str(why)}} if isinstance(message, dict) and "id" in message else None
+                reply = {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": str(why)}} if "id" in message else None
         except ValueError:
-            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not JSON"}}
+            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not a JSON object"}}
         if reply is not None:
             sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
             sys.stdout.flush()
@@ -492,7 +617,10 @@ def main(args):
     elif what == "open":
         bridge.start()
         bridge.ask("bridge/folder", {"folder": str(bridge.folder)}, bridge.secret)
-        webbrowser.open(bridge.url)
+        address = "%s?key=%s" % (bridge.url, bridge.secret)
+        print(address)
+        if os.environ.get("XL_BROWSER") != "none":
+            webbrowser.open(address)
     elif what == "stop":
         secret = bridge.running()
         if secret:

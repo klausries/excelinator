@@ -115,6 +115,8 @@ pub const MAX_BODY: u64 = MAX_UPLOAD;
 pub struct Who {
     pub name: Option<String>,
     pub role: crate::Role,
+    /// The key of the access file they came with.
+    pub(crate) key: Option<String>,
 }
 
 /// The key a request comes with: in its address (`/api/KEY/...`); `me` there says to take
@@ -126,6 +128,12 @@ fn key_of(parts: &[String], header: &dyn Fn(&str) -> Option<String>) -> Option<S
     given.or(bearer).or(cookie)
 }
 
+/// Whether a `Host` header names this machine: the whole name, as `localhost.example.com` is someone else's.
+fn of_this_machine(host: &str) -> bool {
+    let name = host.split_once(':').map_or(host, |(name, _)| name);
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
 /// Whether a request may come in, before its body is read: who it is from, or the answer
 /// that turns it away. The server of this machine (`--app`) takes its own pages only;
 /// one for others (`--http`) takes the token or a key of the access file, and a page of
@@ -135,7 +143,7 @@ pub fn admit(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn Fn
     let parts: Vec<String> = url.trim_matches('/').split('/').map(decode).collect();
     let host = header("Host").unwrap_or_default();
     let origin = cfg.origin.clone().unwrap_or_else(|| format!("http://{host}"));
-    if token == LOCAL && !(host.starts_with("127.0.0.1") || host.starts_with("localhost")) {
+    if token == LOCAL && !of_this_machine(&host) {
         return Err(Reply::text(403, "this server answers its own pages only"));
     }
     if header("Origin").is_some_and(|o| o != origin) {
@@ -150,7 +158,7 @@ pub fn admit(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn Fn
     if parts[0] == "api" && method != "POST" {
         return Err(Reply::text(405, "POST a call").with("Allow", "POST"));
     }
-    let manage = Who { name: None, role: crate::Role::Manage };
+    let manage = Who { name: None, role: crate::Role::Manage, key: None };
     if token == LOCAL {
         return match parts[1].as_str() {
             LOCAL | "me" => Ok(manage),
@@ -162,7 +170,7 @@ pub fn admit(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn Fn
         return if key == token { Ok(manage) } else { Err(Reply::text(404, "not found")) };
     }
     match cfg.access.iter().find(|p| p.key == key) {
-        Some(p) => Ok(Who { name: Some(p.name.clone()), role: p.role }),
+        Some(p) => Ok(Who { name: Some(p.name.clone()), role: p.role, key: Some(p.key.clone()) }),
         None => Err(Reply::text(404, "not found")),
     }
 }
@@ -180,7 +188,7 @@ pub(crate) fn may(cfg: &Config, who: &Who, op: &str, args: &J) -> Result<(), Str
         Role::Change => {
             // What touches a store as a whole: a file opened over it, the workbook let go, a
             // version brought back.
-            let over = op == "open" && args["file"].as_str().and_then(|f| cfg.place(&format!("{f}.store")).ok()).is_some_and(|d| d.exists());
+            let over = op == "open" && args["file"].as_str().or(args["path"].as_str()).and_then(|f| cfg.place(&format!("{f}.store")).ok()).is_some_and(|d| d.exists());
             match matches!(op, "detach" | "restore") || over {
                 true => Err(xl_engine::said::said("may_not", &[&name, op], format!("{name} may change data, not the store as a whole ({op}): ask one who manages it"))),
                 false => Ok(()),
@@ -213,6 +221,9 @@ pub fn handle(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn F
         Err(reply) => return reply,
     };
     let Some(workspace) = cfg.workspace.clone() else { return Reply::text(500, "the HTTP transport has no workspace") };
+    // The links of an answer hold the key of the one who asked: the token opens nothing where there are keys.
+    let own = who.key.as_ref().zip(cfg.files_url.as_ref()).map(|(key, url)| Config { files_url: url.rsplit_once('/').map(|(base, _)| format!("{base}/{key}")), ..cfg.clone() });
+    let cfg = own.as_ref().unwrap_or(cfg);
     let url = url.split('?').next().unwrap_or("");
     let parts: Vec<String> = url.trim_matches('/').split('/').map(decode).collect();
     let text_body = || String::from_utf8_lossy(body).into_owned();
@@ -298,7 +309,7 @@ pub fn handle(cfg: &Config, token: &str, method: &str, url: &str, header: &dyn F
             (Err(why), _) => Reply::text(400, why),
             (Ok(_), "PUT") if who.role == crate::Role::Read => Reply::text(403, "one who may only read puts no files here"),
             (Ok(_), "PUT") if body.len() as u64 > MAX_UPLOAD => Reply::text(413, "the file is larger than 300 MB"),
-            (Ok(name), "PUT") => match std::fs::write(workspace.join(name), body) {
+            (Ok(name), "PUT") => match xl_engine::store::put(&workspace.join(name), body) {
                 Ok(()) => Reply::text(200, format!("stored: {name}")),
                 Err(e) => Reply::text(500, format!("cannot store {name}: {e}")),
             },
@@ -323,10 +334,29 @@ pub fn banner(addr: &str, token: &str) -> String {
     out
 }
 
+/// Send an answer (a header that is not valid is left out).
+#[cfg(feature = "native")]
+fn respond(request: tiny_http::Request, reply: Reply) {
+    let mut response = tiny_http::Response::from_data(reply.body).with_status_code(reply.status);
+    for (k, v) in &reply.headers {
+        if let Ok(h) = tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()) {
+            response.add_header(h);
+        }
+    }
+    let _ = request.respond(response);
+}
+
+/// An answer to a request whose body was not read: what is left of it is read off on a
+/// thread of its own, so that a client that sends it slowly, or never, holds up nobody else.
+#[cfg(feature = "native")]
+fn answer_apart(request: tiny_http::Request, reply: Reply) {
+    std::thread::spawn(move || respond(request, reply));
+}
+
 #[cfg(feature = "native")]
 pub(crate) fn serve(cfg: &Config, addr: &str, token: &str) -> Result<(), String> {
-        use std::io::Read;
-    use tiny_http::{Header, Response, Server};
+    use std::io::Read;
+    use tiny_http::Server;
     let server = Server::http(addr).map_err(|e| format!("cannot listen on {addr}: {e}"))?;
     // Who started the server may stop reading after the first line: that is no reason to stop.
     {
@@ -346,28 +376,22 @@ pub(crate) fn serve(cfg: &Config, addr: &str, token: &str) -> Result<(), String>
                     {
                         let said = |name: &str| request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());
                         if let Err(reply) = admit(cfg, token, request.method().as_str(), request.url(), &said) {
-                            let mut response = Response::from_data(reply.body).with_status_code(reply.status);
-                            for (k, v) in &reply.headers {
-                                if let Ok(h) = Header::from_bytes(k.as_bytes(), v.as_bytes()) {
-                                    response.add_header(h);
-                                }
-                            }
-                            let _ = request.respond(response);
+                            if request.body_length() == Some(0) || request.method() == &tiny_http::Method::Get { respond(request, reply) } else { answer_apart(request, reply) }
                             continue;
                         }
                     }
                     let mut body = Vec::new();
-                    let _ = request.as_reader().take(MAX_UPLOAD + 1).read_to_end(&mut body);
+                    let expected = request.body_length();
+                    let read = request.as_reader().take(MAX_UPLOAD + 1).read_to_end(&mut body);
+                    // A body broken off on the way is not taken for a whole one.
+                    if read.is_err() || expected.is_some_and(|n| (body.len() as u64) < (n as u64).min(MAX_UPLOAD + 1)) {
+                        answer_apart(request, Reply::text(400, "the request broke off"));
+                        continue;
+                    }
                     let said = |name: &str| request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());
                     let reply = handle(cfg, token, request.method().as_str(), request.url(), &said, &body);
-                    let mut response = Response::from_data(reply.body).with_status_code(reply.status);
-                    // (A header that is not valid is left out.)
-                    for (k, v) in &reply.headers {
-                        if let Ok(h) = Header::from_bytes(k.as_bytes(), v.as_bytes()) {
-                            response.add_header(h);
-                        }
-                    }
-                    let _ = request.respond(response);
+                    let whole = body.len() as u64 <= MAX_UPLOAD;
+                    if whole { respond(request, reply) } else { answer_apart(request, reply) }
                 }
             });
         }

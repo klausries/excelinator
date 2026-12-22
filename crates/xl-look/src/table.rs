@@ -34,7 +34,7 @@ pub fn presets() -> &'static HashMap<String, Vec<Element>> {
                 .all("tableStyleElement")
                 .map(|e| Element {
                     kind: e.get("type").unwrap_or("").to_string(),
-                    size: e.get("size").and_then(|v| v.parse().ok()).unwrap_or(1),
+                    size: e.get("size").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, 9),
                     look: e.get("dxfId").and_then(|v| v.parse::<usize>().ok()).and_then(|i| i.checked_sub(base)).and_then(|i| dxfs.get(i)).map(|d| dxf_look(d)).unwrap_or_default(),
                 })
                 .collect();
@@ -60,7 +60,7 @@ fn dxf_look(n: &Node) -> Partial {
 
 /// The elements of a style of the file (`Workbook::table_styles`).
 pub fn own(s: &xl_cells::TableStyle) -> Vec<Element> {
-    s.elements.iter().map(|(kind, size, xml)| Element { kind: kind.clone(), size: size.unwrap_or(1), look: parts::of_dxf(xml) }).collect()
+    s.elements.iter().map(|(kind, size, xml)| Element { kind: kind.clone(), size: size.unwrap_or(1).clamp(1, 9), look: parts::of_dxf(xml) }).collect()
 }
 
 /// A table of a sheet, as far as its look goes.
@@ -81,6 +81,13 @@ pub struct Table {
 pub fn parse_range(r: &str) -> Option<(u32, u32, u32, u32)> {
     let r = r.trim().replace('$', "");
     let (a, b) = r.split_once(':').unwrap_or((&r, &r));
+    // Whole columns (`A:C`) and rows (`1:3`).
+    let (letters, digits) = (|s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic()), |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+    let (a, b) = match () {
+        () if letters(a) && letters(b) => (&*format!("{a}1"), &*format!("{b}{}", xl_formula::MAX_ROW)),
+        () if digits(a) && digits(b) => (&*format!("A{a}"), &*format!("{}{b}", xl_formula::col_name(xl_formula::MAX_COL))),
+        () => (a, b),
+    };
     let a = xl_formula::parse_cell_ref(a)?;
     let b = xl_formula::parse_cell_ref(b)?;
     Some((a.row.min(b.row) - 1, a.col.min(b.col) - 1, a.row.max(b.row) - 1, a.col.max(b.col) - 1))
@@ -197,4 +204,15 @@ pub fn element_for_cell(look: &Partial, region: (u32, u32, u32, u32), row: u32, 
         }
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn whole_columns_and_rows_are_ranges() {
+        assert_eq!(super::parse_range("$B:C"), Some((0, 1, xl_formula::MAX_ROW - 1, 2)));
+        assert_eq!(super::parse_range("3:2"), Some((1, 0, 2, xl_formula::MAX_COL - 1)));
+        assert_eq!(super::parse_range("B2:A1"), Some((0, 0, 1, 1)));
+        assert_eq!(super::parse_range("A:3"), None);
+    }
 }

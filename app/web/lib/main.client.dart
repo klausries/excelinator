@@ -146,6 +146,8 @@ void _inChat() {
   final host = PageHost((url) => chat.request('ui/open-link', {'url': url}));
   final app = App(chat, host);
   web.window.addEventListener('message', ((web.MessageEvent e) {
+    // Only the host of the page answers it, not another frame that knows this window.
+    if (!(e.source as JSAny?).strictEquals(web.window.parent as JSAny?).toDart) return;
     final m = jsonDecode(_stringify(e.data).toDart);
     if (m is Map && m['jsonrpc'] == '2.0') chat.receive(m.cast());
   }).toJS);

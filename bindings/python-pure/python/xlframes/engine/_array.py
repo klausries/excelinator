@@ -34,6 +34,7 @@ from xlframes.formula import (
 )
 from xlframes.formula import Expr as Fx
 from xlframes.model import parse_f64
+from xlframes.model._rust import ascii_upper
 from xlframes.xlsx import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT
 
 from ._core import BAKED_BLOCK, Block, Summary, T, TBool, TNum, TText, Unsupported, core, text_as_number, unquote
@@ -189,10 +190,6 @@ def _as_u32(x: float) -> int:
     return max(0, min(int(x), 2**32 - 1))
 
 
-def _ascii_upper(s: str) -> str:
-    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in s)
-
-
 def qualified(prefix: str | None, text: str) -> str:
     """A name as formulas write it, with its sheet or workbook prefix (`lift.rs`)."""
     return f"{prefix}{text}" if prefix is not None else text
@@ -200,7 +197,7 @@ def qualified(prefix: str | None, text: str) -> str:
 
 def error_of(text: str) -> str:
     """The error value a text names; anything unknown is #N/A."""
-    match _ascii_upper(text):
+    match ascii_upper(text):
         case "#NULL!" | "#DIV/0!" | "#VALUE!" | "#REF!" | "#NAME?" | "#NUM!" as known:
             return known
         case _:
@@ -436,7 +433,7 @@ def fixed_array_in(self: Context, e: Fx) -> Arr:
         case Str(text=s):
             return Arr.one(VText(unquote(s)))
         case Bool(text=b):
-            return Arr.one(VBool(_ascii_upper(b) == "TRUE"))
+            return Arr.one(VBool(ascii_upper(b) == "TRUE"))
         case Error(text=t):
             return Arr.one(VErr(error_of(t)))
         case Ref(prefix=prefix, ref_kind=RefKind.CELL, text=text):
@@ -469,7 +466,7 @@ def fixed_array_in(self: Context, e: Fx) -> Arr:
             left, right = self.fixed_array(lhs), self.fixed_array(rhs)
             return zip_arrays(left, right, lambda x, y: binary(op, x, y, d1904))
         case Call(name=name, args=args):
-            return self.fixed_call(_ascii_upper(name), args)
+            return self.fixed_call(ascii_upper(name), args)
         case _:
             raise Unsupported("array expression form")
 

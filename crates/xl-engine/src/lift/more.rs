@@ -22,7 +22,8 @@ enum Crit {
     /// A comparison with a number given per row.
     Cmp(BinaryOp, Expr),
     /// Equal or not equal to a fixed text (lower case), wildcards allowed.
-    Text { negate: bool, pattern: String },
+    /// (`only_empty`: an empty pattern means a cell with nothing in it, not the empty text).
+    Text { negate: bool, pattern: String, only_empty: bool },
 }
 
 fn wildcard_regex(pattern: &str) -> String {
@@ -47,7 +48,8 @@ fn wildcard_regex(pattern: &str) -> String {
 fn regex_lite(pattern: &str) -> impl Fn(&str) -> bool + use<> {
     // Tokens: Some(c) a literal character, None any one character; `star` marks `.*`.
     let mut tokens: Vec<(Option<char>, bool)> = Vec::new();
-    let body = pattern.trim_start_matches("(?s)^").trim_end_matches('$');
+    let body = pattern.strip_prefix("(?s)^").unwrap_or(pattern);
+    let body = body.strip_suffix('$').unwrap_or(body);
     let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -90,8 +92,9 @@ impl Context<'_> {
             None => (None, None),
             Some(&i) => match c.kind[i] {
                 Kind::Blank if c.formula[i].is_some() => (None, Some(String::new())),
-                Kind::Blank => (None, None),
-                Kind::Number | Kind::Bool => (Some(c.num[i]), None),
+                // A truth value is no number of a range (one that is picked: see `guard_truths`).
+                Kind::Blank | Kind::Bool => (None, None),
+                Kind::Number => (Some(c.num[i]), None),
                 Kind::Text => (None, Some(c.text[i].as_deref().unwrap_or("").to_string())),
                 Kind::Error => (Some(f64::NAN), None),
             },
@@ -119,10 +122,22 @@ impl Context<'_> {
         self.guards.push((reason.to_string(), rows));
     }
 
-    /// Pick, per row, one of known cells by its number `flat`; where `valid` is false
-    /// the result is an error value (#REF!, #N/A).
-    pub(super) fn pick(&mut self, flat: Expr, valid: Expr, entries: Vec<(f64, Entry)>) -> T {
+    /// The rows that pick a cell with a truth value (by its position) are not covered: the
+    /// result would be a truth value in some rows only.
+    pub(super) fn guard_truths(&mut self, at: &Expr, truths: Vec<f64>) {
+        if truths.is_empty() {
+            return;
+        }
+        let ones = Series::new("o".into(), vec![1.0f64; truths.len()]);
+        let picked = full(at.clone()).replace_strict(lit(Series::new("k".into(), truths)), lit(ones), Some(lit(0.0)), Some(DataType::Float64)).eq(lit(1.0));
+        self.guard("truth value picked from cells", picked);
+    }
+
+    /// Pick, per row, one of the cells of a block by its number `flat`; where `valid` is
+    /// false the result is an error value (#REF!, #N/A).
+    pub(super) fn pick(&mut self, flat: Expr, valid: Expr, b: Block, entries: Vec<(f64, Entry)>) -> T {
         let flat = bind(&mut self.lets, full(flat));
+        self.guard_truths(&flat, self.truths_in(b));
         let any_text = entries.iter().any(|(_, (_, t))| t.is_some());
         let entries: Vec<(f64, Entry)> = entries.into_iter().filter(|(_, (n, t))| n.is_some() || t.is_some()).collect();
         let (number, text) = if entries.is_empty() {
@@ -139,18 +154,19 @@ impl Context<'_> {
         let valid = bind(&mut self.lets, full(valid.fill_null(lit(false))));
         let num = bind(&mut self.lets, when(valid.clone()).then(number).otherwise(lit(f64::NAN)));
         let text = any_text.then(|| bind(&mut self.lets, when(valid).then(text).otherwise(null_text())));
-        T::Dyn(Dyn { num, text, blank: true, nan: true, parsed: None })
+        T::Dyn(Dyn { num, text, blank: true, nan: true, parsed: None, truths: Truths::None })
     }
 
     /// The 1-based position of `key` among `keys`; null where it is not found.
     /// `mode` as in MATCH: 0 the first equal, 1 the last not above (keys ascending),
     /// -1 the last not below (keys descending).
     pub(super) fn position(&mut self, key: T, keys: &[Key], mode: i8) -> Lifted<Expr> {
-        let (by_number, by_text) = match key.bound(&mut self.lets) {
+        let (by_number, by_text) = match key.told()?.bound(&mut self.lets) {
             T::Num(e) => (Some(e), None),
             T::Text(e) => (None, Some(e)),
             T::Bool(_) => return Err("lookup of a truth value".into()),
-            T::Dyn(d) => (Some(d.num.clone()), d.text.clone()),
+            // An empty cell is looked up as 0.
+            T::Dyn(d) => (Some(if d.blank { bind(&mut self.lets, when(d.is_blank()).then(lit(0.0)).otherwise(d.num.clone())) } else { d.num.clone() }), d.text.clone()),
         };
         // Excel matches text keys with wildcards in exact lookups.
         if let (Some(t), 0) = (&by_text, mode) {
@@ -187,6 +203,19 @@ impl Context<'_> {
             let texts: Vec<(f64, &str)> = keys.iter().enumerate().filter_map(|(p, k)| if let Key::Text(t) = k { Some((p as f64 + 1.0, t.as_str())) } else { None }).collect();
             let sorted_numbers = numbers.windows(2).all(|w| if ascending { w[0].1 <= w[1].1 } else { w[0].1 >= w[1].1 });
             let sorted_texts = texts.windows(2).all(|w| if ascending { w[0].1 <= w[1].1 } else { w[0].1 >= w[1].1 });
+            // Texts in another order than their characters': only a key that is there is found
+            // for certain, and in keys out of order none is.
+            if let (Some(k), false) = (&by_text, texts.is_empty()) {
+                let odd_keys = texts.iter().any(|t| is_odd(t.1));
+                if odd_keys && !sorted_texts {
+                    return Err("lookup in texts out of order, with signs or letters beyond a-z".into());
+                }
+                let known = Series::new("k".into(), texts.iter().map(|t| t.1).collect::<Vec<&str>>());
+                let ones = Series::new("o".into(), vec![1.0f64; texts.len()]);
+                let there = full(k.clone()).replace_strict(lit(known), lit(ones), Some(lit(0.0)), Some(DataType::Float64)).eq(lit(1.0));
+                let odd = if odd_keys { lit(true) } else { k.clone().str().contains(lit(ODD_TEXT), false) };
+                self.guard("lookup among texts with signs or letters beyond a-z", k.clone().is_not_null().and(odd).and(there.not()));
+            }
             if !sorted_numbers || !sorted_texts {
                 if !ascending {
                     return Err("approximate lookup in keys that are not in order".into());
@@ -310,6 +339,14 @@ impl Context<'_> {
         } else {
             (b.c1..=b.c2).map(|c| self.key(b.sheet, b.r1 + which - 1, c)).collect()
         }
+    }
+
+    /// The cells of a block that hold a truth value, numbered row by row from 1.
+    fn truths_in(&self, b: Block) -> Vec<f64> {
+        let c = &self.wb.cells;
+        let w = (b.c2 - b.c1 + 1) as f64;
+        let here = |i: &usize| c.kind[*i] == Kind::Bool && c.sheet[*i] == b.sheet && (b.r1..=b.r2).contains(&(c.row[*i] + 1)) && (b.c1..=b.c2).contains(&(c.col[*i] + 1));
+        (0..c.len()).filter(here).map(|i| (c.row[i] + 1 - b.r1) as f64 * w + (c.col[i] + 1 - b.c1) as f64 + 1.0).collect()
     }
 
     /// The cells of a block numbered row by row from 1.
@@ -454,7 +491,7 @@ impl Context<'_> {
         let in_range = index.clone().gt_eq(lit(1.0)).and(index.lt_eq(lit(width)));
         let na = pos.is_null().and(in_range.clone()).or(valid.clone().and(picked_na));
         self.last_na = Some((key_error, bind(&mut self.lets, na.fill_null(lit(false)))));
-        Ok(self.pick(flat, valid, entries))
+        Ok(self.pick(flat, valid, b, entries))
     }
 
     /// A block given by a reference, a name, or a range whose ends are fixed cells;
@@ -582,7 +619,7 @@ impl Context<'_> {
                 let valid = row.clone().gt_eq(lit(1.0)).and(row.clone().lt_eq(lit(h as f64))).and(column.clone().gt_eq(lit(1.0))).and(column.clone().lt_eq(lit(w as f64)));
                 let flat = (row - lit(1.0)) * lit(w as f64) + column;
                 let entries = self.block_entries(b)?;
-                self.pick(flat, valid, entries)
+                self.pick(flat, valid, b, entries)
             }
             "LOOKUP" => {
                 arity(2, 3)?;
@@ -609,7 +646,7 @@ impl Context<'_> {
                 let entries = self.block_entries(result)?;
                 let count = ((result.r2 - result.r1 + 1) * (result.c2 - result.c1 + 1)) as f64;
                 let valid = pos.clone().is_not_null().and(pos.clone().lt_eq(lit(count)));
-                self.pick(pos, valid, entries)
+                self.pick(pos, valid, result, entries)
             }
             "ROW" | "COLUMN" => {
                 arity(0, 1)?;
@@ -878,7 +915,10 @@ impl Context<'_> {
                     Fx::Str(s) => unquote(s),
                     _ => return Err("TEXT with a computed format".into()),
                 };
-                let value = self.translate(&args[0])?.bound(&mut self.lets);
+                let value = self.translate(&args[0])?.told()?.bound(&mut self.lets);
+                if matches!(value, T::Bool(_)) {
+                    return Err("TEXT of a truth value".into());
+                }
                 let original = match &value {
                     T::Text(t) => Some(t.clone()),
                     T::Dyn(Dyn { text: Some(t), .. }) => Some(t.clone()),
@@ -1133,7 +1173,7 @@ impl Context<'_> {
                         }
                     }
                 }
-                let field = self.translate(&args[1])?.bound(&mut self.lets);
+                let field = self.translate(&args[1])?.told()?.bound(&mut self.lets);
                 let (fn_, ft) = match field {
                     T::Num(e) => (Some(e), None),
                     T::Text(t) => (None, Some(t)),
@@ -1298,6 +1338,7 @@ impl Context<'_> {
                         } else {
                             // AVERAGEA: text in a reference counts as 0, empty cells not at all.
                             let (value, counts) = match &cell {
+                                T::Dyn(Dyn { truths: Truths::All | Truths::Some, .. }) => return Err("AVERAGEA over truth values".into()),
                                 T::Dyn(d) => {
                                     let text = d.text.clone().map(|t| t.is_not_null()).unwrap_or(lit(false));
                                     let n = bind(&mut self.lets, is_number(&cell));
@@ -1548,6 +1589,15 @@ impl Context<'_> {
     /// The cells of a reference, one translated value per cell, row by row.
     pub(super) fn cells_of(&mut self, e: &Fx) -> Lifted<Vec<T>> {
         // Read as values that go into the translation: the cells are constants, noted as read.
+        let cells = self.cells_as_they_are(e)?;
+        if cells.iter().any(|c| matches!(c, T::Dyn(Dyn { truths: Truths::Mixed | Truths::Where(_), .. }))) {
+            return Err("truth values beside numbers in a range".into());
+        }
+        Ok(cells)
+    }
+
+    /// The same where a truth value counts as the number it stands for.
+    pub(super) fn cells_as_they_are(&mut self, e: &Fx) -> Lifted<Vec<T>> {
         let was = self.param.replace(false);
         let r = self.cells_of_in(e);
         self.param.set(was);
@@ -1594,9 +1644,9 @@ impl Context<'_> {
                 }
                 Ok(out)
             }
-            Fx::Call { name, args } if name.eq_ignore_ascii_case("OFFSET") => {
-                let _ = args;
+            Fx::Call { name, .. } if name.eq_ignore_ascii_case("OFFSET") => {
                 let Some(b) = self.table(e)? else { return Ok(vec![T::Num(null_num())]) };
+                self.not_own_cells(b)?;
                 let mut out = Vec::new();
                 for r in b.r1..=b.r2 {
                     for c in b.c1..=b.c2 {
@@ -1605,6 +1655,7 @@ impl Context<'_> {
                 }
                 Ok(out)
             }
+            _ if self.gives_range(e) => Err("range chosen by a function in an aggregate".into()),
             _ => Ok(vec![self.translate(e)?]),
         }
     }
@@ -1765,15 +1816,21 @@ impl Context<'_> {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => (format.to_string(), String::new()),
         };
-        if frac_pattern.contains(',') {
+        // Digits shown only where there are any (0.##), thousands cut off (#,##0,), places
+        // grouped though empty (0,000), parts of a time (mm:ss.0): not written here.
+        let places = |c: char| matches!(c, '0' | '#');
+        let scaled = int_pattern.rfind(places).is_some_and(|k| int_pattern[k..].contains(','));
+        let padded = int_pattern.contains(',') && int_pattern.matches('0').count() > 1;
+        if frac_pattern.contains([',', '#']) || scaled || padded || format.contains(|c: char| c.is_alphabetic()) {
             return Err("TEXT with a format of another kind".into());
         }
         let decimals = frac_pattern.chars().filter(|c| *c == '0' || *c == '#').count() as i32;
         let grouping = int_pattern.contains(',');
         let x = bind(&mut self.lets, x * lit(100f64.powi(percent)));
         let scale = 10f64.powi(decimals);
-        let scaled = x.clone().abs() * lit(scale);
-        let rounded = bind(&mut self.lets, (scaled.clone() + lit(0.5) + scaled * lit(2e-15)).floor());
+        let scaled = bind(&mut self.lets, x.clone().abs() * lit(scale));
+        self.guard("TEXT of a number with more than 15 digits", scaled.clone().gt_eq(lit(1e15)));
+        let rounded = bind(&mut self.lets, (scaled.clone() + lit(0.5) + hair(scaled)).floor());
         let whole = bind(&mut self.lets, (rounded.clone() / lit(scale)).floor());
         let fraction = bind(&mut self.lets, rounded.clone() - whole.clone() * lit(scale));
         let int_text = |e: Expr| e.cast(DataType::Int64).cast(DataType::String);
@@ -1950,6 +2007,18 @@ impl Context<'_> {
             crits.push(self.criterion(crit)?);
         }
         let n = lists[0].len();
+        if plural {
+            // The same number of cells is not enough: the ranges must have one shape.
+            let written = |ctx: &Self, e: &Fx| match core(e) {
+                Fx::Ref { kind: RefKind::Cell, .. } => Some((1, 1)),
+                Fx::Binary { op: BinaryOp::Range, .. } => ctx.shape(e).ok().flatten(),
+                _ => None,
+            };
+            let shapes: Vec<(u32, u32)> = values.into_iter().chain(pairs.iter().map(|p| p.0)).filter_map(|e| written(self, e)).collect();
+            if shapes.windows(2).any(|w| w[0] != w[1]) {
+                return Ok(T::Num(null_num()));
+            }
+        }
         // The values summed: a range of the same size (SUMIF takes the size of its first range).
         let summed = match values {
             Some(v) => {
@@ -2053,12 +2122,15 @@ impl Context<'_> {
         let last = self.row as i64 - 1 + offset + self.len as i64 - 1;
         self.columns.insert((sheet, p.col));
         self.reach = (self.reach.0.min(anchor as i64 - self.row as i64), self.reach.1.max(offset));
-        let (has_text, has_error) = self.holds(sheet, p.col, anchor as i64 - 1, last);
-        let text = has_text.then(|| {
+        let held = self.holds(sheet, p.col, anchor as i64 - 1, last);
+        if matches!(held.truths(), Truths::Mixed) {
+            return Err("truth values beside numbers in a range".into());
+        }
+        let text = held.text.then(|| {
             self.text_columns.insert((sheet, p.col));
             col(text_column_name(sheet, p.col))
         });
-        Ok(Some((T::Dyn(Dyn { num: col(column_name(sheet, p.col)), text, blank: true, nan: has_error, parsed: None }), anchor, offset)))
+        Ok(Some((T::Dyn(Dyn { num: col(column_name(sheet, p.col)), text, blank: true, nan: held.error, parsed: None, truths: held.truths() }), anchor, offset)))
     }
 
     /// Conditional aggregates over ranges that grow with the row, with fixed criteria:
@@ -2135,6 +2207,10 @@ impl Context<'_> {
             None => None,
         };
         let (h, w) = (range.r2 - range.r1 + 1, range.c2 - range.c1 + 1);
+        // SUMIFS and AVERAGEIFS want ranges of one shape; SUMIF takes the first one's.
+        if name.ends_with("IFS") && summed.is_some_and(|b| (b.r2 - b.r1 + 1, b.c2 - b.c1 + 1) != (h, w)) {
+            return Ok(Some(T::Num(null_num())));
+        }
         // The size as written: rows past the sheet's last cell are empty but count.
         let written = match core(pairs[0].0) {
             Fx::Binary { op: BinaryOp::Range, lhs, rhs, .. } => match (core(lhs), core(rhs)) {
@@ -2156,7 +2232,8 @@ impl Context<'_> {
         }
         self.not_own_cells(range)?;
         if let Some(b) = summed {
-            self.not_own_cells(b)?;
+            // (The cells summed: as many as the first range has.)
+            self.not_own_cells(Block { r2: b.r1 + h - 1, c2: b.c1 + w - 1, ..b })?;
         }
         if self.is_fixed(pairs[0].1, 0) {
             let beyond = written.saturating_sub(h as u64 * w as u64) as f64;
@@ -2172,7 +2249,11 @@ impl Context<'_> {
                 let key = self.key(range.sheet, range.r1 + r, range.c1 + c);
                 let slot = match key {
                     Key::Num(v) => by_number.entry((v + 0.0).to_bits()).or_default(),
-                    Key::Text(t) => by_text.entry(t).or_default(),
+                    // A text that spells a number is that number to a criterion.
+                    Key::Text(t) => match spelled(&t) {
+                        Some(v) => by_number.entry((v + 0.0).to_bits()).or_default(),
+                        None => by_text.entry(t).or_default(),
+                    },
                     _ => continue,
                 };
                 slot.1 += 1.0;
@@ -2236,6 +2317,9 @@ impl Context<'_> {
             let mut row = Vec::new();
             for c in criteria.c1..=criteria.c2 {
                 let (number, text) = self.entry(criteria.sheet, r, c);
+                if self.key(criteria.sheet, r, c) == Key::Other && number.is_none() {
+                    return Err("criterion that is a truth value".into());
+                }
                 if number.is_none() && text.as_deref().is_none_or(|t| t.is_empty()) {
                     continue;
                 }
@@ -2318,6 +2402,9 @@ impl Context<'_> {
 
     /// SUMIF and its relatives over a fixed range with a fixed criterion: worked out now.
     fn conditional_fixed(&mut self, name: &str, range: Block, summed: Option<Block>, crit: &Fx, beyond: f64) -> Lifted<T> {
+        if self.fixed_is_truth(crit) {
+            return Err("criterion that is a truth value".into());
+        }
         let number = self.fixed_number(crit).ok().flatten();
         let text = match core(crit) {
             Fx::Str(_) => self.fixed_text_of(crit)?,
@@ -2326,7 +2413,8 @@ impl Context<'_> {
         // What a cell must be: a number compared, a text pattern, or empty.
         enum Want {
             Number(BinaryOp, f64),
-            Text(bool, String),
+            /// (not, the pattern, for an empty pattern: only cells with nothing in them)
+            Text(bool, String, bool),
         }
         let want = match (number, text) {
             (_, Some(t)) => match fixed_criterion(&t)? {
@@ -2334,15 +2422,14 @@ impl Context<'_> {
                     let rest = t.trim_start().trim_start_matches(['<', '>', '=']);
                     Want::Number(op, text_as_number(rest, false).ok_or("criterion form")?)
                 }
-                Crit::Text { negate, pattern } => Want::Text(negate, pattern),
+                Crit::Text { negate, pattern, only_empty } => Want::Text(negate, pattern, only_empty),
                 Crit::Eq(_) => return Err("criterion form".into()),
             },
             (Some(v), None) => Want::Number(BinaryOp::Eq, v),
-            // An empty cell as criterion counts as 0.
-            (None, None) => Want::Number(BinaryOp::Eq, 0.0),
+            (None, None) => return Err("criterion that is an error".into()),
         };
         let matcher = match &want {
-            Want::Text(_, p) if p.contains(['*', '?', '~']) => Some(regex_lite(&wildcard_regex(p))),
+            Want::Text(_, p, _) if p.contains(['*', '?', '~']) => Some(regex_lite(&wildcard_regex(p))),
             _ => None,
         };
         let (h, w) = (range.r2 - range.r1 + 1, range.c2 - range.c1 + 1);
@@ -2352,18 +2439,18 @@ impl Context<'_> {
                 let (n, t) = self.entry(range.sheet, range.r1 + r, range.c1 + c);
                 #[allow(clippy::float_cmp, reason = "a criterion of a number matches as Excel compares, exactly")]
                 let hit = match &want {
-                    Want::Number(op, v) => n.filter(|x| !x.is_nan()).is_some_and(|x| match op {
+                    Want::Number(op, v) => n.filter(|x| !x.is_nan()).or_else(|| t.as_deref().filter(|_| matches!(op, BinaryOp::Eq | BinaryOp::Ne)).and_then(spelled)).is_some_and(|x| match op {
                         BinaryOp::Lt => x < *v,
                         BinaryOp::Gt => x > *v,
                         BinaryOp::Le => x <= *v,
                         BinaryOp::Ge => x >= *v,
                         BinaryOp::Ne => x != *v,
                         _ => x == *v,
-                    }) || (matches!(op, BinaryOp::Ne) && n.is_none_or(f64::is_nan)),
-                    Want::Text(negate, pattern) => {
+                    }) || (matches!(op, BinaryOp::Ne) && n.is_none_or(f64::is_nan) && t.as_deref().and_then(spelled).is_none()),
+                    Want::Text(negate, pattern, only_empty) => {
                         let hit = match (&t, pattern.is_empty()) {
-                            (Some(s), true) => s.is_empty(),
-                            (None, true) => n.is_none(),
+                            (Some(s), true) => s.is_empty() && !only_empty,
+                            (None, true) => self.key(range.sheet, range.r1 + r, range.c1 + c) == Key::Blank,
                             (Some(s), false) => match &matcher {
                                 Some(m) => m(&s.to_lowercase()),
                                 None => s.to_lowercase() == *pattern,
@@ -2392,7 +2479,7 @@ impl Context<'_> {
         // Cells past the sheet's last row are empty: they count where an empty cell meets the criterion.
         let empty_meets = match &want {
             Want::Number(op, _) => matches!(op, BinaryOp::Ne),
-            Want::Text(negate, pattern) => pattern.is_empty() != *negate,
+            Want::Text(negate, pattern, _) => pattern.is_empty() != *negate,
         };
         if empty_meets {
             count += beyond;
@@ -2425,7 +2512,14 @@ impl Context<'_> {
                 };
                 if let Some(op) = op {
                     if !self.is_fixed(rhs, 0) {
-                        let value = self.translate(rhs)?;
+                        let value = self.translate(rhs)?.told()?.bound(&mut self.lets);
+                        if matches!(value, T::Bool(_)) {
+                            return Err("criterion that is a truth value".into());
+                        }
+                        self.guard("criterion that is an error or empty", match &value {
+                            T::Dyn(d) => value.is_error().or(d.is_blank()),
+                            _ => value.is_error(),
+                        });
                         if value.can_be_text() {
                             return Err("criterion comparing with text per row".into());
                         }
@@ -2442,10 +2536,11 @@ impl Context<'_> {
                 return fixed_criterion(&text);
             }
         }
-        let value = self.translate(e)?.bound(&mut self.lets);
+        let value = self.translate(e)?.told()?.bound(&mut self.lets);
         if let T::Bool(_) = value {
             return Err("criterion that is a truth value".into());
         }
+        self.guard("criterion that is an error", value.is_error());
         let text = match &value {
             T::Text(t) => Some(t.clone()),
             T::Dyn(Dyn { text: Some(t), .. }) => Some(t.clone()),
@@ -2453,7 +2548,7 @@ impl Context<'_> {
         };
         if let Some(t) = text {
             // Operators, wildcards, numbers written as text and the empty text mean more than equality.
-            let special = t.clone().str().contains(lit(r"^\s*([<>=]|$)|[*?~]|^\s*[-+]?(\d|\.\d)"), false);
+            let special = t.clone().str().contains(lit(r"^\s*([<>=#]|$)|[*?~]|^\s*[-+$]?(\d|\.\d)"), false);
             self.guard("criterion with an operator, wildcard or number as text", special);
         }
         // An empty cell as criterion counts as 0.
@@ -2465,6 +2560,14 @@ impl Context<'_> {
             other => other,
         };
         Ok(Crit::Eq(value))
+    }
+
+    /// Whether a fixed expression gives a truth value.
+    fn fixed_is_truth(&mut self, e: &Fx) -> bool {
+        let was = self.param.replace(false);
+        let (translated, ..) = self.apart(|c| c.translate(e));
+        self.param.set(was);
+        matches!(translated, Ok(T::Bool(_)))
     }
 
     pub(super) fn fixed_text_of(&mut self, e: &Fx) -> Lifted<Option<String>> {
@@ -2485,14 +2588,11 @@ impl Context<'_> {
 
     fn fixed_text_in(&mut self, e: &Fx) -> Lifted<Option<String>> {
         self.baked.set(self.baked.get() | BAKED_DECISION);
-        let saved = std::mem::take(&mut self.lets);
         let read = (self.columns.len(), self.text_columns.len());
-        let translated = self.translate(e);
+        let (translated, lets, guards) = self.apart(|c| c.translate(e));
         if (self.columns.len(), self.text_columns.len()) != read {
-            self.lets = saved;
             return Err("fixed expression that reads the row".into());
         }
-        let lets = std::mem::replace(&mut self.lets, saved);
         let t = translated?;
         if !t.can_be_text() {
             return Ok(None);
@@ -2502,6 +2602,7 @@ impl Context<'_> {
             T::Dyn(Dyn { text: Some(x), .. }) => x,
             _ => return Ok(None),
         };
+        self.unguarded(&lets, guards)?;
         let out = fixed_value(self.ex, self.row, lets, expr.cast(DataType::String))?;
         Ok(out.str(0).map(|s| s.to_string()))
     }
@@ -2711,6 +2812,7 @@ fn array_number(lets: &mut Lets, t: T) -> (Expr, Expr) {
             (e.clone().fill_null(lit(0.0)), e.is_null())
         }
         T::Bool(_) | T::Text(_) => (lit(0.0), lit(false)),
+        T::Dyn(Dyn { truths: Truths::All | Truths::Some, .. }) => (lit(0.0), t.is_error()),
         T::Dyn(d) => {
             let error = d.is_error();
             let n = d.num.clone();
@@ -2724,6 +2826,7 @@ fn summed_number(t: &T) -> (Expr, Expr) {
     match t {
         T::Num(e) => (e.clone().fill_null(lit(0.0)), e.clone().is_null()),
         T::Bool(_) | T::Text(_) => (lit(0.0), lit(false)),
+        T::Dyn(Dyn { truths: Truths::All | Truths::Some, .. }) => (lit(0.0), t.is_error()),
         T::Dyn(d) => {
             let n = d.num.clone();
             let text = d.text.clone().map(|t| t.is_not_null()).unwrap_or(lit(false));
@@ -2736,7 +2839,7 @@ fn summed_number(t: &T) -> (Expr, Expr) {
 fn is_number(t: &T) -> Expr {
     match t {
         T::Num(e) => e.clone().is_not_null(),
-        T::Bool(_) | T::Text(_) => lit(false),
+        T::Bool(_) | T::Text(_) | T::Dyn(Dyn { truths: Truths::All | Truths::Some, .. }) => lit(false),
         T::Dyn(d) => {
             let n = d.num.clone().is_finite().fill_null(lit(false));
             match &d.text {
@@ -2767,11 +2870,22 @@ fn fixed_criterion(text: &str) -> Lifted<Crit> {
     if let Some(v) = text_as_number(rest, false).filter(|_| !rest.trim().is_empty()) {
         return Ok(Crit::Cmp(op.unwrap_or(BinaryOp::Eq), lit(v)));
     }
+    let named = rest.trim().to_ascii_uppercase();
+    if ["#N/A", "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!"].contains(&named.as_str()) || named == "TRUE" || named == "FALSE" {
+        return Err("criterion for errors or truth values".into());
+    }
     Ok(match op {
-        None | Some(BinaryOp::Eq) => Crit::Text { negate: false, pattern: rest.to_lowercase() },
-        Some(BinaryOp::Ne) => Crit::Text { negate: true, pattern: rest.to_lowercase() },
+        // "" is met by the empty text too, "=" only by a cell with nothing in it.
+        None | Some(BinaryOp::Eq) => Crit::Text { negate: false, pattern: rest.to_lowercase(), only_empty: op.is_some() },
+        Some(BinaryOp::Ne) => Crit::Text { negate: true, pattern: rest.to_lowercase(), only_empty: true },
         Some(_) => return Err("criterion ordering text".into()),
     })
+}
+
+/// The number a text in a cell spells plainly: to a criterion of a number it is that number.
+fn spelled(text: &str) -> Option<f64> {
+    let t = text.trim();
+    t.bytes().any(|b| b.is_ascii_digit()).then(|| t.parse::<f64>().ok()).flatten().filter(|v| v.is_finite())
 }
 
 /// Whether a cell meets a criterion.
@@ -2780,20 +2894,30 @@ fn matches(cell: &T, crit: &Crit) -> Expr {
         T::Num(e) => (Some(e.clone()), None, None),
         T::Text(t) => (None, Some(t.clone()), None),
         T::Bool(_) => (None, None, None),
+        T::Dyn(d @ Dyn { truths: Truths::All | Truths::Some, .. }) => (None, d.text.clone(), Some(d.is_blank())),
         T::Dyn(d) => (Some(d.num.clone()), d.text.clone(), Some(d.is_blank())),
     };
     let number = num.clone().map(|n| when(n.clone().is_finite().fill_null(lit(false))).then(n).otherwise(null_num()));
+    // For equality a text that spells a number is that number.
+    let either = |number: Option<Expr>| match (number, text.clone().map(text_cast)) {
+        (Some(n), Some(t)) => Some(when(n.clone().is_null()).then(t).otherwise(n)),
+        (n, t) => n.or(t),
+    };
+    let number = match crit {
+        Crit::Cmp(BinaryOp::Eq | BinaryOp::Ne, _) | Crit::Eq(_) => either(number),
+        _ => number,
+    };
     match crit {
         // "<>5" is met by every cell that is not the number 5, empty and text ones too.
         Crit::Cmp(op, v) => match number {
             Some(n) => compare_op(op, n, v.clone()).fill_null(lit(matches!(op, BinaryOp::Ne))),
             None => lit(matches!(op, BinaryOp::Ne)),
         },
-        Crit::Text { negate, pattern } => {
+        Crit::Text { negate, pattern, only_empty } => {
             let lower = text.map(|t| t.str().to_lowercase());
             let hit = if pattern.is_empty() {
                 // "" or "=" matches empty cells (and the empty text).
-                let empty_text = lower.clone().map(|t| t.eq(lit(""))).unwrap_or(lit(false));
+                let empty_text = if *only_empty { None } else { lower.clone().map(|t| t.eq(lit(""))) }.unwrap_or(lit(false));
                 match &blank {
                     Some(b) => b.clone().or(empty_text),
                     None => empty_text,

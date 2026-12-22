@@ -22,8 +22,12 @@ def _cells_module():
             from . import _xlcells
 
             return _xlcells
-        except ImportError:
+        except ModuleNotFoundError:
             pass
+        except ImportError as e:
+            import warnings
+
+            warnings.warn("the built module of xlcells does not load ({0}); the WebAssembly one runs instead".format(e), RuntimeWarning, stacklevel=3)
     from ._wasm import slim
 
     _sys.modules[__name__ + "._xlcells"] = slim

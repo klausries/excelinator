@@ -61,6 +61,20 @@ pub(crate) fn puts(data: &Data, date1904: bool) -> Result<Vec<Put>, String> {
     })
 }
 
+/// [`puts`] for the cells of a sheet: a day before the calendar of Excel begins is text
+/// there, as Excel keeps one that is typed in.
+fn cell_puts(data: &Data, date1904: bool) -> Result<Vec<Put>, String> {
+    let mut out = puts(data, date1904)?;
+    if matches!(data, Data::Date(_) | Data::Datetime(_)) {
+        for (k, p) in out.iter_mut().enumerate() {
+            if matches!(p, Put::Moment(n, _) if *n < 0.0) {
+                *p = data.text(k).map_or(Put::Blank, Put::Text);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The values of a column of a frame as the values of cells (dates as their numbers).
 pub(crate) fn cell_values(data: &Data, date1904: bool) -> Result<Vec<xl_cells::Value>, String> {
     use xl_cells::Value;
@@ -214,10 +228,10 @@ pub fn set_cells(wb: &mut Workbook, cells: &[(u32, u32, u32, serde_json::Value)]
         let i = w.cell(*s, *row, *col, None);
         match input {
             J::String(t) if t.starts_with('=') && t.len() > 1 => w.put_formula(i, t[1..].to_string()),
-            J::String(t) => match (t.trim().parse::<f64>(), crate::view::parse_date(t)) {
-                (Ok(n), _) if !t.trim().is_empty() => w.put(i, &Put::Number(n)),
+            J::String(t) => match (t.trim().parse::<f64>().ok().filter(|n| n.is_finite()), crate::view::parse_date(t)) {
+                (Some(n), _) => w.put(i, &Put::Number(n)),
                 (_, Some(days)) => {
-                    let serial = puts(&Data::Date(vec![Some(days as i32)]), w.wb.date1904).ok().and_then(|mut v| v.pop());
+                    let serial = cell_puts(&Data::Date(vec![Some(days as i32)]), w.wb.date1904).ok().and_then(|mut v| v.pop());
                     w.put(i, &serial.unwrap_or(Put::Blank))
                 }
                 _ if t.is_empty() => w.put(i, &Put::Blank),
@@ -242,7 +256,7 @@ fn write_with(w: &mut Writer, region: &Region, df: &Frame) -> Result<Region, Str
         let now = current(w.wb, &w.at, region, date1904);
         for cell in region.cells.iter().filter(|c| c.formula.is_none()) {
             if let Some(series) = column(&cell.name) {
-                let value = puts(series, date1904)?.remove(0);
+                let value = cell_puts(series, date1904)?.remove(0);
                 if now.get(&cell.name).and_then(|v| v.first()) == Some(&value) {
                     continue;
                 }
@@ -268,8 +282,27 @@ fn write_with(w: &mut Writer, region: &Region, df: &Frame) -> Result<Region, Str
     }
     // Every column with a row that holds a value: all of them, or exceptions of a calculated column.
     let holds_values = |c: &&crate::regions::RegionColumn| c.formula.is_none() || c.exceptions.iter().any(|e| e.formula.is_none());
-    let values: Vec<(&crate::regions::RegionColumn, Vec<Put>)> = region.columns.iter().filter(holds_values).filter_map(|c| column(&c.name).map(|series| puts(series, date1904).map(|v| (c, v)))).collect::<Result<_, _>>()?;
+    let values: Vec<(&crate::regions::RegionColumn, Vec<Put>)> = region.columns.iter().filter(holds_values).filter_map(|c| column(&c.name).map(|series| cell_puts(series, date1904).map(|v| (c, v)))).collect::<Result<_, _>>()?;
     let now = current(w.wb, &w.at, region, date1904);
+    // A column of mixed kinds is text in a frame: a text that stood for a number, wherever
+    // its row is now, is that number still (with the format that shows it as it did).
+    let mut numbers: HashMap<(&str, &str), Option<(Put, u32)>> = HashMap::new();
+    for (c, _) in &values {
+        for (k, shown) in now.get(c.name.as_str()).into_iter().flatten().enumerate() {
+            let (Put::Text(t), Some(&i)) = (shown, w.at.get(&(s, first + k as u32, c.col))) else { continue };
+            let cells = &w.wb.cells;
+            let was = match cells.kind[i] {
+                Kind::Number => Some((Put::Number(cells.num[i]), cells.style[i])),
+                Kind::Bool => Some((Put::Bool(cells.num[i] != 0.0), cells.style[i])),
+                _ => None,
+            };
+            // (Where the same text is there as text too, it is not known which it is.)
+            let entry = numbers.entry((c.name.as_str(), t.as_str())).or_insert_with(|| was.clone());
+            if was.is_none() {
+                *entry = None;
+            }
+        }
+    }
     let (last, cols) = (region.area.last_row, (region.area.first_col, region.area.last_col));
     let inside = |col: &u32| (cols.0..=cols.1).contains(col);
     // More rows need room: what lies below the table moves down. Not where rows came in
@@ -303,7 +336,19 @@ fn write_with(w: &mut Writer, region: &Region, df: &Frame) -> Result<Region, Str
                 continue;
             }
             let i = w.cell(s, row, c.col, Some(like));
-            w.put(i, value);
+            let stood = match value {
+                Put::Text(t) => numbers.get(&(c.name.as_str(), t.as_str())).and_then(Option::as_ref),
+                _ => None,
+            };
+            let Some((was, style)) = stood else {
+                w.put(i, value);
+                continue;
+            };
+            w.put(i, was);
+            let date = |style: u32| w.wb.styles.get(style as usize).is_some_and(xl_cells::Style::is_date);
+            if date(*style) != date(w.wb.cells.style[i]) {
+                w.wb.cells.style[i] = *style;
+            }
         }
     }
     for c in region.columns.iter() {
@@ -395,7 +440,9 @@ pub fn verify_in(wb: &Workbook, at: &crate::frame::CellIndex, region: &Region, d
         if series.len() != rows.len() {
             return Err(format!("the frame has {} rows where {:?} has {}", series.len(), region.name, rows.len()));
         }
-        let got = puts(series, wb.date1904)?;
+        let got = cell_puts(series, wb.date1904)?;
+        // (What the cells show in a frame, made once where a column of mixed kinds asks for it.)
+        let mut shown: Option<Vec<Option<String>>> = None;
         for (k, (r, value)) in rows.iter().zip(&got).enumerate() {
             let i = at.get(&(s, *r, col)).copied();
             let c = &wb.cells;
@@ -406,10 +453,16 @@ pub fn verify_in(wb: &Workbook, at: &crate::frame::CellIndex, region: &Region, d
                 (Some((Kind::Bool, n, _)), Put::Bool(b)) => (n != 0.0) == *b,
                 (Some((Kind::Text, _, Some(t))), Put::Text(v)) => t == v,
                 // A column of mixed kinds is text in a frame.
-                (Some((Kind::Number | Kind::Bool, _, _)), Put::Text(v)) => crate::frame::frame_in(wb, at, Area { sheet: s, first_row: rows[0], first_col: col, last_row: *rows.last().unwrap_or(r), last_col: col }, false)
-                    .ok()
-                    .and_then(|f| f.columns.first().and_then(|x| match &x.data { Data::String(t) => t.get(k).and_then(|t| t.as_deref()).map(|t| t == v), _ => None }))
-                    .unwrap_or(false),
+                (Some((Kind::Number | Kind::Bool, _, _)), Put::Text(v)) => {
+                    let shown = shown.get_or_insert_with(|| {
+                        let area = Area { sheet: s, first_row: rows[0], first_col: col, last_row: *rows.last().unwrap_or(r), last_col: col };
+                        match crate::frame::frame_in(wb, at, area, false).ok().and_then(|f| f.columns.into_iter().next()).map(|c| c.data) {
+                            Some(Data::String(t)) => t,
+                            _ => Vec::new(),
+                        }
+                    });
+                    shown.get(k).is_some_and(|t| t.as_deref() == Some(v))
+                }
                 _ => false,
             };
             if !same {

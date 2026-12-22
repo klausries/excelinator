@@ -34,7 +34,7 @@ mod engine {
     }
 
     pub fn polars_version(_py: pyo3::Python<'_>) -> String {
-        "0.55.2 (Rust, built in)".into()
+        format!("{} (Rust, built in)", xl_polars::POLARS_VERSION)
     }
 }
 
@@ -81,6 +81,11 @@ mod engine {
             };
             Python::attach(|py| -> PyResult<Table> {
                 let shim = py.import(SHIM)?;
+                // The shim keeps the plans last run: one of long ago is sent again.
+                let spec = match spec {
+                    None if !shim.call_method1("has", (key,))?.extract::<bool>()? => Some(xl_engine::ir::wire::plan_json(plan)),
+                    spec => spec,
+                };
                 let table = crate::Arrow::new(xl_arrow::table_to_stream(input));
                 let out = shim.call_method1("run", (key, spec, table))?;
                 crate::table_from(&out)
@@ -181,7 +186,9 @@ fn engine_info(py: Python<'_>) -> (&'static str, String) {
 /// pyarrow Table): `read` gets the stream, which lives as long as its capsule, held here.
 fn with_stream<T>(obj: &Bound<'_, PyAny>, read: impl FnOnce(*mut xl_arrow::ArrowArrayStream) -> Result<T, String>) -> PyResult<T> {
     use pyo3::types::PyCapsuleMethods;
-    let capsule = obj.call_method0("__arrow_c_stream__").map_err(|_| PyValueError::new_err("a dataframe is needed (Polars or pyarrow): something with __arrow_c_stream__"))?;
+    let capsule = obj.call_method0("__arrow_c_stream__").map_err(|e| {
+        if e.is_instance_of::<pyo3::exceptions::PyAttributeError>(obj.py()) { PyValueError::new_err("a dataframe is needed (Polars or pyarrow): something with __arrow_c_stream__") } else { e }
+    })?;
     let capsule = capsule.cast::<pyo3::types::PyCapsule>()?;
     let ptr = capsule.pointer_checked(Some(c"arrow_array_stream"))?.as_ptr() as *mut xl_arrow::ArrowArrayStream;
     read(ptr).map_err(PyValueError::new_err)
@@ -663,16 +670,16 @@ fn store_rename_region(py: Python<'_>, dir: &str, region: &str, name: &str, seen
 
 /// Keep the state of a store as it is, to come back to with `store_undo`.
 #[pyfunction]
-fn store_remember(dir: &str, what: &str) -> PyResult<()> {
-    xl_engine::store::remember(std::path::Path::new(dir), what).map_err(PyValueError::new_err)
+fn store_remember(py: Python<'_>, dir: &str, what: &str) -> PyResult<()> {
+    py.detach(|| xl_engine::store::remember(std::path::Path::new(dir), what)).map_err(PyValueError::new_err)
 }
 
 /// Bring back the state before the last change kept; what was undone, or `None`.
 #[pyfunction]
 #[pyo3(signature = (dir, seen=None))]
-fn store_undo(dir: &str, seen: Option<u64>) -> PyResult<Option<String>> {
+fn store_undo(py: Python<'_>, dir: &str, seen: Option<u64>) -> PyResult<Option<String>> {
     let d = std::path::Path::new(dir);
-    xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), seen, || xl_engine::store::undo(d)).map_err(PyValueError::new_err)
+    py.detach(|| xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), seen, || xl_engine::store::undo(d))).map_err(PyValueError::new_err)
 }
 
 /// The data of a file built alike into a store's tables (see `xl_engine::refresh`): `how`
@@ -681,43 +688,43 @@ fn store_undo(dir: &str, seen: Option<u64>) -> PyResult<Option<String>> {
 #[pyfunction]
 #[pyo3(signature = (dir, file, how, key, values, write, seen=None))]
 #[allow(clippy::too_many_arguments)]
-fn store_refresh(dir: &str, file: &str, how: &str, key: Vec<String>, values: bool, write: bool, seen: Option<u64>) -> PyResult<String> {
+fn store_refresh(py: Python<'_>, dir: &str, file: &str, how: &str, key: Vec<String>, values: bool, write: bool, seen: Option<u64>) -> PyResult<String> {
     let how = xl_engine::refresh::How::of(Some(how), &key).map_err(PyValueError::new_err)?;
     let file = std::path::Path::new(file);
     let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let report = if write {
+    let report = py.detach(|| if write {
         changing(dir, seen, &format!("data from {name}"), |d| xl_engine::refresh::into_store(&*engine::backend(), d, file, &how, values))
     } else {
         reading(dir, |d| xl_engine::refresh::take(&*engine::backend(), d, &xl_engine::refresh::read(&*engine::backend(), file)?, &how, values, false))
-    };
+    });
     Ok(serde_json::json!(report.map_err(PyValueError::new_err)?).to_string())
 }
 
 /// What was done to a store, the last first (JSON; see `xl_engine::store::journal_of`).
 #[pyfunction]
-fn store_journal(dir: &str, most: usize) -> PyResult<String> {
-    reading(dir, |d| Ok(serde_json::json!(xl_engine::store::journal_of(d, most)).to_string())).map_err(PyValueError::new_err)
+fn store_journal(py: Python<'_>, dir: &str, most: usize) -> PyResult<String> {
+    py.detach(|| reading(dir, |d| Ok(serde_json::json!(xl_engine::store::journal_of(d, most)).to_string()))).map_err(PyValueError::new_err)
 }
 
 /// The versions of a store kept under a name (JSON).
 #[pyfunction]
-fn store_versions(dir: &str) -> PyResult<String> {
-    reading(dir, |d| Ok(serde_json::json!(xl_engine::store::versions(d)).to_string())).map_err(PyValueError::new_err)
+fn store_versions(py: Python<'_>, dir: &str) -> PyResult<String> {
+    py.detach(|| reading(dir, |d| Ok(serde_json::json!(xl_engine::store::versions(d)).to_string()))).map_err(PyValueError::new_err)
 }
 
 /// Keep the store as it is under a name.
 #[pyfunction]
-fn store_mark(dir: &str, name: &str) -> PyResult<()> {
+fn store_mark(py: Python<'_>, dir: &str, name: &str) -> PyResult<()> {
     let d = std::path::Path::new(dir);
-    xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), None, || xl_engine::store::mark(d, name, &by())).map_err(PyValueError::new_err)
+    py.detach(|| xl_engine::store::guarded(d, xl_engine::store::Access::Alone, &by(), None, || xl_engine::store::mark(d, name, &by()))).map_err(PyValueError::new_err)
 }
 
 /// Bring back a version kept under a name, as a change (undo takes it back).
 #[pyfunction]
 #[pyo3(signature = (dir, name, seen=None))]
-fn store_restore(dir: &str, name: &str, seen: Option<u64>) -> PyResult<()> {
+fn store_restore(py: Python<'_>, dir: &str, name: &str, seen: Option<u64>) -> PyResult<()> {
     let d = std::path::Path::new(dir);
-    xl_engine::store::changed(d, &by(), seen, &format!("version {name}"), || xl_engine::store::restore(d, name)).map_err(PyValueError::new_err)
+    py.detach(|| xl_engine::store::changed(d, &by(), seen, &format!("version {name}"), || xl_engine::store::restore(d, name))).map_err(PyValueError::new_err)
 }
 
 /// Set cells of a store's workbook as typed into them (`[[sheet, address, input], …]` as

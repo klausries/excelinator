@@ -37,6 +37,7 @@ from xlframes.engine import Calculation
 from xlframes.engine._calc import calculate_with
 from xlframes.formula import FormulaError, col_name, parse, parse_cell_ref, shifted, to_text
 from xlframes.frame._typed import cell_index
+from xlframes.model._rust import eq_ascii
 from xlframes.regions import (
     Known,
     Region,
@@ -61,7 +62,7 @@ from xlframes.regions._apply import Put, _Writer, puts  # pyright: ignore[report
 from xlframes.regions._data import parse_date
 from xlframes.regions._data import text as data_text
 from xlframes.regions._find import area_of
-from xlframes.regions._text import ascii_eq, debug, debug_list, is_alphanumeric, trim
+from xlframes.regions._text import debug, debug_list, is_alphanumeric, trim
 from xlframes.xlsx import (
     KIND_BLANK,
     KIND_BOOL,
@@ -1065,7 +1066,7 @@ def run_with(b: Backend, dir_: Path, cells: Sequence[tuple[str, str, object]]) -
     placed = [Known.of(r) for r in write_regions(wb, frames)]
     typed: list[tuple[int, int, int, object]] = []
     for sheet, address, input_ in cells:
-        s = next((k for k, x in enumerate(wb.sheets) if ascii_eq(x.name, sheet)), None)
+        s = next((k for k, x in enumerate(wb.sheets) if eq_ascii(x.name, sheet)), None)
         if s is None:
             msg = f"no sheet named {debug(sheet)}; the sheets are {debug_list(x.name for x in wb.sheets)}"
             raise StoreError(msg)
@@ -1242,7 +1243,7 @@ def add_sheet(b: Backend, dir_: Path, like: str, name: str) -> list[str]:
     """Add a sheet to a store's workbook as a copy of the sheet `like`; the regions of the new sheet."""
     wb, data = read_workbook(dir_)
     have = [s.name for s in wb.sheets]
-    from_ = next((k for k, s in enumerate(have) if ascii_eq(s, like)), None)
+    from_ = next((k for k, s in enumerate(have) if eq_ascii(s, like)), None)
     if from_ is None:
         raise StoreError(f"no sheet named {debug(like)}; the sheets are {debug_list(have)}")
     name = trim(name)
@@ -1252,7 +1253,7 @@ def add_sheet(b: Backend, dir_: Path, like: str, name: str) -> list[str]:
             "either end"
         )
         raise StoreError(msg)
-    if any(ascii_eq(s, name) for s in have):
+    if any(eq_ascii(s, name) for s in have):
         raise StoreError(f"there is a sheet named {debug(name)} already; the sheets are {debug_list(have)}")
     hints = known(read_model(dir_), wb)
     before_ = {r.name for r in regions_like(wb, hints)}
@@ -1305,11 +1306,11 @@ def rename_region(b: Backend, dir_: Path, region: str, name: str) -> RunReport:
 
     def taken(listed: object) -> bool:
         return any(
-            (n := text(at(x, "name"))) is not None and (ascii_eq(n, name) or ascii_eq(file_name(n), file_name(name)))
+            (n := text(at(x, "name"))) is not None and (eq_ascii(n, name) or eq_ascii(file_name(n), file_name(name)))
             for x in items(listed)
         )
 
-    analysis = not ascii_eq(name, region) and (dir_ / file_name(name)).exists()
+    analysis = not eq_ascii(name, region) and (dir_ / file_name(name)).exists()
     if taken(m.get("regions")) or taken(m.get("stacks")) or analysis:
         msg = f"there is a region, stack or table named {debug(name)} already"
         raise StoreError(_said.said("table_exists", [name], msg))

@@ -9,8 +9,11 @@
 //!   `AVERAGEIFS`, `MINIFS`, `MAXIFS`; the rows of a group: `COUNTIFS(T[region],[@region])`;
 //! - a measure of a column the same; of a calculation of the row:
 //!   `SUMPRODUCT((T[region]=[@region])*(T[menge]*T[preis]))` (an average divided by the
-//!   rows of the group);
+//!   rows of the group in which every column it names has a value);
 //! - without groups the functions of the whole columns (`SUM(T[betrag])`, `ROWS(T)`).
+//!
+//! A condition of Excel reads some texts as more than a value (`A*`, `>5`), and takes `Nord`
+//! and `nord` for one: a table with such groups keeps its values ([`plain_groups`]).
 //!
 //! A table made otherwise (with a join, a filter, columns added, a group by month …)
 //! keeps its values; so does a value of no such formula (median, first, an expression of
@@ -23,6 +26,30 @@ use serde_json::Value as J;
 /// A column of the own row (`[@region]`, `[@[mit Leerzeichen]]`).
 fn own(c: &str) -> String {
     if c.chars().all(|x| x.is_alphanumeric() || x == '_') { format!("[@{c}]") } else { format!("[@[{c}]]") }
+}
+
+/// Whether each group (the values of the columns `by` in the rows of the analysis) is found
+/// by a condition of Excel as it was gathered here; Err: the first that is not, and why.
+pub fn plain_groups(by: &[&crate::data::Data]) -> Result<(), String> {
+    use crate::data::Data;
+    for data in by {
+        let mut seen = std::collections::HashMap::new();
+        for k in 0..data.len() {
+            let Some(t) = data.text(k).filter(|t| !t.is_empty()) else { return Err("a group without a value, which a condition of Excel does not find".into()) };
+            if !matches!(data, Data::String(_)) {
+                continue;
+            }
+            if t.starts_with(['<', '>', '=']) || t.contains(['*', '?', '~']) {
+                return Err(format!("the group {t:?} would be a pattern or a comparison in a condition of Excel"));
+            }
+            // (`01` and `1` are one number to a condition.)
+            let as_excel = t.trim().parse::<f64>().map_or_else(|_| t.to_lowercase(), |n| n.to_string());
+            if let Some(other) = seen.insert(as_excel, t.clone()).filter(|o| *o != t) {
+                return Err(format!("the groups {other:?} and {t:?} are one to a condition of Excel"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Each value of a group: its column, and its formula or why it stays a value.
@@ -86,9 +113,9 @@ pub fn formulas(steps: &[J], note: &J, table: &str) -> Result<Formulas, String> 
             let found = note["measures"].as_array().into_iter().flatten().find(|x| x["name"] == m).ok_or_else(|| format!("{table} has no measure {m:?}"));
             found.and_then(|x| measures::shape(x["formula"].as_str().unwrap_or(""), &|c: &str| column(c))).and_then(|shape| match shape {
                 Shape::Column(how, c) => of_column(how, &c),
-                Shape::Calculation("sum", body) => Ok(if grouped { format!("SUMPRODUCT({mask}*({body}))") } else { format!("SUMPRODUCT({body})") }),
-                Shape::Calculation("mean", body) => Ok(if grouped { format!("SUMPRODUCT({mask}*({body}))/{rows}") } else { format!("SUMPRODUCT({body})/{rows}") }),
-                Shape::Calculation(how, _) => Err(format!("{how} of a calculation has no formula in Excel")),
+                Shape::Calculation("sum", body, _) => Ok(if grouped { format!("SUMPRODUCT({mask}*({body}))") } else { format!("SUMPRODUCT({body})") }),
+                Shape::Calculation("mean", body, held) => Ok(if grouped { format!("SUMPRODUCT({mask}*({body}))/SUMPRODUCT({mask}*{held})") } else { format!("SUMPRODUCT({body})/SUMPRODUCT({held})") }),
+                Shape::Calculation(how, ..) => Err(format!("{how} of a calculation has no formula in Excel")),
             })
         } else if v["expr"].is_string() {
             Err("an expression of Polars".to_string())

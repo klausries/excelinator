@@ -117,7 +117,13 @@ pub fn violations(frame: &Frame, note: &J, only: Option<&[usize]>, when: Option<
         }
         if let Some(among) = check["among"].as_array() {
             let allowed: Vec<String> = among.iter().map(|v| v.as_str().map_or(v.to_string(), str::to_string).to_lowercase()).collect();
+            // (A number is the number that is allowed, however it is written.)
+            let number = |k: usize| matches!(data, Data::Int64(_) | Data::Float64(_)).then(|| numbers.get(k).copied().flatten()).flatten();
+            let numbers_allowed: Vec<f64> = among.iter().filter_map(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())).collect();
             for &k in rows {
+                if number(k).is_some_and(|x| numbers_allowed.contains(&x)) {
+                    continue;
+                }
                 if let Some(t) = text(k).filter(|t| !allowed.contains(&t.to_lowercase())) {
                     push(k, "among", format!("{name}: »{t}« ist keiner der erlaubten Werte ({}) (Zeile {})", among.iter().map(|v| v.as_str().map_or(v.to_string(), str::to_string)).collect::<Vec<_>>().join(", "), k + 1));
                 }
@@ -189,7 +195,7 @@ pub fn orphans(b: &dyn Backend, files: &[(std::path::PathBuf, J)], frame: &Frame
     let theirs = crate::store::read_parquet(b, path)?;
     let mine: Vec<&str> = relation["columns"].as_array().into_iter().flatten().filter_map(J::as_str).collect();
     let to: Vec<&str> = relation["to"].as_array().into_iter().flatten().filter_map(J::as_str).collect();
-    let key = |f: &Frame, names: &[&str], k: usize| -> Option<Vec<String>> { names.iter().map(|n| f.column(n).and_then(|c| c.data.text(k))).collect() };
+    let key = |f: &Frame, names: &[&str], k: usize| -> Option<Vec<String>> { names.iter().map(|n| f.column(n).and_then(|c| c.data.key(k))).collect() };
     let known: std::collections::HashSet<Vec<String>> = (0..theirs.height).filter_map(|k| key(&theirs, &to, k)).collect();
     let name = relation["name"].as_str().unwrap_or(other);
     Ok((0..frame.height)

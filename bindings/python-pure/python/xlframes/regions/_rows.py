@@ -13,10 +13,9 @@ from dataclasses import dataclass
 
 from xlframes.formula import FormulaError, col_name, map_cells, parse, parse_cell_ref, to_text
 from xlframes.formula._refs import CellRef
+from xlframes.model._rust import eq_ascii
 from xlframes.model._sheet import Drawing
 from xlframes.xlsx import KIND_BLANK, Book
-
-from ._text import ascii_eq
 
 __all__ = ["end_ranges", "move_rows", "used"]
 
@@ -96,7 +95,7 @@ def _rewrite(book: Book, sheet: int, skip: Callable[[int, int], bool], f: _Rows)
             return None
 
         def here(prefix: str | None) -> bool:
-            return own if prefix is None else ascii_eq(prefix.rstrip("!").strip("'").replace("''", "'"), name)
+            return own if prefix is None else eq_ascii(prefix.rstrip("!").strip("'").replace("''", "'"), name)
 
         new = to_text(map_cells(e, lambda prefix, a, z: _pair(a, z, f) if here(prefix) else None))
         return new if new != text else None

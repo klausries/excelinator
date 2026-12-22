@@ -198,6 +198,8 @@ Json? pivotOf(Json spec) {
     last = k;
   }
   Json? of(String op) => steps.where((s) => s['op'] == op).firstOrNull;
+  // (Joined along a relation: a PivotTable's fields say table and columns, and would lose it.)
+  if (of('join')?['relation'] != null) return null;
   return {
     'source': of('source')?['table'],
     if (of('join') case final j?) 'join': {'table': j['table'], 'on': j['on']},

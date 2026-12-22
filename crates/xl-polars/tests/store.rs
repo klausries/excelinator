@@ -414,3 +414,38 @@ fn a_model_saved_is_a_change_of_the_store() {
     undo(&dir).unwrap();
     assert_eq!(fs::read_to_string(dir.join("model.json")).unwrap(), was);
 }
+
+#[test]
+fn a_change_that_panics_is_taken_back_and_the_store_stays_guarded() {
+    let dir = made("panics");
+    let before = fs::read(dir.join("model.json")).unwrap();
+    let out = std::panic::catch_unwind(|| {
+        let _ = xl_engine::store::changed(&dir, "me", None, "panics", || -> Result<(), String> {
+            fs::write(dir.join("model.json"), "half").unwrap();
+            panic!("on the way")
+        });
+    });
+    assert!(out.is_err());
+    assert_eq!(fs::read(dir.join("model.json")).unwrap(), before);
+    // The next change of the same thread is a step of its own, which undo takes back.
+    xl_engine::store::changed(&dir, "me", None, "next", || fs::write(dir.join("model.json"), "other").map_err(|e| e.to_string())).unwrap();
+    assert!(xl_engine::store::undo(&dir).unwrap().is_some());
+    assert_eq!(fs::read(dir.join("model.json")).unwrap(), before);
+}
+
+#[test]
+fn only_a_port_is_replaced_by_a_port() {
+    use xl_engine::codegen::Accuracy;
+    let (a, b) = (made("port-a"), made("port-b"));
+    let engine = xl_polars::Polars::default();
+    let err = xl_engine::port::write(&engine, &a, &b, Accuracy::Plain, true, None).err().unwrap();
+    assert!(err.contains("is no port"), "{err}");
+    assert!(read_model(&b).is_ok());
+    let dest = b.with_extension("port");
+    let _ = fs::remove_dir_all(&dest);
+    xl_engine::port::write(&engine, &a, &dest, Accuracy::Plain, false, None).unwrap();
+    fs::write(dest.join("mine.txt"), "x").unwrap();
+    assert!(xl_engine::port::write(&engine, &a, &dest, Accuracy::Plain, false, None).is_err());
+    xl_engine::port::write(&engine, &a, &dest, Accuracy::Plain, true, None).unwrap();
+    assert!(!dest.join("mine.txt").exists() && dest.join("port/calc.py").exists());
+}

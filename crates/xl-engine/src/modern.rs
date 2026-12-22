@@ -45,10 +45,30 @@ fn one_line(e: &Expr) -> bool {
     }
 }
 
+/// Whether an expression is one value, not (perhaps) the cells of a range.
+fn single(e: &Expr) -> bool {
+    match e {
+        Expr::Paren(x) | Expr::Spaced { expr: x, .. } => single(x),
+        Expr::Ref { kind, .. } => matches!(kind, RefKind::Cell),
+        Expr::Binary { op, .. } => !matches!(op, BinaryOp::Range | BinaryOp::Union | BinaryOp::Intersect),
+        Expr::Name { .. } | Expr::Structured { .. } => false,
+        _ => true,
+    }
+}
+
 /// The names of a function without the marks the file adds (`_xlfn.`, `_xlws.`).
 fn plain(name: &str) -> String {
     let n = name.to_ascii_uppercase();
     n.trim_start_matches("_XLFN.").trim_start_matches("_XLWS.").to_string()
+}
+
+/// An expression as one side of a comparison: in brackets where its own operators would
+/// be read with it.
+fn whole(e: &Expr) -> Expr {
+    match e {
+        Expr::Ref { .. } | Expr::Name { .. } | Expr::Structured { .. } | Expr::Number(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Call { .. } | Expr::Paren(_) => e.clone(),
+        _ => Expr::Paren(Box::new(e.clone())),
+    }
 }
 
 /// The formula with today's functions written as the classic ones.
@@ -66,7 +86,7 @@ pub fn classic(e: &Expr) -> Expr {
                 let rest = &a[1..];
                 let (pairs, otherwise) = if rest.len() % 2 == 1 { (&rest[..rest.len() - 1], rest.last().cloned()) } else { (rest, None) };
                 Some(pairs.chunks(2).rev().fold(otherwise.unwrap_or_else(na), |r, p| {
-                    call("IF", vec![Expr::Binary { op: BinaryOp::Eq, op_text: "=".into(), lhs: Box::new(e.clone()), rhs: Box::new(p[0].clone()) }, p[1].clone(), r])
+                    call("IF", vec![Expr::Binary { op: BinaryOp::Eq, op_text: "=".into(), lhs: Box::new(whole(&e)), rhs: Box::new(whole(&p[0])) }, p[1].clone(), r])
                 }))
             }
             // IFNA(x, y): y where x is #N/A.
@@ -86,8 +106,8 @@ pub fn classic(e: &Expr) -> Expr {
             }
             // RANK.EQ is RANK.
             "RANK.EQ" if (2..=3).contains(&a.len()) => Some(call("RANK", a)),
-            // CONCAT of single values: CONCATENATE.
-            "CONCAT" if !a.is_empty() && a.iter().all(|x| !matches!(x, Expr::Binary { op: BinaryOp::Range, .. })) => Some(call("CONCATENATE", a)),
+            // CONCAT of single values: CONCATENATE (a name may stand for a range).
+            "CONCAT" if !a.is_empty() && a.iter().all(single) => Some(call("CONCATENATE", a)),
             // LET(n1, v1, …, calculation): the names by what they stand for.
             "LET" if a.len() >= 3 && a.len() % 2 == 1 => {
                 let mut named: Vec<(String, Expr)> = Vec::new();
@@ -106,7 +126,8 @@ pub fn classic(e: &Expr) -> Expr {
                     let v = put(&p[1], &named);
                     named.push((n, v));
                 }
-                Some(put(a.last()?, &named))
+                // (What a name kept from being written so far can be now.)
+                Some(classic(&put(a.last()?, &named)))
             }
             _ => None,
         }
@@ -132,6 +153,7 @@ mod tests {
         assert_eq!(c("_xlfn.IFNA(VLOOKUP(B2,A1:B4,2,FALSE),0)"), "IF(ISNA(VLOOKUP(B2,A1:B4,2,FALSE)),0,VLOOKUP(B2,A1:B4,2,FALSE))");
         assert_eq!(c("_xlfn.IFS(A1>2,\"a\",TRUE,\"b\")"), "IF(A1>2,\"a\",IF(TRUE,\"b\",#N/A))");
         assert_eq!(c("_xlfn.SWITCH(A1,1,\"x\",\"y\")"), "IF(A1=1,\"x\",\"y\")");
+        assert_eq!(c("_xlfn.SWITCH(TRUE,A1>5,\"x\",\"y\")"), "IF(TRUE=(A1>5),\"x\",\"y\")");
         assert_eq!(c("_xlfn.XMATCH(A1,B1:B9)"), "MATCH(A1,B1:B9,0)");
         assert_eq!(c("_xlfn.XLOOKUP(A1,B1:B9,C1:C9)"), "INDEX(C1:C9,MATCH(A1,B1:B9,0))");
         assert!(c("_xlfn.XLOOKUP(A1,B1:B9,C1:C9,0)").starts_with("IF(ISNA(MATCH(A1,B1:B9,0)),0,"), "{}", c("_xlfn.XLOOKUP(A1,B1:B9,C1:C9,0)"));

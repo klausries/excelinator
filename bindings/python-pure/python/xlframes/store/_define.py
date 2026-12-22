@@ -14,9 +14,10 @@ from pathlib import Path
 
 from xlframes.formula import col_name, parse_cell_ref
 from xlframes.frame._typed import Area
+from xlframes.model._rust import ascii_lower, eq_ascii
 from xlframes.regions import Known, regions_like
 from xlframes.regions._find import area_of
-from xlframes.regions._text import ascii_eq, ascii_lower, debug, is_alphabetic, is_alphanumeric, trim
+from xlframes.regions._text import debug, is_alphabetic, is_alphanumeric, trim
 from xlframes.xlsx import KIND_TEXT, Book, Package, PackageError, decode, read_book, resolve_target
 from xlframes.xlsx._opc import Parts
 from xlframes.xlsx._package import TargetMode
@@ -91,7 +92,7 @@ def _sheet_part(p: Parts, sheet: str) -> str:
     rels = p.relationships(book)
     for head in heads(xml, "sheet"):
         name = attr(head, "name")
-        if name is not None and ascii_eq(name, sheet):
+        if name is not None and eq_ascii(name, sheet):
             rid = attr(head, "r:id")
             rel = None if rid is None else rels.by_id(rid)
             target = None if rel is None or not rel.rel_type.endswith(_SHEET) else resolve_target(book, rel.target)
@@ -122,7 +123,7 @@ def _column_names(wb: Book, area: Area, *, header: bool) -> list[str]:
         )
         raise StoreError(_said.said("header_empty", [at(empty)], msg))
     for k in range(width):
-        if any(ascii_eq(n, names[k]) for n in names[:k]):
+        if any(eq_ascii(n, names[k]) for n in names[:k]):
             msg = (
                 f"the label {debug(names[k])} stands twice in the header: each column of a table has a name of its own"
             )
@@ -194,9 +195,9 @@ def _with_table(data: bytes, wb: Book, sheet: str, range_: str, *, header: bool,
         raise StoreError(str(e)) from e
     # The tables there are: their parts, ids, names and ranges.
     found = _tables_of(p)
-    same = next((t for t in found if ascii_eq(t[2], name)), None)
+    same = next((t for t in found if eq_ascii(t[2], name)), None)
     for t in found:
-        if ascii_eq(t[2], name) or t[4] != sheet_part:
+        if eq_ascii(t[2], name) or t[4] != sheet_part:
             continue
         other = area_of(wb, sheet, t[3])
         if other is not None and _overlap(other, area):
@@ -287,7 +288,7 @@ def define_table(b: Backend, dir_: Path, sheet: str, range_: str, *, header: boo
     known: list[Known] = [
         k
         for k in _store.known_regions(m, wb)
-        if not ascii_eq(k.name, name) and not (k.area.sheet == area.sheet and _overlap(k.area, area))
+        if not eq_ascii(k.name, name) and not (k.area.sheet == area.sheet and _overlap(k.area, area))
     ]
     found = regions_like(wb, known)
     if not any(r.name == name and r.kind == "table" for r in found):
@@ -312,7 +313,7 @@ def where_is(model: object, name: str) -> tuple[str, str] | None:
     if not _store.is_list(listed):
         return None
     r = next(
-        (r for r in _store.items(listed) if (n := _store.text(_store.at(r, "name"))) is not None and ascii_eq(n, name)),
+        (r for r in _store.items(listed) if (n := _store.text(_store.at(r, "name"))) is not None and eq_ascii(n, name)),
         None,
     )
     sheet, ref = _store.text(_store.at(r, "sheet")), _store.text(_store.at(r, "ref"))

@@ -97,7 +97,7 @@ Ohne Rechenkern arbeitet alles außer `wb.calculate()`, `ws.to_polars()`, `wb.re
 `xlcells-engine`; `XLCELLS_ENGINE=bundled` (oder `environment`) wählt ausdrücklich. Beide haben dieselbe Schnittstelle
 (`engine_info()` sagt, welcher es ist und mit welchem Polars). pandas wird nirgends bedient: DataFrames sind Polars
 (`to_polars`) oder Arrow (`to_arrow`). Release-Bauten sind ohne Symbole und über Paketgrenzen optimiert (`strip`,
-Thin-LTO). Python-Umgebung mit uv: `uv sync` im Wurzelverzeichnis baut alle drei Pakete (editierbar, mit maturin) samt Testabhängigkeiten nach `.venv`; `uv run pytest bindings/python/tests` lässt die Tests laufen. Bauen: `tools/build_bindings.sh`. Für die Arbeit an der Python-Seite legt `tools/dev_python.sh` die Erweiterung neben die Quellen und lässt das installierte Paket auf sie zeigen. Die pyExcelerator-Ebene ist ein Nachbau der
+Thin-LTO). Python-Umgebung mit uv: `uv sync` im Wurzelverzeichnis baut alle drei Pakete (editierbar, mit maturin) samt Testabhängigkeiten nach `.venv`; `uv run pytest bindings/python/tests` lässt die Tests laufen. Bauen: `tools/build_bindings.sh`. Die pyExcelerator-Ebene ist ein Nachbau der
 Schnittstelle; es wird kein Code von pyExcelerator übernommen (dessen Lizenz hat eine
 Werbeklausel). Seine Beispielskripte werden zur Testzeit geladen, nicht eingecheckt.
 
@@ -241,8 +241,7 @@ geschrieben.
 | Berechnen | `cargo test --release -p xl-polars --test calculate`, `pytest bindings/python/tests/test_openpyxl_calculate_and_xls.py` | LibreOffice: gespeicherte und neu berechnete Werte |
 | Fremde Leser auf neu geschriebenen Korpusdateien | `xlg rewrite corpus out src-` und `tools/check_rewritten.py out/rewritten` | openpyxl, python-calamine |
 
-Sprachtests: `cd bindings/js && node --test`, `cd bindings/dart && XLCELLS_LIB=../../target/release/libxlcells.so dart test`,
-`cc -Ibindings/c/include bindings/c/tests/smoke.c -Ltarget/release -lxlcells -lm`.
+Sprachtests (C, Dart, JavaScript): `sh tools/test_bindings.sh`.
 
 ### Altes Format `.xls` (`crates/xl-xls`)
 

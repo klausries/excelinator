@@ -102,12 +102,6 @@ fn toml_text(s: &str) -> String {
         .collect()
 }
 
-/// The file of a region in data/ and expected/ (a name every system takes).
-fn file_name(region: &str) -> String {
-    let safe: String = region.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.') { c } else { '_' }).collect();
-    format!("{}.parquet", safe.trim())
-}
-
 fn project_name(title: &str) -> String {
     let mut s: String = title.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     while s.contains("--") {
@@ -210,17 +204,35 @@ pub type Check<'a> = &'a dyn Fn(&Path) -> Result<Vec<(String, String, String)>, 
 /// first. With `check` (where Python can run the project) the project is checked as it
 /// is written: a readable form whose values are not the workbook's is written as the
 /// engine's translation, a translation that is not right either is left as `rest`. `dest` must be empty unless
-/// `replace`: a port may hold work of its own.
+/// `replace`: a port may hold work of its own. Only a port is replaced, and only once the new one is whole.
 pub fn write(b: &dyn Backend, dir: &Path, dest: &Path, accuracy: Accuracy, replace: bool, check: Option<Check>) -> Result<Port, String> {
     if dest.exists() && fs::read_dir(dest).map(|mut d| d.next().is_some()).unwrap_or(false) {
         if !replace {
             return Err(format!("{} is not empty: a port may hold work of its own; name another folder, or replace it", dest.display()));
         }
-        fs::remove_dir_all(dest).map_err(|e| format!("cannot replace {}: {e}", dest.display()))?;
+        if !(dest.join("logic.json").is_file() && dest.join("port/calc.py").is_file()) {
+            return Err(format!("{} is no port: it is not replaced; name another folder", dest.display()));
+        }
     }
     // Run first: the measure is what the workbook calculates, as Excel does, from the
     // data of now (a file saved without calculated values has none of its own).
     store::run(b, dir)?;
+    let made = store::beside(dest);
+    let _ = fs::remove_dir_all(&made);
+    let port = made_of(b, dir, &made, accuracy, check);
+    if port.is_ok() {
+        if dest.exists() {
+            fs::remove_dir_all(dest).map_err(|e| format!("cannot replace {}: {e}", dest.display()))?;
+        }
+        fs::rename(&made, dest).map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
+    } else {
+        let _ = fs::remove_dir_all(&made);
+    }
+    port
+}
+
+/// The project in the new folder `dest`, checked with `check` as [`write`] says.
+fn made_of(b: &dyn Backend, dir: &Path, dest: &Path, accuracy: Accuracy, check: Option<Check>) -> Result<Port, String> {
     let (mut plan_only, mut engine) = (Vec::new(), Vec::new());
     let mut port = write_once(b, dir, dest, accuracy, &engine, &plan_only)?;
     let Some(check) = check else { return Ok(port) };
@@ -275,7 +287,7 @@ fn write_once(b: &dyn Backend, dir: &Path, dest: &Path, accuracy: Accuracy, engi
             _ => r.columns.iter().filter(|c| c.formula.is_some()).map(|c| c.name.as_str()).collect(),
         };
         let inputs = Frame::new(full.height, full.columns.iter().filter(|c| !calculated.contains(&c.name.as_str())).cloned().collect())?;
-        let file = file_name(&r.name);
+        let file = store::bare_file_name(&r.name);
         for (folder, frame) in [("expected", &full), ("data", &inputs)] {
             let dir = dest.join(folder);
             let path = dir.join(&file);

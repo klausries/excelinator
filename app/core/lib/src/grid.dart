@@ -55,6 +55,7 @@ class GridNav {
   /// A key is pressed; with `more` (Shift) the picked cells grow, with `far` (Ctrl or
   /// Cmd) it goes to the edge of the table.
   void key(GridKey k, {bool more = false, bool far = false}) {
+    if (rows <= 0 || cols <= 0) return;
     var (r, c) = at;
     final step = shown > 2 ? shown - 1 : 1;
     final lastRow = rows - 1 - spareRows, lastCol = cols - 1 - spareCols;

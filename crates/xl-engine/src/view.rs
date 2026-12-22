@@ -227,7 +227,7 @@ pub fn rows(df: &Frame, view: &J) -> Result<Vec<usize>, String> {
         keep.sort_by(|&a, &b| {
             let order = match texts.is_empty() {
                 true => match (numbers[a], numbers[b]) {
-                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or_else(|| x.is_nan().cmp(&y.is_nan())),
                     (x, y) => return y.is_some().cmp(&x.is_some()),
                 },
                 false => match (&texts[a], &texts[b]) {
@@ -287,7 +287,7 @@ pub fn summary(df: &Frame, rows: &[usize]) -> J {
 /// (`min`, `max`). `top`: the values there are most of (`value`, as a filter takes it,
 /// and `n`); of numbers with more values than that, `bins`: ranges of one width
 /// (`from`, `to`, `n`).
-pub fn profile(df: &Frame, rows: &[usize], column: &str, most: usize) -> Result<J, String> {
+pub fn profile(df: &Frame, rows: &[usize], column: &str, most: usize, search: Option<&str>) -> Result<J, String> {
     const MOST: usize = 8;
     let data = &df.column(column).ok_or_else(|| format!("no column {column:?}; the columns are {:?}", df.names()))?.data;
     let texts: Vec<String> = rows.iter().filter_map(|&k| data.text(k)).filter(|t| !t.is_empty()).collect();
@@ -306,7 +306,7 @@ pub fn profile(df: &Frame, rows: &[usize], column: &str, most: usize) -> Result<
             out["min"] = json!(min);
             out["max"] = json!(max);
             out["mean"] = json!(shown(values.iter().sum::<f64>() / values.len() as f64));
-            if counts.len() > MOST && max > min {
+            if counts.len() > MOST && max > min && search.is_none() {
                 let mut bins = vec![0usize; MOST];
                 for x in &values {
                     bins[(((x - min) / (max - min) * MOST as f64) as usize).min(MOST - 1)] += 1;
@@ -321,6 +321,10 @@ pub fn profile(df: &Frame, rows: &[usize], column: &str, most: usize) -> Result<
     } else {
         out["min"] = json!(texts.iter().min());
         out["max"] = json!(texts.iter().max());
+    }
+    // (Searched among all of them, not only those shown.)
+    if let Some(q) = search.map(str::to_lowercase) {
+        top.retain(|(t, _)| t.to_lowercase().contains(&q));
     }
     out["top"] = top.iter().take(most).map(|(value, n)| json!({ "value": value, "n": n })).collect();
     Ok(out)

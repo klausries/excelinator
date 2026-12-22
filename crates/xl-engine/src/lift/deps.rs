@@ -69,6 +69,37 @@ fn block(wb: &Workbook, e: &Expr, own: u32) -> Option<Rect> {
     }
 }
 
+/// The block a reference or a name for one stands for, its corners in order.
+fn area(wb: &Workbook, e: &Expr, own: u32, depth: u32) -> Option<Rect> {
+    let (s, r1, c1, r2, c2) = match e {
+        Expr::Paren(x) | Expr::Spaced { expr: x, .. } => return area(wb, x, own, depth),
+        Expr::Name { prefix: None, text } if depth < 8 => {
+            let names = &wb.defined_names;
+            let found = names.iter().find(|n| n.local_sheet == Some(own) && n.name.eq_ignore_ascii_case(text)).or_else(|| names.iter().find(|n| n.local_sheet.is_none() && n.name.eq_ignore_ascii_case(text)))?;
+            return area(wb, &parse(found.value.trim_start_matches('=')).ok()?, own, depth + 1);
+        }
+        _ => block(wb, e, own)?,
+    };
+    Some((s, r1.min(r2), c1.min(c2), r1.max(r2), c1.max(c2)))
+}
+
+/// The cells of an array formula beside its first one (by cell index): they hold parts of
+/// its result, which `calculate` does not work out.
+pub(super) fn array_parts(wb: &Workbook) -> Vec<usize> {
+    let c = &wb.cells;
+    let mut blocks: Vec<(Rect, usize)> = Vec::new();
+    for i in 0..c.len() {
+        if let Some((Some(a), Some(b))) = c.array_ref[i].as_deref().and_then(|r| r.split_once(':')).map(|(a, b)| (parse_cell_ref(a), parse_cell_ref(b))) {
+            blocks.push(((c.sheet[i], a.row.min(b.row) - 1, a.col.min(b.col) - 1, a.row.max(b.row) - 1, a.col.max(b.col) - 1), i));
+        }
+    }
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    let inside = |i: usize| blocks.iter().any(|((s, r1, c1, r2, c2), first)| *first != i && c.sheet[i] == *s && (*r1..=*r2).contains(&c.row[i]) && (*c1..=*c2).contains(&c.col[i]));
+    (0..c.len()).filter(|&i| inside(i)).collect()
+}
+
 /// What the formula of a cell on sheet `own` reads; names are followed (to depth 8).
 pub(super) fn reads(wb: &Workbook, formula: &str, own: u32) -> Reads {
     let mut out = Reads::default();
@@ -121,6 +152,13 @@ fn collect(wb: &Workbook, formula: &str, own: u32, out: &mut Reads, depth: u32) 
         },
         Expr::Name { prefix, text } => names.push((prefix.clone(), text.clone())),
         Expr::Structured { .. } => out.dynamic = true,
+        // SUMIF sums as many cells as its first range has, from the corner of the last one.
+        Expr::Call { name, args } if args.len() == 3 && matches!(name.to_ascii_uppercase().as_str(), "SUMIF" | "AVERAGEIF") => match (area(wb, &args[0], own, 0), area(wb, &args[2], own, 0)) {
+            (Some(r), Some(s)) => out.rects.push((s.0, s.1, s.2, s.1.saturating_add(r.3 - r.1), s.2.saturating_add(r.4 - r.2))),
+            // (What the file keeps of another workbook has no formulas.)
+            _ if matches!(args[2].to_string().trim_start_matches('\'').chars().next(), Some('[')) => {}
+            _ => out.dynamic = true,
+        },
         Expr::Call { name, .. } if DYNAMIC_FUNCTIONS.contains(&name.to_ascii_uppercase().trim_start_matches("_XLFN.")) => out.dynamic = true,
         _ => {}
     });
@@ -148,8 +186,9 @@ fn collect(wb: &Workbook, formula: &str, own: u32, out: &mut Reads, depth: u32) 
 }
 
 /// For each formula cell (by cell index): the formula cells it reads, and whether it
-/// reads dynamically.
-pub(super) fn graph(wb: &Workbook) -> (HashMap<usize, Vec<usize>>, Vec<usize>) {
+/// reads dynamically. `parts` are cells without a formula of their own that count as read too
+/// (see [`array_parts`]).
+pub(super) fn graph(wb: &Workbook, parts: &[usize]) -> (HashMap<usize, Vec<usize>>, Vec<usize>) {
     let c = &wb.cells;
     // Formula cells by sheet and column, sorted by row, for looking up blocks.
     let mut by_col: HashMap<(u32, u32), Vec<(u32, usize)>> = HashMap::new();
@@ -158,6 +197,11 @@ pub(super) fn graph(wb: &Workbook) -> (HashMap<usize, Vec<usize>>, Vec<usize>) {
         if c.formula[i].as_deref().is_some_and(|f| !f.is_empty()) {
             by_col.entry((c.sheet[i], c.col[i])).or_default().push((c.row[i], i));
             formulas.push(i);
+        }
+    }
+    for &i in parts {
+        if c.formula[i].as_deref().is_none_or(str::is_empty) {
+            by_col.entry((c.sheet[i], c.col[i])).or_default().push((c.row[i], i));
         }
     }
     for v in by_col.values_mut() {

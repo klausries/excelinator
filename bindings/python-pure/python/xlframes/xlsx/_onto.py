@@ -61,10 +61,13 @@ from ._xml import XmlError, decode, read_part
 __all__ = ["update_bytes_report"]
 
 
-def update_bytes_report(original: bytes, wb: Book) -> tuple[bytes, bool]:
-    """`wb` written with `original` (the file it was read from) as the base; false when written anew."""
+def update_bytes_report(original: bytes, wb: Book, old: Book | None = None) -> tuple[bytes, bool]:
+    """`wb` written with `original` (the file it was read from) as the base; false when written anew.
+
+    `old` is `original` as `read_book` gives it, where the caller still has it unchanged.
+    """
     pkg = Package(original)
-    old = read_package(pkg)
+    old = read_package(pkg) if old is None else old
     out = _patch(Parts(pkg), old, wb)
     if out is not None:
         return out, True
@@ -450,17 +453,18 @@ def _changed_sheet(  # noqa: PLR0913, PLR0917 - what saving one sheet onto its p
     pkg = ctx.pkg
     sheet = wb.sheets[j]
     check_cells(wb, mine)
-    body, _ = sheet_body(wb, sheet, mine, None)
     xml = decode(pkg.read(part))
     replace: list[tuple[str, str]] = []
+    # Prefer replacing single cells; write all cell data anew only if that is not possible.
+    data = None
+    if not cells_same and before.rows == sheet.rows:
+        sp = spans(xml)
+        seg = next((c for c in sp.children if c[0] == "sheetData"), None) if sp is not None else None
+        if seg is not None:
+            data = patch_cells(xml[seg[1] : seg[2]], old.cells, old_idx, wb, mine)
+    anew = not cells_same and data is None
+    body, _ = sheet_body(wb, sheet, mine if anew else [], None)
     if not cells_same:
-        # Prefer replacing single cells; write all cell data anew only if that is not possible.
-        data = None
-        if before.rows == sheet.rows:
-            sp = spans(xml)
-            seg = next((c for c in sp.children if c[0] == "sheetData"), None) if sp is not None else None
-            if seg is not None:
-                data = patch_cells(xml[seg[1] : seg[2]], old.cells, old_idx, wb, mine)
         replace.append(("sheetData", body.data if data is None else data))
     if before.columns != sheet.columns:
         replace.append(("cols", body.cols))

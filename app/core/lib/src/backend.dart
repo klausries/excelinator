@@ -21,6 +21,13 @@ abstract class Backend {
   /// Puts an Excel file into the workspace; null where that cannot be done.
   Future<void> Function(String name, List<int> bytes)? get upload => null;
 
+  /// Whether the workspace is a folder that can be shown on this machine.
+  bool get local => false;
+
+  /// Whether the workspace holds a file of this name with just this content (then there is
+  /// nothing to put into it); false where that is not known.
+  Future<bool> holds(String name, List<int> bytes) async => false;
+
   /// Lets the person choose a folder of their machine as the workspace (its files are
   /// read, and what changes is written into it); whether they chose one. Null where
   /// that cannot be done.

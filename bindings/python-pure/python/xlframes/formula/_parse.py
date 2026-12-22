@@ -9,9 +9,13 @@ the left, `^` included. Offsets in errors count characters (Rust counts bytes).
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Callable
+from functools import cache, lru_cache
 from typing import Literal
+
+from xlframes.model._rust import ascii_upper
 
 from ._tree import (
     Apply,
@@ -56,12 +60,6 @@ ERRORS: tuple[str, ...] = (
     "#NULL!", "#NAME?", "#CALC!", "#BUSY!", "#REF!", "#NUM!", "#N/A",
 )  # fmt: skip
 _ERRORS_UPPER = tuple(e.upper() for e in ERRORS)
-_ASCII_UPPER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-
-
-def ascii_upper(s: str) -> str:
-    """Upper case for ASCII letters only, as Rust's `to_ascii_uppercase`."""
-    return s.translate(_ASCII_UPPER)
 
 
 def _is_ws(c: str) -> bool:
@@ -96,6 +94,12 @@ def _ascii_alpha(c: str) -> bool:
 
 def _ascii_digit(c: str) -> bool:
     return "0" <= c <= "9"
+
+
+@cache
+def _ascii_run(f: Callable[[str], bool]) -> re.Pattern[str]:
+    """What matches the ASCII characters `f` takes, at a stretch."""
+    return re.compile("[" + "".join(re.escape(c) for c in map(chr, range(128)) if f(c)) + "]*")
 
 
 def _col_number(letters: str) -> int | None:
@@ -134,6 +138,12 @@ _UNARY: dict[str, Literal["-", "+", "@"]] = {"-": "-", "+": "+", "@": "@"}
 
 def parse(text: str) -> Expr:
     """The tree of a formula; raises `FormulaError` where it is no formula."""
+    return _parsed(text)
+
+
+# Trees do not change, so the last ones are kept: the engine asks for the same formula several times.
+@lru_cache(maxsize=1 << 15)
+def _parsed(text: str) -> Expr:
     p = _Parser(text)
     e = p.expr(0, union_ok=True)
     if p.pos < len(text):
@@ -175,8 +185,15 @@ class _Parser:
         return self.s[start : self.pos]
 
     def scan(self, pos: int, f: Callable[[str], bool]) -> int:
+        """The index after the characters from `pos` on that `f` takes."""
         n = len(self.s)
-        while pos < n and f(self.s[pos]):
+        ascii_run = _ascii_run(f)
+        while pos < n:
+            run = ascii_run.match(self.s, pos)
+            assert run is not None  # noqa: S101 - it matches the empty text too
+            pos = run.end()
+            if pos >= n or self.s[pos].isascii() or not f(self.s[pos]):
+                break
             pos += 1
         return pos
 

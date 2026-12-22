@@ -23,7 +23,11 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(
     fetch(e.request)
       .then((answer) => {
-        if (answer.ok) caches.open(KEPT).then((c) => c.put(name, answer.clone()));
+        // (Copied before the page reads it, and kept before this worker may be stopped.)
+        if (answer.ok) {
+          const copy = answer.clone();
+          e.waitUntil(caches.open(KEPT).then((c) => c.put(name, copy)).catch(() => {}));
+        }
         return answer;
       })
       .catch(() => caches.match(name).then((kept) => kept ?? Response.error())),

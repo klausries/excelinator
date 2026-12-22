@@ -62,9 +62,11 @@ fn attrs_of(e: &BytesStart) -> Result<Attrs> {
 /// a start followed by an end. Names are local names. A DOCTYPE is rejected.
 pub(crate) fn walk(xml: &str, f: &mut dyn FnMut(Ev) -> Result<()>) -> Result<()> {
     let mut reader = Reader::from_str(xml);
+    let mut depth = 0usize;
     loop {
         match reader.read_event().map_err(err)? {
             Event::Start(e) => {
+                depth += 1;
                 let attrs = attrs_of(&e)?;
                 f(Ev::Start(e.local_name().into_inner(), &attrs))?;
             }
@@ -74,7 +76,10 @@ pub(crate) fn walk(xml: &str, f: &mut dyn FnMut(Ev) -> Result<()>) -> Result<()>
                 f(Ev::Start(name, &attrs))?;
                 f(Ev::End(name))?;
             }
-            Event::End(e) => f(Ev::End(e.local_name().into_inner()))?,
+            Event::End(e) => {
+                depth = depth.saturating_sub(1);
+                f(Ev::End(e.local_name().into_inner()))?;
+            }
             Event::Text(t) => f(Ev::Text(&t.xml_content(XmlVersion::Implicit1_0)))?,
             Event::CData(t) => f(Ev::Text(&t.xml_content(XmlVersion::Implicit1_0)))?,
             Event::GeneralRef(r) => {
@@ -87,6 +92,8 @@ pub(crate) fn walk(xml: &str, f: &mut dyn FnMut(Ev) -> Result<()>) -> Result<()>
                 }
             }
             Event::DocType(_) => return Err(err("DOCTYPE is not allowed in a package part")),
+            // A part cut off on the way must not pass for a short one.
+            Event::Eof if depth > 0 => return Err(err("the part ends inside an element")),
             Event::Eof => return Ok(()),
             _ => {}
         }
@@ -284,10 +291,10 @@ pub(crate) fn children_raw(xml: &str, wanted: &[&str]) -> Result<Vec<(String, St
             }
             let value = a.normalized_value(XmlVersion::Implicit1_0).map_err(err)?;
             match key.split_once(':') {
-                None => s.push_str(&format!(" {key}=\"{}\"", escape_attr(&value))),
+                None => s.push_str(&format!(" {key}=\"{}\"", escape_attr_plain(&value))),
                 Some((p, local)) if rel.iter().any(|r| r == p) => {
                     *uses_r = true;
-                    s.push_str(&format!(" r:{local}=\"{}\"", escape_attr(&value)));
+                    s.push_str(&format!(" r:{local}=\"{}\"", escape_attr_plain(&value)));
                 }
                 Some(_) => {}
             }

@@ -38,6 +38,7 @@ from xlframes.formula import (
 )
 from xlframes.formula import Expr as Fx
 from xlframes.model import parse_f64
+from xlframes.model._rust import ascii_upper, eq_ascii
 
 from ._core import (
     NA,
@@ -74,21 +75,6 @@ __all__ = ["col_expr", "divide", "near_zero"]
 
 #: The arity check of `call`: raises unless the number of arguments is within the bounds.
 _Arity = Callable[[int, int], None]
-
-
-def _upper(s: str) -> str:
-    """Rust `to_ascii_uppercase`."""
-    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in s)
-
-
-def _lower(s: str) -> str:
-    """Rust `to_ascii_lowercase`."""
-    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
-
-
-def _eq_ignore_ascii_case(a: str, b: str) -> bool:
-    """Rust `eq_ignore_ascii_case`."""
-    return _lower(a) == _lower(b)
 
 
 def _as_int(v: float, bits: int) -> int:
@@ -154,7 +140,7 @@ def translate(self: Context, e: Fx) -> T:
             raise Unsupported("number form")
         return TNum(lit(v))
     if isinstance(e, Bool):
-        return TBool(lit(value=_eq_ignore_ascii_case(e.text, "TRUE")))
+        return TBool(lit(value=eq_ascii(e.text, "TRUE")))
     if isinstance(e, Str):
         return TText(lit(unquote(e.text)))
     if isinstance(e, Error):
@@ -188,7 +174,7 @@ def translate(self: Context, e: Fx) -> T:
         # what functions make of it (COUNTA counts it or fails), so it is not computed.
         if any(_is_ref_error(core(a)) for a in e.args):
             raise Unsupported("reference to deleted cells (#REF!) as an argument")
-        return self.call(_upper(e.name), e.args)
+        return self.call(ascii_upper(e.name), e.args)
     if isinstance(e, Apply):
         raise Unsupported("lambda")
     if isinstance(e, Array):
@@ -703,15 +689,11 @@ def lookup(self: Context, name: str, args: Sequence[Fx], arity: _Arity) -> T:
     elif isinstance(a, Missing):
         exact = True
     elif isinstance(a, Bool):
-        exact = _eq_ignore_ascii_case(a.text, "FALSE")
+        exact = eq_ascii(a.text, "FALSE")
     elif isinstance(a, Number):
         exact = parse_f64(a.text) == 0.0
-    elif (
-        isinstance(a, Call)
-        and not a.args
-        and (_eq_ignore_ascii_case(a.name, "TRUE") or _eq_ignore_ascii_case(a.name, "FALSE"))
-    ):
-        exact = _eq_ignore_ascii_case(a.name, "FALSE")
+    elif isinstance(a, Call) and not a.args and (eq_ascii(a.name, "TRUE") or eq_ascii(a.name, "FALSE")):
+        exact = eq_ascii(a.name, "FALSE")
     elif self.is_fixed(a, 0):
         v = self.fixed_number(a)
         if v is None:
@@ -756,7 +738,7 @@ def is_na(self: Context, name: str, args: Sequence[Fx], arity: _Arity) -> T:
         c = core(e)
         if isinstance(c, Unary) and c.op in ("-", "+"):
             return peel(c.expr)
-        if isinstance(c, Call) and len(c.args) == 1 and _upper(c.name) in ("ABS", "INT"):
+        if isinstance(c, Call) and len(c.args) == 1 and ascii_upper(c.name) in ("ABS", "INT"):
             return peel(c.args[0])
         return c
 
@@ -766,7 +748,7 @@ def is_na(self: Context, name: str, args: Sequence[Fx], arity: _Arity) -> T:
     if isinstance(peeled, Call) and taken is not None:
         key_error, na = taken
         inner = peeled.args
-        if _upper(peeled.name) in ("VLOOKUP", "HLOOKUP", "MATCH") and inner:
+        if ascii_upper(peeled.name) in ("VLOOKUP", "HLOOKUP", "MATCH") and inner:
             key_kinds = self.kinds(inner[0]).err
             has_na, has_other = key_kinds & NA != 0, key_kinds & OTHER != 0
             if has_na and has_other:

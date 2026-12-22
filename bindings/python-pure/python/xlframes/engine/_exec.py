@@ -49,6 +49,47 @@ _BINARY: Mapping[Op, Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
 }
 
 
+#: The functions without parameters, on their arguments.
+_SIMPLE: Mapping[str, Callable[[list[pl.Expr]], pl.Expr]] = {
+    "not_": lambda e: e[0].not_(),
+    "is_null": lambda e: e[0].is_null(),
+    "is_not_null": lambda e: e[0].is_not_null(),
+    "is_nan": lambda e: e[0].is_nan(),
+    "is_finite": lambda e: e[0].is_finite(),
+    "fill_null": lambda e: e[0].fill_null(e[1]),
+    "abs": lambda e: e[0].abs(),
+    "floor": lambda e: e[0].floor(),
+    "ceil": lambda e: e[0].ceil(),
+    "sqrt": lambda e: e[0].sqrt(),
+    "exp": lambda e: e[0].exp(),
+    "log": lambda e: e[0].log(e[1]),
+    "pow": lambda e: e[0].pow(e[1]),
+    "sum": lambda e: e[0].sum(),
+    "min": lambda e: e[0].min(),
+    "max": lambda e: e[0].max(),
+    "product": lambda e: e[0].product(),
+    "count": lambda e: e[0].count(),
+    "first": lambda e: e[0].first(),
+    "last": lambda e: e[0].last(),
+    "reverse": lambda e: e[0].reverse(),
+    "shift": lambda e: e[0].shift(e[1]),
+    "filter": lambda e: e[0].filter(e[1]),
+    "slice": lambda e: e[0].slice(e[1], e[2]),
+    "str.to_lowercase": lambda e: e[0].str.to_lowercase(),
+    "str.to_uppercase": lambda e: e[0].str.to_uppercase(),
+    "str.len_chars": lambda e: e[0].str.len_chars(),
+    "str.head": lambda e: e[0].str.head(e[1]),
+    "str.tail": lambda e: e[0].str.tail(e[1]),
+    "str.slice": lambda e: e[0].str.slice(e[1], e[2]),
+    "str.strip_chars": lambda e: e[0].str.strip_chars(e[1]),
+    "str.split": lambda e: e[0].str.split(e[1], literal=True),
+    "str.find_literal": lambda e: e[0].str.find(e[1], literal=True),
+    "list.first": lambda e: e[0].list.first(),
+    "min_horizontal": lambda e: pl.min_horizontal(*e),
+    "max_horizontal": lambda e: pl.max_horizontal(*e),
+}
+
+
 def _params(f: F) -> list[str]:
     """The parameters after the argument list, as the wire spells them (`,true` → `["true"]`)."""
     return [p.strip().strip('"') for p in f.params.split(",")[1:]] if f.params else []
@@ -59,47 +100,10 @@ def _flag(p: list[str], k: int) -> bool:
 
 
 def _function(f: F, e: list[pl.Expr]) -> pl.Expr:
+    simple = _SIMPLE.get(f.name)
+    if simple is not None:
+        return simple(e)
     p = _params(f)
-    simple: Mapping[str, Callable[[], pl.Expr]] = {
-        "not_": lambda: e[0].not_(),
-        "is_null": lambda: e[0].is_null(),
-        "is_not_null": lambda: e[0].is_not_null(),
-        "is_nan": lambda: e[0].is_nan(),
-        "is_finite": lambda: e[0].is_finite(),
-        "fill_null": lambda: e[0].fill_null(e[1]),
-        "abs": lambda: e[0].abs(),
-        "floor": lambda: e[0].floor(),
-        "ceil": lambda: e[0].ceil(),
-        "sqrt": lambda: e[0].sqrt(),
-        "exp": lambda: e[0].exp(),
-        "log": lambda: e[0].log(e[1]),
-        "pow": lambda: e[0].pow(e[1]),
-        "sum": lambda: e[0].sum(),
-        "min": lambda: e[0].min(),
-        "max": lambda: e[0].max(),
-        "product": lambda: e[0].product(),
-        "count": lambda: e[0].count(),
-        "first": lambda: e[0].first(),
-        "last": lambda: e[0].last(),
-        "reverse": lambda: e[0].reverse(),
-        "shift": lambda: e[0].shift(e[1]),
-        "filter": lambda: e[0].filter(e[1]),
-        "slice": lambda: e[0].slice(e[1], e[2]),
-        "str.to_lowercase": lambda: e[0].str.to_lowercase(),
-        "str.to_uppercase": lambda: e[0].str.to_uppercase(),
-        "str.len_chars": lambda: e[0].str.len_chars(),
-        "str.head": lambda: e[0].str.head(e[1]),
-        "str.tail": lambda: e[0].str.tail(e[1]),
-        "str.slice": lambda: e[0].str.slice(e[1], e[2]),
-        "str.strip_chars": lambda: e[0].str.strip_chars(e[1]),
-        "str.split": lambda: e[0].str.split(e[1], literal=True),
-        "str.find_literal": lambda: e[0].str.find(e[1], literal=True),
-        "list.first": lambda: e[0].list.first(),
-        "min_horizontal": lambda: pl.min_horizontal(*e),
-        "max_horizontal": lambda: pl.max_horizontal(*e),
-    }
-    if f.name in simple:
-        return simple[f.name]()
     if f.name == "any":
         return e[0].any(ignore_nulls=_flag(p, 0))
     if f.name == "all":

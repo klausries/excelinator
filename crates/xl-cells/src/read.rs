@@ -113,9 +113,9 @@ pub fn read(pkg: &Package) -> Result<Workbook> {
             });
         }
     }
-    let strings = match rels.items.iter().find(|r| r.rel_type.ends_with("/sharedStrings")) {
-        Some(r) => shared_strings(&part_text(pkg, &target(&wb_part, &r.target)?)?)?,
-        None => Vec::new(),
+    let strings = match rels.items.iter().find(|r| r.rel_type.ends_with("/sharedStrings")).map(|r| target(&wb_part, &r.target)).transpose()? {
+        Some(part) if pkg.contains(&part) => shared_strings(&part_text(pkg, &part)?)?,
+        _ => Vec::new(),
     };
     let mut dxfs: Vec<String> = Vec::new();
     if let Some(r) = rels.items.iter().find(|r| r.rel_type.ends_with("/styles")) {
@@ -875,7 +875,6 @@ fn parse_range(s: &str) -> Option<(u32, u32, u32, u32)> {
 
 struct Master {
     expr: Option<Expr>,
-    text: String,
     row: u32,
     col: u32,
 }
@@ -915,6 +914,7 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
     let mut cell: Option<CellState> = None;
     let mut inside = In::None;
     let mut in_data = false;
+    let mut in_view = false;
     let mut in_validation = false;
     let mut in_ext = false;
     let mut formula_slot = 0u8;
@@ -927,14 +927,13 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
         if let Some(si) = c.shared {
             match formula.as_ref() {
                 Some(text) => {
-                    masters.insert(si, Master { expr: xl_formula::parse(text).ok(), text: text.clone(), row: c.row, col: c.col });
+                    masters.insert(si, Master { expr: xl_formula::parse(text).ok(), row: c.row, col: c.col });
                 }
                 None => {
                     if let Some(m) = masters.get(&si) {
-                        formula = Some(match &m.expr {
-                            Some(e) => e.shifted(c.row as i64 - m.row as i64, c.col as i64 - m.col as i64).to_string(),
-                            None => m.text.clone(),
-                        });
+                        // (A formula that is not read cannot be moved: the cell keeps its value,
+                        // and in the file what it has.)
+                        formula = m.expr.as_ref().map(|e| e.shifted(c.row as i64 - m.row as i64, c.col as i64 - m.col as i64).to_string());
                     }
                 }
             }
@@ -1022,7 +1021,7 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
             Ev::End("conditionalFormatting") => in_cf = false,
             Ev::Start("cfRule", a) if in_cf => {
                 let dxf = a.get("dxfId").and_then(|v| v.parse::<usize>().ok()).and_then(|i| dxfs.get(i).cloned());
-                let attrs = a.all().iter().filter(|(k, _)| k != "dxfId").cloned().collect();
+                let attrs = a.own().filter(|(k, _)| k != "dxfId").cloned().collect();
                 if let Some(c) = info.cond_formats.last_mut() {
                     c.rules.push(CondRule { attrs, inner: String::new(), dxf });
                 }
@@ -1054,7 +1053,10 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
                     info.rows.push(row);
                 }
             }
-            Ev::Start("pane", a) if !in_data && matches!(a.get("state"), Some("frozen") | Some("frozenSplit")) && info.freeze.is_none() => {
+            // (Not the panes of a <customSheetView>, a view someone keeps beside.)
+            Ev::Start("sheetView", _) if !in_data => in_view = true,
+            Ev::End("sheetView") => in_view = false,
+            Ev::Start("pane", a) if in_view && matches!(a.get("state"), Some("frozen") | Some("frozenSplit")) && info.freeze.is_none() => {
                 let n = |k: &str| a.get(k).and_then(|v| v.parse::<f64>().ok()).map(|v| v as u32).unwrap_or(0);
                 info.freeze = Some((n("ySplit"), n("xSplit"))).filter(|f| *f != (0, 0));
             }
@@ -1124,7 +1126,7 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
             }
             Ev::Start("autoFilter", a) if !in_data && depth_auto == 0 => info.auto_filter = a.get("ref").map(str::to_string),
             Ev::Start("dataValidation", a) if !in_data && !in_ext => {
-                info.validations.push(Validation { attrs: a.all().iter().map(|(k, v)| (k.clone(), unescape_xstring(v))).collect(), formula1: None, formula2: None });
+                info.validations.push(Validation { attrs: a.own().map(|(k, v)| (k.clone(), unescape_xstring(v))).collect(), formula1: None, formula2: None });
                 in_validation = true;
             }
             Ev::End("dataValidation") => in_validation = false,
@@ -1188,6 +1190,3 @@ fn sheet(xml: &str, index: u32, strings: &[StringEntry], style_count: u32, dxfs:
         Ok(())
     })
 }
-
-#[allow(dead_code)]
-fn _attrs_used(_: &Attrs) {}

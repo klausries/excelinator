@@ -3,7 +3,7 @@
 //! per formula cell, files in sorted order). Two runs of the same files compare with
 //! `diff`: a change of the engine that should not change behaviour must give the same file.
 //! The formula values are removed first, as in the golden tests; cells on circular
-//! references keep theirs (1 % off). Also the lift report and the generated program.
+//! references keep theirs (1 % off). `THREADS` files are done at once (all processors). Also the lift report and the generated program.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp, clippy::indexing_slicing, reason = "a measuring program: it stops loudly where something is not as expected")]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -47,6 +47,10 @@ fn dump(path: &Path) -> String {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
     out += &format!("{name}\tprogram\t{h:016x} {} items\n", program.items.len());
+    // What the program leaves to the engine, and why.
+    for i in program.items.iter().filter(|i| i.how == "engine") {
+        out += &format!("{name}\tleft\t{}\t{}\n", i.formula, i.reason.as_deref().unwrap_or(""));
+    }
     out
 }
 
@@ -64,7 +68,7 @@ fn main() {
     let total = chosen.len();
     let queue = Arc::new(Mutex::new(chosen.into_iter().enumerate().collect::<Vec<_>>()));
     let results = Arc::new(Mutex::new(vec![String::new(); total]));
-    let threads: Vec<_> = (0..std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4))
+    let threads: Vec<_> = (0..std::env::var("THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())))
         .map(|_| {
             let (queue, results) = (queue.clone(), results.clone());
             std::thread::spawn(move || loop {

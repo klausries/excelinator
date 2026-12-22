@@ -248,6 +248,10 @@ impl Context<'_> {
             Fx::Binary { op, lhs, rhs, .. } => {
                 let (a, b) = (self.fixed_array(lhs)?, self.fixed_array(rhs)?);
                 let op = op.clone();
+                let odd = |x: &Arr| x.v.iter().any(|v| matches!(v, V::Text(t) if is_odd(t)));
+                if matches!(op, BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge) && (odd(&a) || odd(&b)) {
+                    return Err("order of texts with signs or letters beyond a-z".into());
+                }
                 Self::zip(&a, &b, |x, y| binary(&op, x, y, d1904))?
             }
             Fx::Call { name, args } => self.fixed_call(&name.to_ascii_uppercase(), args)?,
@@ -364,7 +368,7 @@ impl Context<'_> {
                 })
             }
             "SUM" | "COUNT" | "MAX" | "MIN" | "AVERAGE" => {
-                let mut s = Summary { sum: 0.0, count: 0.0, min: f64::INFINITY, max: f64::NEG_INFINITY, sum_squares: 0.0, error: false };
+                let mut s = Summary { sum: 0.0, count: 0.0, min: f64::INFINITY, max: f64::NEG_INFINITY, sum_squares: 0.0, deviations: 0.0, error: false };
                 let mut first_error = None;
                 for a in args {
                     // A truth value or text written directly as an argument counts; in a range or array it does not.
@@ -473,7 +477,7 @@ impl Context<'_> {
     /// empty elements do not take part, an error is the result.
     pub(super) fn array_summary(&mut self, e: &Fx) -> Lifted<Summary> {
         let a = self.fixed_array(e)?;
-        let mut s = Summary { sum: 0.0, count: 0.0, min: f64::INFINITY, max: f64::NEG_INFINITY, sum_squares: 0.0, error: false };
+        let mut s = Summary { sum: 0.0, count: 0.0, min: f64::INFINITY, max: f64::NEG_INFINITY, sum_squares: 0.0, deviations: 0.0, error: false };
         for v in &a.v {
             match v {
                 V::Num(x) => {

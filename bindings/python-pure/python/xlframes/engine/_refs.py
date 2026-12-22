@@ -41,6 +41,7 @@ from xlframes.formula import (
     unspaced,
 )
 from xlframes.formula import Expr as Fx
+from xlframes.model._rust import ascii_lower, ascii_upper, eq_ascii, place_of
 from xlframes.xlsx import KIND_BLANK, KIND_BOOL, KIND_ERROR, KIND_NUMBER, KIND_TEXT, Book
 
 from ._context import Assumptions, ColumnKinds, Rows
@@ -98,10 +99,6 @@ __all__ = [
 
 # --- small helpers of the Rust standard library ------------------------------------------
 
-_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_LOWER = "abcdefghijklmnopqrstuvwxyz"
-_TO_LOWER = str.maketrans(_UPPER, _LOWER)
-_TO_UPPER = str.maketrans(_LOWER, _UPPER)
 #: The characters Rust's `str::trim` takes away (Unicode `White_Space`).
 _RUST_WHITESPACE = "".join(
     chr(c)
@@ -110,21 +107,6 @@ _RUST_WHITESPACE = "".join(
         0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
     )
 )  # fmt: skip
-
-
-def ascii_lower(s: str) -> str:
-    """Rust's `to_ascii_lowercase`: only ASCII letters change."""
-    return s.translate(_TO_LOWER)
-
-
-def ascii_upper(s: str) -> str:
-    """Rust's `to_ascii_uppercase`: only ASCII letters change."""
-    return s.translate(_TO_UPPER)
-
-
-def eq_ascii(a: str, b: str) -> bool:
-    """Rust's `eq_ignore_ascii_case`."""
-    return ascii_lower(a) == ascii_lower(b)
 
 
 def rust_trim(s: str) -> str:
@@ -648,10 +630,10 @@ def across_sheets(self: Context, e: Fx) -> list[Fx] | None:
         raise Unsupported("reference to another workbook across several sheets")
 
     def find(n: str) -> int:
-        for k, s in enumerate(self.wb.sheets):
-            if eq_ascii(s.name, n):
-                return k
-        raise Unsupported("reference to an unknown sheet")
+        k = place_of([s.name for s in self.wb.sheets], n)
+        if k is None:
+            raise Unsupported("reference to an unknown sheet")
+        return k
 
     a, b = find(first), find(last)
     out: list[Fx] = []
@@ -679,9 +661,9 @@ def sheet_of(self: Context, prefix: str | None) -> int:
     name = prefix.removesuffix("!")
     if len(name) >= 2 and name.startswith("'") and name.endswith("'"):
         name = name[1:-1].replace("''", "'")
-    for i, s in enumerate(self.wb.sheets):
-        if eq_ascii(s.name, name):
-            return i
+    i = place_of([s.name for s in self.wb.sheets], name)
+    if i is not None:
+        return i
     if name.startswith("["):
         raise Unsupported("reference to another workbook that is not kept in the file")
     if ":" in name:
@@ -777,6 +759,7 @@ def constant_range(self: Context, sheet: int, p: CellRef, q: CellRef) -> Summary
     key = (sheet, r1, r2, c1, c2)
     known = self.ranges.get(key)
     if known is not None:
+        self.looked[key] = known
         if isinstance(known, Unsupported):
             raise Unsupported(known.why)
         return known
@@ -785,7 +768,7 @@ def constant_range(self: Context, sheet: int, p: CellRef, q: CellRef) -> Summary
         result = Unsupported("very large fixed range")
     else:
         result = summarize(self.wb, self.at, key)
-    self.ranges[key] = result
+    self.ranges[key] = self.looked[key] = result
     if isinstance(result, Unsupported):
         raise Unsupported(result.why)
     return result

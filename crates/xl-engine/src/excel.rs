@@ -9,7 +9,7 @@
 //! column written in Polars, a table made otherwise from others, a column with rows of
 //! their own, a formula that names what is not in the file). The values are those of the
 //! store: Excel shows what the app shows.
-use crate::data::Frame;
+use crate::data::{Data, Frame};
 use crate::regions::RegionKind;
 use crate::store::{self, Backend};
 use serde_json::Value as J;
@@ -52,10 +52,18 @@ fn sheet_name(name: &str, taken: &[Sheet]) -> String {
 /// A name Excel takes for a table: letters, digits, `_` and `.`, not a digit first.
 fn table_name(name: &str) -> String {
     let clean: String = name.chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '.' { c } else { '_' }).collect();
-    if clean.is_empty() || clean.starts_with(|c: char| c.is_ascii_digit() || c == '.') { format!("T_{clean}") } else { clean }
+    // (Nor what reads as a cell: Q1, FY24, R, C, R1C1.)
+    let up = clean.to_ascii_uppercase();
+    let by_number = up.strip_prefix('R').map(|r| r.trim_start_matches(|c: char| c.is_ascii_digit())).unwrap_or(&up);
+    let by_number = by_number.strip_prefix('C').unwrap_or(by_number).trim_start_matches(|c: char| c.is_ascii_digit()).is_empty();
+    if clean.starts_with(|c: char| c.is_ascii_digit() || c == '.') || by_number || xl_formula::parse_cell_ref(&clean).is_some() { format!("T_{clean}") } else { clean }
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -233,7 +241,13 @@ fn looks(sheet: &mut Sheet, note: &J, names: &[String], rows: usize) -> Vec<(Str
             let base = |kind: &str| vec![("type".to_string(), kind.to_string()), ("allowBlank".to_string(), if check["required"] == true { "0" } else { "1" }.to_string()), ("showErrorMessage".to_string(), "1".to_string()), ("sqref".to_string(), range.clone())];
             if let Some(among) = check["among"].as_array() {
                 let list: Vec<String> = among.iter().map(|v| v.as_str().map_or(v.to_string(), str::to_string)).collect();
-                sheet.validations.push(xl_cells::Validation { attrs: base("list"), formula1: Some(format!("\"{}\"", list.join(","))), formula2: None });
+                let text = list.join(",");
+                // (Excel separates the values by commas, and takes 255 characters.)
+                if list.iter().any(|v| v.contains([',', '"'])) || text.chars().count() > 255 {
+                    left.push((name.clone(), "the values allowed hold a comma or a quote, or more than 255 characters, which a list in Excel does not take".into()));
+                } else {
+                    sheet.validations.push(xl_cells::Validation { attrs: base("list"), formula1: Some(format!("\"{text}\"")), formula2: None });
+                }
             }
             let bound = |v: &J| v.as_f64().map(|x| x.to_string()).or_else(|| v.as_str().and_then(crate::view::parse_date).map(|d| (d + 25_569).to_string()));
             match (bound(&check["min"]), bound(&check["max"])) {
@@ -320,13 +334,14 @@ pub fn built(b: &dyn Backend, dir: &Path, which: Which) -> Result<(Workbook, Val
             Some(rows) => rows.clone(),
             None => store::read_parquet(b, path)?,
         };
+        let single = note["kind"] == "cells";
+        let frame = if single && crate::long::holds_cells(&frame) { store::wide(frame)? } else { frame };
         let s = wb.sheets.len() as u32;
         let title = sheet_name(&name, &wb.sheets);
         wb.sheets.push(Sheet { name: title, ..Default::default() });
-        if note["kind"] == "cells" {
+        if single {
             // Single values: a row of name and value each.
-            let wide = if crate::long::is_long(&frame) { store::wide(frame)? } else { frame };
-            for (r, c) in wide.columns.iter().enumerate() {
+            for (r, c) in frame.columns.iter().enumerate() {
                 wb.cells.push(s, r as u32, 0, Value::Text(c.name.clone()), None, 0);
                 put_column(&mut wb, s, 1, r as u32, &c.data, format_of(note, &c.name), (None, false))?;
             }
@@ -369,7 +384,11 @@ pub fn built(b: &dyn Backend, dir: &Path, which: Which) -> Result<(Workbook, Val
             let steps = crate::query::steps_of(&J::Object(spec.clone()));
             let source = steps.first().and_then(|x| x["table"].as_str()).unwrap_or_default();
             let made = match chosen.iter().find(|(_, n)| n["region"] == source) {
-                Some((_, of)) => crate::pivot_excel::formulas(&steps, of, &table_name(source)),
+                Some((_, of)) => {
+                    let by = steps.iter().find(|s| s["op"] == "group").and_then(|s| s["by"].as_array()).into_iter().flatten();
+                    let groups: Vec<&Data> = by.filter_map(|c| frame.column(c.as_str()?)).map(|c| &c.data).collect();
+                    crate::pivot_excel::plain_groups(&groups).and_then(|()| crate::pivot_excel::formulas(&steps, of, &table_name(source)))
+                }
                 None => Err(format!("made from {source}, which is not in the file")),
             };
             match made {
@@ -495,11 +514,13 @@ pub fn taken_looks(wb: &Workbook, note: &J) -> (std::collections::HashMap<String
         for cf in sheet.cond_formats.iter().filter(|cf| covers(&cf.sqref, *col, first, last_row)) {
             for r in &cf.rules {
                 let attr = |k: &str| r.attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
-                let formula = r.inner.split("<formula>").nth(1).and_then(|f| f.split("</formula>").next()).map(|f| f.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"));
+                let formula = r.inner.split("<formula>").nth(1).and_then(|f| f.split("</formula>").next()).map(unescape);
                 let mut rule = match attr("type") {
                     Some("dataBar") => serde_json::json!({ "kind": "bar", "fill": colours(&r.inner).first().cloned().unwrap_or_else(|| "#9ecae1".into()) }),
                     Some("colorScale") => serde_json::json!({ "kind": "scale", "colors": colours(&r.inner) }),
                     Some("duplicateValues") => serde_json::json!({ "kind": "duplicate" }),
+                    // (A share of the rows is no number of them.)
+                    Some("top10") if matches!(attr("percent"), Some("1" | "true")) => continue,
                     Some("top10") => serde_json::json!({ "kind": "top", "n": attr("rank").and_then(|n| n.parse::<u64>().ok()).unwrap_or(10), "bottom": attr("bottom") == Some("1") }),
                     Some("expression") => match formula.as_deref().and_then(|f| with_names(f, &names, first)) {
                         Some(f) => serde_json::json!({ "kind": "when", "when": f }),
@@ -540,7 +561,7 @@ pub fn taken_looks(wb: &Workbook, note: &J) -> (std::collections::HashMap<String
             }
             let number = |f: &Option<String>, date: bool| -> Option<J> {
                 let x: f64 = f.as_deref()?.trim().parse().ok()?;
-                Some(if date { J::String(crate::data::days_text(x as i64 - 25_569)) } else { serde_json::json!(x) })
+                Some(if date { J::String(crate::data::days_text(x as i64 - if wb.date1904 { 24_107 } else { 25_569 })) } else { serde_json::json!(x) })
             };
             match attr("type") {
                 Some("list") => {
@@ -551,13 +572,18 @@ pub fn taken_looks(wb: &Workbook, note: &J) -> (std::collections::HashMap<String
                 Some(kind @ ("decimal" | "whole" | "date")) => {
                     let date = kind == "date";
                     let (a, b) = (number(&v.formula1, date), number(&v.formula2, date));
+                    // (A bound that is itself not allowed: a whole number has a next one.)
+                    let next = |by: i64| (kind == "whole").then(|| v.formula1.as_deref()?.trim().parse::<i64>().ok()?.checked_add(by).map(|x| serde_json::json!(x))).flatten();
                     match attr("operator").unwrap_or("between") {
                         "between" => {
                             check.extend(a.map(|a| ("min".to_string(), a)));
                             check.extend(b.map(|b| ("max".to_string(), b)));
                         }
-                        "greaterThanOrEqual" | "greaterThan" => check.extend(a.map(|a| ("min".to_string(), a))),
-                        "lessThanOrEqual" | "lessThan" => check.extend(a.map(|a| ("max".to_string(), a))),
+                        "greaterThan" | "lessThan" if kind != "whole" => continue,
+                        "greaterThan" => check.extend(next(1).map(|a| ("min".to_string(), a))),
+                        "lessThan" => check.extend(next(-1).map(|a| ("max".to_string(), a))),
+                        "greaterThanOrEqual" => check.extend(a.map(|a| ("min".to_string(), a))),
+                        "lessThanOrEqual" => check.extend(a.map(|a| ("max".to_string(), a))),
                         _ => continue,
                     }
                 }

@@ -34,7 +34,8 @@ from xlframes.formula import (
     unspaced,
     walk,
 )  # fmt: skip
-from xlframes.regions._text import ascii_eq, debug, is_alphanumeric
+from xlframes.model._rust import eq_ascii
+from xlframes.regions._text import debug, is_alphanumeric
 
 from . import _backend, _store, _tables, _view
 from ._json import dumps
@@ -55,7 +56,7 @@ _METHODS = {"SUM": "sum", "AVERAGE": "mean", "MIN": "min", "MAX": "max", "COUNT"
 def function(name: str) -> str | None:
     """The function of a measure in English, from either language."""
     up = name.upper()
-    english = next((en for en, de in _tables.GERMAN if ascii_eq(de, up)), up)
+    english = next((en for en, de in _tables.GERMAN if eq_ascii(de, up)), up)
     return english if english in _FUNCTIONS else None
 
 
@@ -113,7 +114,7 @@ def parts(formula: str) -> tuple[str, Expr]:
 
 
 def _column(columns: list[str], n: str) -> str | None:
-    return next((c for c in columns if ascii_eq(c, n)), None)
+    return next((c for c in columns if eq_ascii(c, n)), None)
 
 
 def polars(formula: str, columns: list[str]) -> str:
@@ -210,7 +211,7 @@ def set_(  # noqa: PLR0913, PLR0917 - as the Rust function (`set`, a builtin's n
     f = None if formula is None else formula.strip()
     if f:
         columns = columns_of(files[k][1])
-        if any(ascii_eq(c, name) for c in columns):
+        if any(eq_ascii(c, name) for c in columns):
             raise StoreError(f"{table} has a column {debug(name)}: a measure is named otherwise")
         if not _name_ok(name):
             raise StoreError(f"{debug(name)}: a measure is named as a formula can write it (letters, digits, _)")
@@ -238,7 +239,7 @@ def _names_measure(formula: str, name: str) -> bool:
         e = parse(formula.lstrip("="))
     except FormulaError:
         return False
-    return any(isinstance(x, Name) and x.prefix is None and ascii_eq(x.text, name) for x in walk(e))
+    return any(isinstance(x, Name) and x.prefix is None and eq_ascii(x.text, name) for x in walk(e))
 
 
 def again(b: _backend.Backend, dir_: Path, table: str, name: str) -> None:
@@ -348,7 +349,7 @@ def in_formula(note: object, table: str, formula: str) -> str:
         if not isinstance(x, Name) or x.prefix is not None:
             return None
         m = next(
-            (m for m in measures if (n := _tables.text(_tables.key(m, "name"))) is not None and ascii_eq(n, x.text)),
+            (m for m in measures if (n := _tables.text(_tables.key(m, "name"))) is not None and eq_ascii(n, x.text)),
             None,
         )
         if m is None:

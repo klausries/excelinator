@@ -364,3 +364,10 @@ fn rules_of_a_type_are_decided_by_their_type() {
     assert_eq!(d.iter().map(|x| x.value("fill_color") == Some(&rgb("FF0000"))).collect::<Vec<_>>(), (46323..46333).map(|s| (46324..=46330).contains(&s)).collect::<Vec<_>>());
     assert_eq!(d.iter().map(|x| x.value("bold") == Some(&Val::Flag(true))).collect::<Vec<_>>(), (46323..46333).map(|s| (46327..=46333).contains(&s)).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_stripe_of_no_size_does_no_harm() {
+    let mut wb = table_book("Own", true);
+    wb.table_styles.push(xl_cells::TableStyle { name: "Own".into(), elements: vec![("firstRowStripe".into(), Some(0), GREEN_TEXT.into()), ("secondRowStripe".into(), Some(0), GREEN_TEXT.into())], ..Default::default() });
+    let _ = Looker::new(&wb).look(0, 2, 0);
+}

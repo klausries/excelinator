@@ -59,7 +59,8 @@ impl Msg {
 /// The arguments of a call.
 pub struct In {
     pub args: Vec<J>,
-    pub blobs: Vec<Vec<u8>>,
+    /// Shared with the calls made of it: a file is not copied for each.
+    pub blobs: std::rc::Rc<Vec<Vec<u8>>>,
 }
 
 impl In {

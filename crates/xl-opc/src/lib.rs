@@ -65,10 +65,21 @@ struct Entry {
     body: Body,
 }
 
+/// The bytes of a package, shared by every copy of its archive.
+#[derive(Debug, Clone)]
+struct Source(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Source {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// An OPC package held in memory.
 #[derive(Debug, Clone)]
 pub struct Package {
-    source: Option<Arc<Vec<u8>>>,
+    /// The archive it was read from (a clone shares the directory, which is read once).
+    source: Option<zip::ZipArchive<Cursor<Source>>>,
     entries: Vec<Entry>,
     index: HashMap<String, usize>,
     limits: Limits,
@@ -85,8 +96,7 @@ impl Package {
     }
 
     pub fn open_with(bytes: Vec<u8>, limits: Limits) -> Result<Self> {
-        let source = Arc::new(bytes);
-        let mut archive = zip::ZipArchive::new(Cursor::new(&source[..])).map_err(Error::zip)?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(Source(Arc::new(bytes)))).map_err(Error::zip)?;
         if archive.len() > limits.max_entries {
             return Err(Error::Limit(format!("{} entries, limit {}", archive.len(), limits.max_entries)));
         }
@@ -113,8 +123,7 @@ impl Package {
             }
             entries.push(Entry { name, is_dir: file.is_dir(), body: Body::Source { index: i, size } });
         }
-        drop(archive);
-        Ok(Package { source: Some(source), entries, index, limits })
+        Ok(Package { source: Some(archive), entries, index, limits })
     }
 
     /// Names of all parts in package order, exactly as stored (directories excluded).
@@ -149,8 +158,7 @@ impl Package {
         match &self.entries[i].body {
             Body::Owned(data) => Ok(data.clone()),
             Body::Source { index, size } => {
-                let source = self.source.as_ref().ok_or_else(|| Error::Invalid("source entry without source".to_string()))?;
-                let mut archive = zip::ZipArchive::new(Cursor::new(&source[..])).map_err(Error::zip)?;
+                let mut archive = self.source.clone().ok_or_else(|| Error::Invalid("source entry without source".to_string()))?;
                 let file = archive.by_index(*index).map_err(Error::zip)?;
                 let cap = self.limits.max_part_size;
                 let mut out = Vec::with_capacity((*size).min(64 << 20) as usize);
@@ -214,10 +222,7 @@ impl Package {
     /// Write the package. Untouched entries are copied with their original compressed bytes.
     pub fn write_to<W: Write + Seek>(&self, w: W) -> Result<W> {
         let mut writer = zip::ZipWriter::new(w);
-        let mut archive = match &self.source {
-            Some(s) => Some(zip::ZipArchive::new(Cursor::new(&s[..])).map_err(Error::zip)?),
-            None => None,
-        };
+        let mut archive = self.source.clone();
         // Fixed timestamp so that output is deterministic.
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)

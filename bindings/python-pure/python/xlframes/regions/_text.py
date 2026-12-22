@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Text as Rust handles it: its whitespace, ASCII-only case folding, `{:?}` of strings and lists."""
+"""Text as Rust handles it: its whitespace, `{:?}` of strings and lists."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Iterable
 
 from xlframes.model import _rust
 
-__all__ = ["ascii_eq", "ascii_lower", "debug", "debug_list", "is_alphabetic", "is_alphanumeric", "trim"]
+__all__ = ["debug", "debug_list", "is_alphabetic", "is_alphanumeric", "trim"]
 
 #: The characters Rust's `char::is_whitespace` accepts (Unicode `White_Space`).
 WHITESPACE = "".join(
@@ -17,23 +17,12 @@ WHITESPACE = "".join(
         (*range(0x09, 0x0E), 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000),
     )
 )
-_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 _NUMERIC = frozenset(("Nd", "Nl", "No"))
 
 
 def trim(s: str) -> str:
     """Rust `str::trim`: whitespace off both ends."""
     return s.strip(WHITESPACE)
-
-
-def ascii_lower(s: str) -> str:
-    """ASCII letters in lower case, others as they are."""
-    return s.translate(_ASCII_LOWER)
-
-
-def ascii_eq(a: str, b: str) -> bool:
-    """Rust `eq_ignore_ascii_case`."""
-    return len(a) == len(b) and ascii_lower(a) == ascii_lower(b)
 
 
 def is_alphabetic(c: str) -> bool:

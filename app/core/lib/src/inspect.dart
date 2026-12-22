@@ -119,9 +119,9 @@ extension _Inspect on App {
     final path = pathText(at);
     Future<void> set(Object? v) => alone && at.isEmpty ? change({'value': v}) : change({'path': path, 'value': v});
     if (kind == 'enum') {
-      return Pick([for (final v in list(type['values'])) ('$v', '$v')], value?.toString(), (v) => _do(() => set(v)));
+      return Pick([for (final v in (type['values'] as List?) ?? const <Object?>[]) ('$v', '$v')], value?.toString(), (v) => _do(() => set(v)));
     }
-    final now = value == null ? '' : '$value';
+    final now = value == null ? '' : value is num ? germanNumber(value) : '$value';
     return Entry(now, (text) {
       if (text == now) return;
       _do(() => set(valueFor(text, type)));
@@ -174,8 +174,8 @@ Object? valueFor(String text, Json type) {
   final t = text.trim();
   if (t.isEmpty) return null;
   final name = '${type['name'] ?? ''}';
-  if (RegExp(r'^U?Int(8|16|32|64|128)$').hasMatch(name)) return int.tryParse(t) ?? t;
-  if (name == 'Float32' || name == 'Float64') return double.tryParse(t.replaceAll(',', '.')) ?? t;
+  if (RegExp(r'^U?Int(8|16|32|64|128)$').hasMatch(name)) return int.tryParse(t) ?? switch (numberOf(t)) { final n? when n == n.roundToDouble() && n.abs() < 1e15 => n.round(), _ => t };
+  if (name == 'Float32' || name == 'Float64') return numberOf(t) ?? t;
   if (name == 'Boolean') {
     return switch (t.toLowerCase()) {
       'wahr' || 'true' || 'ja' => true,

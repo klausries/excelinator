@@ -38,8 +38,11 @@ def main():
         import xlcells.openpyxl as real
 
         wb = real.load_workbook(xl.HOME / xl.logic()["workbook"])
+        # (As the workbook names them: a region named anew in the store keeps its place.)
+        theirs = {(r.sheet.title, r.ref): r.name for r in wb.regions.values()}
+        place = {r["name"]: (r["sheet"], r["ref"]) for r in xl.logic()["regions"]}
         for region, frame in results.items():
-            wb.regions[region].write(frame)
+            wb.regions[theirs.get(place[region], region)].write(frame)
         wb.calculate()
         wb.save(a.excel)
         print("written: " + a.excel)

@@ -169,7 +169,9 @@ impl P<'_> {
     fn unary(&mut self) -> Result<E, String> {
         if self.op("-") {
             let e = self.unary()?;
-            return Ok(E::Row(format!("-{}", self.row(e)?)));
+            let x = self.row(e)?;
+            // (The sign binds before a power in Excel.)
+            return Ok(E::Row(if x.contains('^') { format!("-({x})") } else { format!("-{x}") }));
         }
         if self.op("~") {
             let e = self.unary()?;
@@ -182,7 +184,9 @@ impl P<'_> {
         let base = self.postfix()?;
         if self.op("**") {
             let exp = self.unary()?;
-            return Ok(E::Row(format!("{}^{}", self.row(base)?, self.row(exp)?)));
+            let (base, exp) = (self.row(base)?, self.row(exp)?);
+            // (Powers are taken from the left in Excel, from the right in Python.)
+            return Ok(E::Row(if exp.contains('^') { format!("{base}^({exp})") } else { format!("{base}^{exp}") }));
         }
         Ok(base)
     }
@@ -290,7 +294,7 @@ impl P<'_> {
                     "to_lowercase" => format!("LOWER({x})"),
                     "len_chars" => format!("LEN({x})"),
                     "strip_chars" => format!("TRIM({x})"),
-                    "contains" if args.iter().any(|(k, v)| k.as_deref() == Some("literal") && v == "TRUE") || text(0).is_some_and(|t| !t.contains(['.', '*', '+', '?', '[', '(', '^', '$', '|', '\\'])) => format!("ISNUMBER(SEARCH({},{x}))", arg(0)?),
+                    "contains" if args.iter().any(|(k, v)| k.as_deref() == Some("literal") && v == "TRUE") || text(0).is_some_and(|t| !t.contains(['.', '*', '+', '?', '[', '(', '^', '$', '|', '\\'])) => format!("ISNUMBER(FIND({},{x}))", arg(0)?),
                     "starts_with" => format!("LEFT({x},LEN({a}))={a}", a = arg(0)?),
                     other => return Err(format!(".str.{other} has no formula in Excel")),
                 }))
@@ -312,7 +316,7 @@ impl P<'_> {
                     "AVERAGE" => format!("AVERAGEIFS({t}[{c}],{t}[{g}],[@{g}])"),
                     "MIN" => format!("MINIFS({t}[{c}],{t}[{g}],[@{g}])"),
                     "MAX" => format!("MAXIFS({t}[{c}],{t}[{g}],[@{g}])"),
-                    "COUNT" | "ROWS" => format!("COUNTIFS({t}[{g}],[@{g}])"),
+                    "COUNTA" | "ROWS" => format!("COUNTIFS({t}[{g}],[@{g}])"),
                     other => return Err(format!("{other} of a group has no formula in Excel")),
                 }))
             }
@@ -323,7 +327,7 @@ impl P<'_> {
                     "min" => "MIN",
                     "max" => "MAX",
                     "median" => "MEDIAN",
-                    "count" => "COUNT",
+                    "count" => "COUNTA",
                     _ => "ROWS",
                 },
                 c,

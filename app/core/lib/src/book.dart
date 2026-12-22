@@ -18,6 +18,14 @@ extension _Book on App {
     part = await _api('cells', {'store': place.store, 'sheet': place.item, 'top': 0, 'left': 0, 'rows': _size.$1, 'cols': _size.$2});
   }
 
+  /// What a cell of the workbook holds, as it is shown here and as it is typed over: the
+  /// server gives a number as it is, anything else as its text.
+  static (String, String) _held(List<Object?> cell, Map<Object?, Object?> style) => switch (cell.elementAtOrNull(5)) {
+    final num n => (formatted(n, style['format']) ?? shown(n), germanNumber(n)),
+    final bool b => (shown(b), shown(b)),
+    _ => (dateShown('${cell[2]}'), dateShown('${cell[2]}')),
+  };
+
   List<Part> _bookPage() {
     final sheet = _sheet, part = this.part;
     if (sheet == null || part == null) return const [Parts(Lay.page, [Words('Kein Blatt dieses Namens.')])];
@@ -68,7 +76,7 @@ extension _Book on App {
           const Words('Eine Zelle anklicken: hier steht ihr Wert oder ihre Formel und lässt sich ändern. Farbige Rahmen sind die erkannten Tabellen und Einzelwerte.', Tone.hint)
         else ...[
           Entry(
-            pickedCell == null ? '' : (pickedCell[3] != null ? '=${de('${pickedCell[3]}'.replaceFirst(RegExp(r'^='), ''))}' : '${pickedCell[2]}'),
+            pickedCell == null ? '' : (pickedCell[3] != null ? '=${de('${pickedCell[3]}'.replaceFirst(RegExp(r'^='), ''))}' : _held(pickedCell, const {}).$2),
             (text) => _do(() => _change('set_cells', {
               'sheet': sheet['name'],
               'cells': [
@@ -96,7 +104,7 @@ extension _Book on App {
           final Map<Object?, Object?> style = cell == null ? const {} : (styles['${cell[4]}'] as Map?) ?? const {};
           final region = regionAt(r, c);
           final box = region?.$2;
-          final text = cell == null ? '' : '${cell[2]}';
+          final text = cell == null ? '' : _held(cell, style).$1;
           final span = spans[(r, c)];
           return SheetCell(
             text,
@@ -104,7 +112,7 @@ extension _Book on App {
             italic: style['italic'] == true,
             fill: style['fill'] as String?,
             color: style['color'] as String?,
-            align: (style['align'] as String?) ?? (RegExp(r'^-?[\d.,]+%?$').hasMatch(text) ? 'right' : null),
+            align: (style['align'] as String?) ?? (cell?.elementAtOrNull(5) is num || RegExp(r'^\d{2}\.\d{2}\.\d{4}').hasMatch(text) ? 'right' : null),
             rowSpan: span?.$1 ?? 1,
             colSpan: span?.$2 ?? 1,
             region: region == null ? null : _regionTone[region.$1['kind']],

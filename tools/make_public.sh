@@ -44,6 +44,29 @@ for pattern in "$HOME/" "$host" '\.fritz\.box' '\.local>' 'BEGIN [A-Z ]*PRIVATE 
   hits=$(grep -rIl --exclude-dir=.git -e "$pattern" "$dest" 2>/dev/null | grep -v '/tools/make_public.sh$' || true)
   if [ -n "$hits" ]; then echo "\"$pattern\" found in:" >&2; echo "$hits" >&2; fail=1; fi
 done
+# The same for what grep does not look into: the parts of workbooks and zips, Parquet, pictures.
+python3 - "$dest" "$HOME/" "$host" <<'END' || fail=1
+import pathlib, re, sys, zipfile
+dest, *names = sys.argv[1:]
+wanted = [re.escape(n.encode()) for n in names if n] + [rb"\.fritz\.box", rb"BEGIN [A-Z ]*PRIVATE KEY"]
+bad = 0
+for f in sorted(pathlib.Path(dest).rglob("*")):
+    if ".git" in f.relative_to(dest).parts or not f.is_file() or f.name == "make_public.sh":
+        continue
+    parts = [("", f.read_bytes())]
+    if zipfile.is_zipfile(f):
+        try:
+            with zipfile.ZipFile(f) as z:
+                parts += [(n, z.read(n)) for n in z.namelist()]
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
+            pass  # (test files that are broken or locked on purpose)
+    for part, data in parts:
+        for w in wanted:
+            if re.search(w, data):
+                print("%s found in: %s %s" % (w.decode(), f, part), file=sys.stderr)
+                bad = 1
+sys.exit(bad)
+END
 for d in corpus/src-enron corpus/lo-enron corpus/lo-oracle out target dist .venv app/desktop $local_only; do
   if [ -e "$dest/$d" ]; then echo "$d must not be there" >&2; fail=1; fi
 done

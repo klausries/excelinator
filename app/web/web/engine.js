@@ -459,16 +459,21 @@ class Engine {
 /// The files of the engine kept outside the page, in a place: a directory of the
 /// browser ([Handles]) or a folder of the machine behind the bridge ([Far]). Where the
 /// place keeps the history (`history`), what undo keeps (`.undo`: steps, journal,
-/// versions) is kept with the data; else it is of the session and stays in the page.
+/// versions) is kept with the data; with "versions" only what was kept under a name;
+/// else it is of the session and stays in the page.
 class Kept {
   constructor(place) {
     this.place = place;
+    // What could not be written (no room, no leave, open in Excel): the files with what
+    // they were when it failed. It is tried again with each save.
+    this.owed = new Map();
   }
   static skip(path, history) {
     const parts = path.split("/"), at = parts.indexOf(".undo");
-    if (path.endsWith(".new~")) return true;
+    if (path.includes(".new~")) return true;
     if (at < 0) return false;
     // (Scratch places of a call are never kept.)
+    if (history === "versions") return parts.length > at + 1 && parts[at + 1] !== "versions";
     return !history || (parts[at + 1] ?? "").startsWith("try") || parts[at + 1] === "file";
   }
   /// Everything kept, into the files of the engine under `base`.
@@ -477,18 +482,42 @@ class Kept {
     await this.place.into(files, base);
     files.written.clear();
     files.gone.clear();
+    // What another program wrote or took away meanwhile holds.
+    for (const [path, node] of this.owed) if (files.get(path) !== node) this.owed.delete(path);
   }
-  /// What changed in the files of the engine under `base`, written out.
+  /// What changed in the files of the engine under `base`, written out. Fails if one of
+  /// the files changed since the last save could not be; the others are written.
   async save(files, base) {
     const inside = (p) => p.startsWith(base + "/") && !Kept.skip(p, this.place.history);
-    const gone = [...files.gone].filter(inside), written = [...files.written].filter(inside);
+    const fresh = new Set([...files.gone, ...files.written].filter(inside));
+    const all = new Set([...this.owed.keys(), ...fresh]);
     files.gone.clear();
     files.written.clear();
-    for (const path of gone.sort((a, b) => b.length - a.length)) if (!files.get(path)) await this.place.remove(path.slice(base.length + 1));
-    for (const path of written) {
+    this.owed.clear();
+    const failed = [];
+    let why = null;
+    const keep = async (path, act) => {
+      try {
+        await act();
+      } catch (e) {
+        this.owed.set(path, files.get(path));
+        if (fresh.has(path)) {
+          failed.push(path.slice(base.length + 1));
+          why ??= e;
+        }
+      }
+    };
+    // (The history last: a state of it stands for files that are there.)
+    const late = (p) => (p.includes("/.undo/") ? 1 : 0);
+    for (const path of [...all].filter((p) => files.get(p)).sort((a, b) => late(a) - late(b))) {
       const node = files.get(path);
-      if (node && !node.kids) await this.place.write(path.slice(base.length + 1), node.data.subarray(0, node.size));
+      if (node.kids) continue;
+      // (Not while a file of its own store is still owed.)
+      if (late(path) && [...this.owed.keys()].some((p) => p.startsWith(path.slice(0, path.indexOf("/.undo/") + 1)))) this.owed.set(path, node);
+      else await keep(path, () => this.place.write(path.slice(base.length + 1), node.data.subarray(0, node.size)));
     }
+    for (const path of [...all].filter((p) => !files.get(p)).sort((a, b) => b.length - a.length)) await keep(path, () => this.place.remove(path.slice(base.length + 1)));
+    if (why) throw new Error(`${failed.join(", ")}: ${why.message ?? why}`);
   }
 }
 
@@ -551,6 +580,8 @@ class Handles {
 class Far {
   constructor(url, folder) {
     this.url = new URL(`../files/${folder}/`, url).href;
+    // The steps of undo are of the session, what was kept under a name stays.
+    this.history = "versions";
     this.seen = new Map();
   }
   static asked = { "X-Xl": "1" };
@@ -585,7 +616,8 @@ class Far {
     this.seen = now;
   }
   async remove(path) {
-    await fetch(this.at(path), { method: "DELETE", headers: Far.asked });
+    const answer = await fetch(this.at(path), { method: "DELETE", headers: Far.asked });
+    if (!answer.ok) throw new Error(await answer.text());
     for (const p of [...this.seen.keys()]) if (p === path || p === path + "/" || p.startsWith(path + "/")) this.seen.delete(p);
   }
   async write(path, bytes) {
@@ -602,13 +634,20 @@ if (typeof self !== "undefined" && typeof importScripts === "function") {
   // One writing out at a time, each after what was asked before it.
   let saving = Promise.resolve();
   // What cannot be written out is said to the page (the person should know).
-  const save = () =>
-    (saving = saving
+  // (The answer: why something could not be, or null.)
+  const save = () => {
+    const done = saving
       .then(() => kept?.save(engine.files, "/work"))
+      .then(() => null)
       .catch((err) => {
         console.error("the files could not be kept:", err);
-        self.postMessage({ saveError: String(err.message ?? err) });
-      }));
+        const why = String(err.message ?? err);
+        self.postMessage({ saveError: why });
+        return why;
+      });
+    saving = done;
+    return done;
+  };
   // One tab changes a folder, others beside it read only: each tab holds its own copy of
   // the files, so two that changed one folder would undo each other's changes. The tab
   // that mounted a folder first holds it (a lock of the browser) until it goes elsewhere.
@@ -648,12 +687,32 @@ if (typeof self !== "undefined" && typeof importScripts === "function") {
   };
   // What the bridge asks, one line of the server (MCP) after the other, for as long as
   // the page is open: on the folder as it is now, and what changed is written into it.
+  // Of several tabs beside one bridge the last one opened does it (it takes the lock
+  // from the one before, which reads only from then on: see holdFolder).
   const attend = async (url) => {
-    for (;;) {
+    const lost = new AbortController();
+    if (self.navigator?.locks) {
+      await new Promise((go) => {
+        self.navigator.locks
+          .request("excelinator:bridge " + url, { steal: true }, () => {
+            go();
+            return new Promise(() => {});
+          })
+          .catch(() => {
+            lost.abort();
+            engine.call("read_only", [true]);
+            self.postMessage({ readOnly: true });
+          });
+      });
+    }
+    while (!lost.signal.aborted) {
       let job;
       try {
-        job = await (await fetch(url + "next", { method: "POST", headers: Far.asked })).json();
+        const answer = await fetch(url + "next", { method: "POST", headers: Far.asked, signal: lost.signal });
+        if (!answer.ok) throw new Error(await answer.text());
+        job = await answer.json();
       } catch (_) {
+        if (lost.signal.aborted) return;
         await new Promise((go) => setTimeout(go, 1000));
         continue;
       }
@@ -665,7 +724,8 @@ if (typeof self !== "undefined" && typeof importScripts === "function") {
           await kept.load(engine.files, "/work");
         }
         answer.reply = engine.call("mcp_line", [job.line]);
-        await save();
+        const why = await save();
+        if (why) answer.err = `done, but not written into the folder (is the file open in another program?): ${why}`;
       } catch (err) {
         answer.err = String(err.message ?? err);
       }

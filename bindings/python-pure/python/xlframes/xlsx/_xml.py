@@ -9,7 +9,8 @@ namespaces and namespace declarations are marked foreign. A DOCTYPE is refused.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, KeysView
+from functools import lru_cache
 from pyexpat import ExpatError, ParserCreate
 from typing import Protocol, TypeVar, runtime_checkable
 
@@ -38,30 +39,53 @@ class XmlError(ValueError):
     """A part that is no well-formed XML, or one with a DOCTYPE."""
 
 
+class _Names:
+    """The attribute names of a start tag: most tags of a part have the same few sets of names."""
+
+    __slots__ = ("all", "at", "foreign")
+
+    def __init__(self, full: tuple[str, ...]) -> None:
+        self.all: list[str] = []
+        self.foreign: list[bool] = []
+        #: The place of the first attribute of each (local) name.
+        self.at: dict[str, int] = {}
+        for i, name in enumerate(full):
+            prefix, sep, local = name.partition(":")
+            kept = name if not sep or prefix == "xml" else local
+            self.all.append(kept)
+            self.foreign.append(name == "xmlns" or kept != name)
+            self.at.setdefault(kept, i)
+
+
+_names = lru_cache(maxsize=4096)(_Names)
+
+
 class Attrs:
-    """The attributes of a start tag, in the order written."""
+    """The attributes of a start tag, in the order written: names and values in turn, as expat gives them."""
 
-    __slots__ = ("_foreign", "_items")
+    __slots__ = ("_names", "_values")
 
-    def __init__(self, items: list[tuple[str, str]], foreign: list[bool]) -> None:
+    def __init__(self, raw: list[str]) -> None:
         """Keep them."""
-        self._items = items
-        self._foreign = foreign
+        self._names = _names(tuple(raw[::2]))
+        self._values = raw[1::2]
 
     def get(self, name: str) -> str | None:
         """The value of the first attribute of that (local) name."""
-        for k, v in self._items:
-            if k == name:
-                return v
-        return None
+        i = self._names.at.get(name)
+        return None if i is None else self._values[i]
+
+    def names(self) -> KeysView[str]:
+        """The (local) names."""
+        return self._names.at.keys()
 
     def all(self) -> list[tuple[str, str]]:
         """All attributes, foreign ones included."""
-        return self._items
+        return list(zip(self._names.all, self._values, strict=True))
 
     def own(self) -> list[tuple[str, str]]:
         """The attributes that can be written again into a fragment of the main namespace."""
-        return [a for a, f in zip(self._items, self._foreign, strict=True) if not f]
+        return [a for a, f in zip(self.all(), self._names.foreign, strict=True) if not f]
 
     def flag(self) -> bool:
         """ST_Boolean with the element-present default of true (`<b/>`, `<b val="0"/>`)."""
@@ -82,27 +106,9 @@ class Handler(Protocol):
         """Character data."""
 
 
+@lru_cache(maxsize=4096)
 def _local(name: str) -> str:
-    i = name.find(":")
-    return name if i < 0 else name[i + 1 :]
-
-
-def _attrs(raw: list[str]) -> Attrs:
-    items: list[tuple[str, str]] = []
-    foreign: list[bool] = []
-    for i in range(0, len(raw), 2):
-        full, value = raw[i], raw[i + 1]
-        prefix, sep, local = full.partition(":")
-        if not sep:
-            items.append((full, value))
-            foreign.append(full == "xmlns")
-        elif prefix == "xml":
-            items.append((full, value))
-            foreign.append(False)
-        else:
-            items.append((local, value))
-            foreign.append(True)
-    return Attrs(items, foreign)
+    return name[name.find(":") + 1 :]
 
 
 def _no_doctype(*_: object) -> None:
@@ -136,7 +142,7 @@ def walk(data: bytes, handler: Handler) -> None:
     start, end, text = handler.start, handler.end, handler.text
 
     def on_start(name: str, raw: list[str]) -> None:
-        start(_local(name), _attrs(raw))
+        start(_local(name), Attrs(raw))
 
     def on_end(name: str) -> None:
         end(_local(name))
@@ -303,21 +309,16 @@ _PREDEFINED = {"lt": "<", "gt": ">", "amp": "&", "apos": "'", "quot": '"'}
 _SKIPS: dict[str, re.Pattern[str]] = {}
 
 
-def _tag_end(xml: str, i: int) -> int:
+#: The rest of a tag after its `<`; possessive, so that an unclosed one fails at once.
+_TAG = re.compile(r"""(?:[^>"']++|"[^"]*+"|'[^']*+')*+>""")
+
+
+def tag_end(xml: str, i: int) -> int:
     """The index after the `>` that closes the tag starting at `i` (quotes respected)."""
-    n = len(xml)
-    j = i + 1
-    while j < n:
-        ch = xml[j]
-        if ch == ">":
-            return j + 1
-        if ch in "\"'":
-            k = xml.find(ch, j + 1)
-            if k < 0:
-                break
-            j = k
-        j += 1
-    raise XmlError("unclosed tag")
+    m = _TAG.match(xml, i + 1)
+    if m is None:
+        raise XmlError("unclosed tag")
+    return m.end()
 
 
 def _special_end(xml: str, i: int) -> int | None:
@@ -379,7 +380,7 @@ def quick_check(xml: str) -> None:
         if special is not None:
             pos = special
             continue
-        pos = _tag_end(xml, lt)
+        pos = tag_end(xml, lt)
         if xml.startswith("</", lt):
             name = xml[lt + 2 : pos - 1].strip()
             if not stack or stack.pop() != name:
@@ -421,7 +422,7 @@ def _skip_subtree(xml: str, qname: str, pos: int) -> int:
         if special is not None:
             pos = special
             continue
-        end = _tag_end(xml, m.start())
+        end = tag_end(xml, m.start())
         if m.group(1):
             depth -= 1
             if depth == 0:
@@ -485,7 +486,7 @@ class _Fragment:
             if special is not None:
                 pos = special
                 continue
-            end = _tag_end(xml, lt)
+            end = tag_end(xml, lt)
             if xml.startswith("</", lt):
                 pos = end
                 if depth == 0:
@@ -530,7 +531,7 @@ def children_raw(xml: str, wanted: tuple[str, ...]) -> list[tuple[str, str]]:
         if special is None:
             break
         pos = special
-    end = _tag_end(xml, lt)
+    end = tag_end(xml, lt)
     qname, empty, attrs = _parse_tag(xml[lt:end])
     root_prefix = _prefix(qname)
     rel_prefixes: list[str] = []
@@ -554,7 +555,7 @@ def children_raw(xml: str, wanted: tuple[str, ...]) -> list[tuple[str, str]]:
         if special is not None:
             pos = special
             continue
-        end = _tag_end(xml, lt)
+        end = tag_end(xml, lt)
         if xml.startswith("</", lt):
             return out
         qname, empty, attrs = _parse_tag(xml[lt:end])

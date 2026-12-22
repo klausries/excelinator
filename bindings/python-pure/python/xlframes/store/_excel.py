@@ -20,12 +20,13 @@ import polars as pl
 
 from xlframes.formula import Expr as Fx
 from xlframes.formula import FormulaError, Name, Ref, RefKind, Structured, col_name, parse, rebuilt, to_text
+from xlframes.model._rust import eq_ascii
 from xlframes.model._sheet import Comment, CondFormat, CondRule, Validation
 from xlframes.model._style import Style
 from xlframes.regions import puts, regions
 from xlframes.regions._data import civil, parse_date
 from xlframes.regions._long import is_long
-from xlframes.regions._text import ascii_eq, debug
+from xlframes.regions._text import debug
 from xlframes.xlsx import KIND_BOOL, KIND_NUMBER, KIND_TEXT, Book, SheetInfo
 from xlframes.xlsx._fresh import write_bytes
 
@@ -64,7 +65,7 @@ def _sheet_name(name: str, taken: list[SheetInfo]) -> str:
     clean = "".join("_" if c in "[]:*?/\\" else c for c in name)[:31]
     out = clean
     n = 2
-    while any(ascii_eq(t.name, out) for t in taken):
+    while any(eq_ascii(t.name, out) for t in taken):
         tail = f" ({n})"
         out = clean[: 31 - len(tail)] + tail
         n += 1
@@ -192,7 +193,7 @@ def _of_row(formula: str, names: list[str], *, absolute: bool) -> str | None:
     ok = [True]
 
     def cell(n: str) -> str | None:
-        k = next((k for k, x in enumerate(names) if ascii_eq(x, n)), None)
+        k = next((k for k, x in enumerate(names) if eq_ascii(x, n)), None)
         return None if k is None else f"{'$' if absolute else ''}{col_name(k + 1)}2"
 
     def one(x: Fx) -> Fx | None:
@@ -201,7 +202,7 @@ def _of_row(formula: str, names: list[str], *, absolute: bool) -> str | None:
             named = x.text
         elif (
             isinstance(x, Ref) and x.prefix is None and x.ref_kind == RefKind.CELL
-            and any(ascii_eq(n, x.text) for n in names)
+            and any(eq_ascii(n, x.text) for n in names)
         ):  # fmt: skip
             named = x.text
         elif isinstance(x, Structured) and x.table is None:

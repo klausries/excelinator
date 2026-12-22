@@ -38,7 +38,7 @@ from xlframes.openpyxl.workbook.protection import WorkbookProtection
 from xlframes.openpyxl.workbook.views import _BookViews
 from xlframes.openpyxl.worksheet.dimensions import ColumnDimension, RowDimension
 from xlframes.openpyxl.worksheet.table import Table
-from xlframes.xlsx.compat import read_table
+from xlframes.xlsx.compat import read_xlsx, table_of
 
 __all__ = ["load_workbook"]
 
@@ -92,7 +92,8 @@ def load_workbook(
     """Open a workbook file, file-like object or bytes."""
     del keep_vba, keep_links  # what openpyxl drops without them is kept here anyway
     data = read_input(filename)
-    t = read_table(data)
+    book = read_xlsx(data)
+    t = table_of(book)
     wb = Workbook()
     wb._sheets = []
     wb._read_only, wb._data_only, wb._rich_text = bool(read_only), bool(data_only), bool(rich_text)
@@ -105,6 +106,7 @@ def load_workbook(
         wb._sheets.append(ws)
     # An .xls file (read beyond openpyxl, which refuses it) is saved as a new .xlsx.
     wb._original = None if data[:8] == _XLS else data
+    wb._original_book = book
     wb._specs = t["style_spec"]
     wb._style_objects = styles = [objects(s) for s in wb._specs]
     if styles:  # pragma: no branch - the reader gives at least one format

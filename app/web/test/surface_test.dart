@@ -186,7 +186,7 @@ void main() {
     press(cell(1, 1));
     await until(() => textOf('.formula > b') == 'B2');
     typeIn(the('.formula input'), '3');
-    await until(() => cell(1, 3).textContent == '7.14', what: 'the formula reckoned anew (the sheet as the workbook formats it)');
+    await until(() => cell(1, 3).textContent == '7,14', what: 'the formula reckoned anew (the sheet as the workbook formats it)');
 
     press(the('#sheets .tab', 'Model'));
     await until(() => the('#sheets .tab.on').textContent == 'Model', what: 'the other sheet');

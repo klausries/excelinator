@@ -11,21 +11,15 @@ import io
 import zipfile
 from dataclasses import dataclass, field
 
+from xlframes.model._rust import ascii_lower
+
 from ._package import Package, PackageError, Relationship, TargetMode, normalize_key, rels_part_for
 from ._xml import Attrs, read_part
 
-__all__ = ["CONTENT_TYPES_PART", "ContentTypes", "Parts", "Rels", "ascii_lower"]
+__all__ = ["CONTENT_TYPES_PART", "ContentTypes", "Parts", "Rels"]
 
 CONTENT_TYPES_PART = "[Content_Types].xml"
 _HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-
-
-_UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-
-
-def ascii_lower(s: str) -> str:
-    """ASCII letters in lower case, others as they are (for Rust's `eq_ignore_ascii_case`)."""
-    return s.translate(_UPPER)
 
 
 def _esc(s: str) -> str:

@@ -7,7 +7,7 @@ could not be computed, must not take a computed value.
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
 from xlframes.formula import (
@@ -29,6 +29,7 @@ from xlframes.formula import (
 )
 from xlframes.formula import Expr as Fx
 from xlframes.model import parse_u32
+from xlframes.model._rust import ascii_upper, eq_ascii, place_of
 from xlframes.xlsx import Book
 
 __all__ = ["DYNAMIC_FUNCTIONS", "Reads", "Rect", "block", "collect", "cyclic", "graph", "reads", "sheet_of"]
@@ -51,18 +52,6 @@ class Reads:
 DYNAMIC_FUNCTIONS = ("INDIRECT", "OFFSET", "CELL", "INFO", "EVALUATE", "GETPIVOTDATA")
 
 
-def _ascii_lower(s: str) -> str:
-    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
-
-
-def _ascii_upper(s: str) -> str:
-    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in s)
-
-
-def _eq_ignore_ascii_case(a: str, b: str) -> bool:
-    return len(a) == len(b) and _ascii_lower(a) == _ascii_lower(b)
-
-
 def sheet_of(wb: Book, prefix: str | None, own: int) -> int | None:
     """The sheet a prefix names; `None` for another workbook, a 3D reference or an unknown sheet."""
     if prefix is None:
@@ -74,7 +63,7 @@ def sheet_of(wb: Book, prefix: str | None, own: int) -> int | None:
         p = p[1:-1].replace("''", "'")
     if ":" in p or p.startswith("["):
         return None  # 3D or another workbook
-    return next((i for i, s in enumerate(wb.sheets) if _eq_ignore_ascii_case(s.name, p)), None)
+    return place_of([s.name for s in wb.sheets], p)
 
 
 def block(wb: Book, e: Fx, own: int) -> Rect | None:
@@ -179,7 +168,7 @@ def collect(wb: Book, formula: str, own: int, out: Reads, depth: int) -> None:
                 names.append((prefix, text))
             case Structured():
                 out.dynamic = True
-            case Call(name=name) if _trim_xlfn(_ascii_upper(name)) in DYNAMIC_FUNCTIONS:
+            case Call(name=name) if _trim_xlfn(ascii_upper(name)) in DYNAMIC_FUNCTIONS:
                 out.dynamic = True
             case _:
                 pass
@@ -193,13 +182,9 @@ def collect(wb: Book, formula: str, own: int, out: Reads, depth: int) -> None:
         local = sheet_of(wb, prefix, own) if prefix is not None else None
         if local is None:
             local = own
-        found = next(
-            (n for n in wb.defined_names if n.local_sheet == local and _eq_ignore_ascii_case(n.name, name)), None
-        )
+        found = next((n for n in wb.defined_names if n.local_sheet == local and eq_ascii(n.name, name)), None)
         if found is None:
-            found = next(
-                (n for n in wb.defined_names if n.local_sheet is None and _eq_ignore_ascii_case(n.name, name)), None
-            )
+            found = next((n for n in wb.defined_names if n.local_sheet is None and eq_ascii(n.name, name)), None)
         # TRUE/FALSE-like words, LAMBDA parameters, ...: nothing to read; an unknown
         # name is an error in Excel, so reading nothing is right.
         if found is not None:
@@ -207,7 +192,12 @@ def collect(wb: Book, formula: str, own: int, out: Reads, depth: int) -> None:
 
 
 def graph(wb: Book) -> tuple[dict[int, list[int]], list[int]]:
-    """For each formula cell (by cell index): the formula cells it reads, and whether it reads dynamically."""
+    """For each formula cell (by cell index): the formula cells it reads, and which cells read dynamically.
+
+    A block with several formula cells is a node of its own (numbered from -1 down) between its
+    readers and its cells: thousands of formulas over one table then share its cells, instead
+    of each listing them.
+    """
     c = wb.cells
     # Formula cells by sheet and column, sorted by row, for looking up blocks.
     by_col: dict[tuple[int, int], list[tuple[int, int]]] = {}
@@ -224,27 +214,42 @@ def graph(wb: Book) -> tuple[dict[int, list[int]], list[int]]:
         cols_of_sheet.setdefault(s, []).append(column)
     edges: dict[int, list[int]] = {}
     dynamic: list[int] = []
+    known: dict[Rect, list[int]] = {}
+
+    def node(rect: Rect) -> list[int]:
+        """What a reader of the block points at: its cells, or the block where it has several."""
+        s, r1, c1, r2, c2 = rect
+        cells: list[int] = []
+        for column in cols_of_sheet.get(s, []):
+            if c1 <= column <= c2:
+                rows = by_col[(s, column)]
+                start = bisect_left(rows, r1, key=lambda x: x[0])
+                cells.extend(j for _, j in rows[start : bisect_right(rows, r2, key=lambda x: x[0])])
+        if len(cells) < 2:
+            return cells
+        own = -1 - len(blocks)
+        blocks[own] = sorted(cells)
+        return [own]
+
+    blocks: dict[int, list[int]] = {}
     for i in formulas:
         r = reads(wb, c.formula[i] or "", c.sheet[i])
         if r.dynamic:
             dynamic.append(i)
-        targets: list[int] = []
-        for s, r1, c1, r2, c2 in r.rects:
-            for column in cols_of_sheet.get(s, []):
-                if column < c1 or column > c2:
-                    continue
-                cells = by_col[(s, column)]
-                start = bisect_left(cells, r1, key=lambda x: x[0])
-                for row, j in cells[start:]:
-                    if row > r2:
-                        break
-                    targets.append(j)
-        edges[i] = sorted(set(targets))
-    return edges, dynamic
+        targets: set[int] = set()
+        for rect in r.rects:
+            if rect not in known:
+                known[rect] = node(rect)
+            targets.update(known[rect])
+        edges[i] = sorted(targets)
+    return edges | blocks, dynamic
 
 
 def cyclic(edges: dict[int, list[int]]) -> list[int]:
-    """Cells on a cycle (a strongly connected group of more than one, or reading itself)."""
+    """Cells on a cycle (a strongly connected group of more than one, or reading itself).
+
+    The nodes of blocks (negative, see `graph`) are followed, not returned.
+    """
     # Tarjan, without recursion.
     index: dict[int, int] = {}
     low: dict[int, int] = {}
@@ -293,5 +298,5 @@ def cyclic(edges: dict[int, list[int]]) -> list[int]:
                         if w == v:
                             break
                     if len(group) > 1 or v in edges.get(v, []):
-                        out.extend(group)
+                        out.extend(w for w in group if w >= 0)
     return out
