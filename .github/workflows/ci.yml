@@ -35,9 +35,9 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets
           cargo clippy -p xl-wasm --target wasm32-wasip1 --all-targets
-      - run: cargo test --profile quick
-      - run: cargo test --profile quick -p xl-wasm
-      - run: cargo test --profile quick -p xl-arrow --features ipc
+      - run: sh tools/ci_run.sh cargo test --profile quick
+      - run: sh tools/ci_run.sh cargo test --profile quick -p xl-wasm
+      - run: sh tools/ci_run.sh cargo test --profile quick -p xl-arrow --features ipc
 
   python:
     runs-on: ubuntu-latest
@@ -64,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: sh tools/verify_pure.sh
+      - run: sh tools/ci_run.sh sh tools/verify_pure.sh
 
   bindings:
     runs-on: ubuntu-latest
@@ -81,7 +81,7 @@ jobs:
         with:
           sdk: 3.14.2
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - run: sh tools/test_bindings.sh
+      - run: sh tools/ci_run.sh sh tools/test_bindings.sh
 
   app:
     runs-on: ubuntu-latest
@@ -119,12 +119,12 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: 3.14.2
-      - run: dart pub global activate jaspr_cli
+      - run: dart pub global activate jaspr_cli 0.24.0-beta.3
       - name: wasi-sdk (C of the module, zstd, needs the headers of WebAssembly)
         run: |
           curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
           echo "CC_wasm32_wasip1=$RUNNER_TEMP/wasi-sdk-25.0-x86_64-linux/bin/clang" >> "$GITHUB_ENV"
-      - run: sh tools/build_site.sh
+      - run: sh tools/ci_run.sh sh tools/build_site.sh
       - run: cd app/web && dart pub get && dart test -r github -p chrome test/wasm_test.dart
       - uses: actions/upload-artifact@v4
         with:

@@ -105,8 +105,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: stable
-      - run: dart pub global activate jaspr_cli
+          sdk: 3.14.2
+      - run: dart pub global activate jaspr_cli 0.24.0-beta.3
       - name: wasi-sdk (C of the module, zstd, needs the headers of WebAssembly)
         run: |
           curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"

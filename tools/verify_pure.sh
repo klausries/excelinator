@@ -7,7 +7,7 @@ set -e
 export PATH="/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")/.."
 uv run --project bindings/python-pure ruff format --check bindings/python-pure
-uv run --project bindings/python-pure ruff check bindings/python-pure
+uv run --project bindings/python-pure ruff check --no-cache bindings/python-pure
 uv run --directory bindings/python-pure mypy python tests
 uv run --directory bindings/python-pure pyright
 uv run --directory bindings/python-pure/python lint-imports --config ../pyproject.toml
